@@ -380,9 +380,7 @@ describe('multi-op edits are atomic by default', () => {
     await store.get(f.id);
     expect(store.fetches).toBe(fetches + 1);
   });
-});
 
-describe('review fixes', () => {
   it('per-entity bases: each layer is checked from its own read', async () => {
     const { store, client, f, p, a, b, common, edit } = setup();
     await store.get(f.id);
@@ -518,9 +516,7 @@ describe('review fixes', () => {
     // 40k tokens: lookups by scan took seconds
     expect(ms).toBeLessThan(1000);
   });
-});
 
-describe('review fixes (2)', () => {
   /** A flex row holding a group (icon + label), as a button's content often is. */
   function grouped() {
     const f = makeFile();
@@ -630,9 +626,7 @@ describe('review fixes (2)', () => {
     expect(res.since?.unchecked?.map((u) => u.what)).toEqual([expect.stringMatching(/\(A\)$/)]);
     expect(res.warnings?.join('\n')).toMatch(/since revn 99 \(shape .* \(A\)\)/);
   });
-});
 
-describe('review fixes (3)', () => {
   it('deleting a board others put a layer in since the read is refused; nothing of theirs is lost', async () => {
     const { store, client, f, p, board, a, common, edit, server } = setup();
     const read = (await store.get(f.id)).revn;

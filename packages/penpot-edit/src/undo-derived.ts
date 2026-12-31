@@ -31,7 +31,7 @@ import type { ReplicaFile, Uuid } from './types.ts';
 
 type Rec = Record<string, unknown>;
 
-const POSITION = ['x', 'y', 'selrect', 'points'];
+export const POSITION = ['x', 'y', 'selrect', 'points'];
 const BOX = ['selrect', 'points'];
 const GEOMETRY = new Set(['x', 'y', 'width', 'height', 'selrect', 'points']);
 

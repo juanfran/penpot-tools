@@ -1,15 +1,7 @@
 import type { PathSegment } from './types.ts';
 
-export interface SerializeOptions {
-  /** Max decimals. Omit to keep full precision (shortest round-trip form). */
-  precision?: number;
-}
-
-export function formatNumber(v: number, precision?: number): string {
-  let n = precision === undefined ? v : Number(v.toFixed(precision));
-  if (Object.is(n, -0) || Math.abs(n) < 1e-12) n = 0;
-  return String(n);
-}
+/** Shortest round-trip form; no `-0`. */
+const f = (v: number) => String(Math.abs(v) < 1e-12 ? 0 : v);
 
 /**
  * Segments → SVG path data in the same shape Penpot emits when it serialises
@@ -17,11 +9,7 @@ export function formatNumber(v: number, precision?: number): string {
  * absolute commands only, `M x,y`, `L x,y`, `C c1x,c1y,c2x,c2y,x,y`, `Z`,
  * no separators between commands. Valid SVG `d` and valid `content` input.
  */
-export function serializePathData(
-  segments: readonly PathSegment[],
-  opts: SerializeOptions = {},
-): string {
-  const f = (v: number) => formatNumber(v, opts.precision);
+export function serializePathData(segments: readonly PathSegment[]): string {
   let out = '';
   for (const s of segments) {
     switch (s.command) {

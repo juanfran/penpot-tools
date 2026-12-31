@@ -83,6 +83,39 @@ function setup() {
   return { f, p, board, a, b, t, g, gx, client, common };
 }
 
+function gridBoard(rows: number, cols: number, areas: Record<string, string> = {}) {
+  const cells: Record<string, Record<string, unknown>> = {};
+  let n = 0;
+  for (let r = 1; r <= rows; r++)
+    for (let c = 1; c <= cols; c++) {
+      const id = `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+      cells[id] = {
+        id,
+        row: r,
+        rowSpan: 1,
+        column: c,
+        columnSpan: 1,
+        position: 'auto',
+        alignSelf: 'auto',
+        justifySelf: 'auto',
+        shapes: [],
+        ...(areas[`${r},${c}`] ? { areaName: areas[`${r},${c}`] } : {}),
+      };
+    }
+  return frame({
+    name: 'Grid',
+    x: 400,
+    y: 0,
+    width: 200,
+    height: 100,
+    layout: 'grid',
+    layoutGridDir: 'row',
+    layoutGridRows: Array.from({ length: rows }, () => ({ type: 'flex', value: 1 })),
+    layoutGridColumns: Array.from({ length: cols }, () => ({ type: 'flex', value: 1 })),
+    layoutGridCells: cells,
+  });
+}
+
 describe('through executeWrite / executeUndo', () => {
   it('a batch of every op is written, then undone back to the original', async () => {
     const s = setup();
@@ -162,50 +195,8 @@ describe('through executeWrite / executeUndo', () => {
 describe('grid layouts', () => {
   it('reparent into a grid takes the first free auto cell; delete frees it', () => {
     const s = setup();
-    const objs = s.f.data.pagesIndex[s.p]!.objects as unknown as Record<
-      string,
-      Record<string, unknown>
-    >;
-    const grid = frame({
-      name: 'Grid',
-      x: 400,
-      y: 0,
-      width: 200,
-      height: 100,
-      layout: 'grid',
-      layoutGridRows: [{ type: 'flex', value: 1 }],
-      layoutGridColumns: [
-        { type: 'flex', value: 1 },
-        { type: 'flex', value: 1 },
-      ],
-      layoutGridCells: {
-        c1: {
-          id: '11111111-1111-4111-8111-111111111111',
-          row: 1,
-          rowSpan: 1,
-          column: 1,
-          columnSpan: 1,
-          position: 'auto',
-          shapes: [],
-        },
-        c2: {
-          id: '22222222-2222-4222-8222-222222222222',
-          row: 1,
-          rowSpan: 1,
-          column: 2,
-          columnSpan: 1,
-          position: 'auto',
-          shapes: [],
-        },
-      },
-    });
-    // cells are keyed by their id
-    const cells = grid['layoutGridCells' as never] as Record<string, Record<string, unknown>>;
-    (grid as any).layoutGridCells = Object.fromEntries(
-      Object.values(cells).map((c) => [c['id'], c]),
-    );
+    const grid = gridBoard(1, 2);
     seed(s.f, s.p, [grid]);
-    void objs;
     const plan = planEdit(s.f, {
       pageId: s.p,
       ops: [{ op: 'reparent', ids: [s.a.id, s.b.id], parent: grid.id }],
@@ -322,39 +313,6 @@ describe('grid layouts', () => {
 
 describe('grid cell: what cannot be honoured lands in the nearest free cell, with a warning', () => {
   /** A rows × cols grid board with every cell, `areas` naming some by `row,col`. */
-  function gridBoard(rows: number, cols: number, areas: Record<string, string> = {}) {
-    const cells: Record<string, Record<string, unknown>> = {};
-    let n = 0;
-    for (let r = 1; r <= rows; r++)
-      for (let c = 1; c <= cols; c++) {
-        const id = `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
-        cells[id] = {
-          id,
-          row: r,
-          rowSpan: 1,
-          column: c,
-          columnSpan: 1,
-          position: 'auto',
-          alignSelf: 'auto',
-          justifySelf: 'auto',
-          shapes: [],
-          ...(areas[`${r},${c}`] ? { areaName: areas[`${r},${c}`] } : {}),
-        };
-      }
-    return frame({
-      name: 'Grid',
-      x: 400,
-      y: 0,
-      width: 200,
-      height: 100,
-      layout: 'grid',
-      layoutGridDir: 'row',
-      layoutGridRows: Array.from({ length: rows }, () => ({ type: 'flex', value: 1 })),
-      layoutGridColumns: Array.from({ length: cols }, () => ({ type: 'flex', value: 1 })),
-      layoutGridCells: cells,
-    });
-  }
-
   it('a row or a column alone, a full row, an unknown area, a cell outside a grid', () => {
     const s = setup();
     const grid = gridBoard(2, 2, { '1,1': 'hero' });

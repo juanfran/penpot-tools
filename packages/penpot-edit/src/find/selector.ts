@@ -9,21 +9,23 @@
  */
 import type { Uuid } from '../types.ts';
 
-export type ShapeKind =
-  | 'frame'
-  | 'board'
-  | 'group'
-  | 'bool'
-  | 'boolean'
-  | 'rect'
-  | 'rectangle'
-  | 'circle'
-  | 'ellipse'
-  | 'path'
-  | 'text'
-  | 'image'
-  | 'svg-raw'
-  | 'svg';
+const KINDS = [
+  'frame',
+  'board',
+  'group',
+  'bool',
+  'boolean',
+  'rect',
+  'rectangle',
+  'circle',
+  'ellipse',
+  'path',
+  'text',
+  'image',
+  'svg-raw',
+  'svg',
+] as const;
+export type ShapeKind = (typeof KINDS)[number];
 
 export interface ColorQuery {
   /** Hex, `#333` or `#333333` (case-insensitive). */
@@ -41,7 +43,7 @@ export interface ComponentQuery {
 }
 
 /** Largest `selector.limit` (as find's own `limit`). */
-export const MAX_SELECTOR_LIMIT = 500;
+const MAX_SELECTOR_LIMIT = 500;
 
 export interface Selector {
   /** This layer (exact id). Mostly useful inside `any`. */
@@ -137,23 +139,6 @@ const SELECTOR_KEYS = new Set([
   'limit',
 ]);
 
-const KINDS = new Set([
-  'frame',
-  'board',
-  'group',
-  'bool',
-  'boolean',
-  'rect',
-  'rectangle',
-  'circle',
-  'ellipse',
-  'path',
-  'text',
-  'image',
-  'svg-raw',
-  'svg',
-]);
-
 /**
  * Readable problems with a selector (unknown keys, bad regex, bad colors).
  * Empty = ok. `nested`: a sub-selector (no `limit`).
@@ -196,7 +181,7 @@ export function checkSelector(sel: unknown, where = 'selector', nested = false):
   if (s['type'] !== undefined) {
     const list = Array.isArray(s['type']) ? s['type'] : [s['type']];
     for (const t of list) {
-      if (typeof t !== 'string' || !KINDS.has(t)) {
+      if (typeof t !== 'string' || !(KINDS as readonly string[]).includes(t)) {
         errors.push(`${where}.type: unknown shape type ${JSON.stringify(t)}`);
       }
     }
@@ -280,7 +265,7 @@ export function compilePattern(p: string): Pattern {
   if (hit) return hit;
   let fn: Pattern;
   const re = /^\/(.*)\/([a-z]*)$/s.exec(p);
-  if (re && p.length > 1) {
+  if (re) {
     let rx: RegExp;
     try {
       rx = new RegExp(re[1]!, re[2]);
@@ -320,7 +305,7 @@ export function compileNamePattern(p: string | readonly string[]): Pattern {
  * as written.
  */
 export function compileTextPattern(p: string): Pattern {
-  if (/^\/(.*)\/([a-z]*)$/s.test(p) && p.length > 1) return compilePattern(p);
+  if (/^\/(.*)\/([a-z]*)$/s.test(p)) return compilePattern(p);
   const needle = p.toLowerCase();
   const glob = needle.includes('*')
     ? new RegExp(`^${needle.split('*').map(escapeRegExp).join('.*')}$`, 's')

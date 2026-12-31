@@ -11,13 +11,11 @@ extracted by our own script.
 import {
   buildTextContent,
   measureTexts,
-  readTextContent,
   resolveFont,
   closeTextMeasurer,
 } from '@penpot-tools/penpot-text';
 
-const { content, appliedTokens, warnings } = buildTextContent({
-  growType: 'auto-height',
+const { content, warnings } = buildTextContent({
   style: { fontFamily: 'Inter', fontSize: 24, lineHeight: 1.3, color: '#1d1d1f' },
   paragraphs: [
     {
@@ -44,24 +42,15 @@ const [m] = await measureTexts([{ content, growType: 'auto-height', width: 360, 
 
 ### Content (`content.ts`, `model.ts`)
 
-- `buildTextContent(model: TextModel, opts?: { catalog?, key? }): { content: PenpotTextContent; appliedTokens: Record<string, string>; warnings: string[] }`
+- `buildTextContent(model: TextModel, opts?: { catalog?, key? }): { content: PenpotTextContent; warnings: string[] }`
   — neutral model → Penpot `content`. Fonts resolve through the catalog. Every
   substitution or clamp (unknown family, missing variant, font-size out of
   3..1000, spacing out of −200..200, per-leaf line-height) is a `warning`.
-  `model.tokens` (`fontFamily`, `fontSize`, `fontWeight`, `lineHeight`,
-  `letterSpacing`, `textDecoration`, `textTransform`, `typography`, `fill`)
-  comes back as shape-level `appliedTokens` with Penpot's keys
-  (`textTransform` → `textCase`).
-- `readTextContent(content): TextModel` — the reverse. Each leaf carries its
-  full explicit style, including `fontId` / `fontVariantId`, so
-  `buildTextContent(readTextContent(c))` reproduces `c` (keys aside). Reads
-  legacy shapes too (flat `fillColor`, quoted families, `lineHeight` on
-  leaves).
-- `contentToText(content): string`, `plainTextModel(text, style?, opts?)`,
-  `normalizeParagraphs(paragraphs)`, `parseCssColor(css)`, `PENPOT_TEXT_DEFAULTS`.
+- `contentToText(content): string`, `normalizeParagraphs(paragraphs)`, `parseCssColor(css)`,
+  `PENPOT_TEXT_DEFAULTS`.
 
-`TextModel = { paragraphs: { align?, direction?, style?, leaves: { text, style? }[] }[], verticalAlign?, growType?, style?, tokens? }`.
-`TextStyle = { fontFamily?, fontWeight?, fontStyle?, fontId?, fontVariantId?, fontSize?, lineHeight?, letterSpacing?, textDecoration?, textTransform?, color?, fills?, typography?: { id, fileId } }`.
+`TextModel = { paragraphs: { align?, direction?, style?, leaves: { text, style? }[] }[], verticalAlign?, style? }`.
+`TextStyle = { fontFamily?, fontWeight?, fontStyle?, fontSize?, lineHeight?, letterSpacing?, textDecoration?, textTransform?, color?, fills? }`.
 Styles cascade model → paragraph → leaf. A `\n` inside a leaf starts a new
 paragraph (that is what `<br>` is in Penpot).
 
@@ -76,8 +65,7 @@ paragraph (that is what `<br>` is in Penpot).
 - `pickVariant(font, weight, style)`, `parseFontWeight`, `parseFontStyle`,
   `splitFamilyList`, `googleFontId(family)`, `customFontId(uuid)`,
   `GENERIC_FAMILY_MAP`, `FAMILY_SUBSTITUTES`, `DEFAULT_FONT_ID`.
-- `fontFileFor(font, variant, baseUrl): { url, path, format, auth } | null`,
-  `googleFontsCssUrl`, `gstaticToProxy`, `fontFaceRule`.
+- `fontFileFor(font, variant, baseUrl): { url, path, format, auth } | null`, `fontFaceRule`.
 - `parseFontMetrics(bytes): { unitsPerEm, ascender, descender, lineGap } | null`.
 - Font files (`font-file.ts`, Penpot's dashboard upload rules): `sniffFontType(bytes)`
   (`font/ttf|otf|woff|woff2` from the first four bytes), `readFontNames(bytes)` (the
@@ -89,7 +77,6 @@ paragraph (that is what `<br>` is in Penpot).
 ### Measurement (`measure.ts`)
 
 - `measureTexts(inputs: MeasureTextInput[], opts: TextMeasurerOptions): Promise<MeasuredText[]>`
-- `measureText(input, opts)`
 - `measureNormalLineHeights(paragraphs, opts): Promise<{ px, lineHeight, warnings }[]>`
   — CSS `line-height: normal` for Penpot content paragraphs: the one-line
   Chromium line box with Penpot's font files (paragraph font as strut, every

@@ -11,10 +11,12 @@
  */
 import { shareFile } from './clone-file.ts';
 import type {
+  AddComponentChange,
   AddObjChange,
   Change,
   DelObjChange,
   ModObjChange,
+  MoveTokenSetChange,
   MovObjectsChange,
   ObjOperation,
   RegObjectsChange,
@@ -26,7 +28,7 @@ import type {
 import { parsePathContent } from '@penpot-tools/penpot-geom';
 import { toCamel } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
-import { pluginDataTarget, type AddComponentWire } from './apply/library.ts';
+import { pluginDataTarget } from './apply/library.ts';
 import { setMaskSelrect, updateBoolShape, updateGroupSelrect } from './apply/geometry.ts';
 import { containerObjects, movObjectsInvalidReason, type ContainerRef } from './apply/shapes.ts';
 import { closeAttrs } from './apply/touched.ts';
@@ -37,9 +39,9 @@ import {
   setsInGroup,
   setTreeLevels,
   themePath,
-  type MoveTokenSetChange,
 } from './apply/tokens.ts';
 import {
+  childIds,
   deepEqual,
   getChildrenIds,
   getParentIds,
@@ -48,6 +50,7 @@ import {
   ROOT_ID,
   type Objects,
   type ShapeRecord,
+  opAttrs,
 } from './apply/util.ts';
 import type { ReplicaFile, TokenSetModel, TokensLibModel, TokenThemeModel, Uuid } from './types.ts';
 
@@ -163,8 +166,6 @@ function prepare(pre: ReplicaFile, c: Change, inexact: string[]): Finish {
       return prepMovObjects(pre, c);
     case 'reorder-children':
       return prepReorder(pre, c);
-    case 'reg-objects':
-      return prepRegObjects(pre, c, null, () => undefined, inexact);
     case 'add-page':
     case 'mod-page':
     case 'del-page':
@@ -182,11 +183,15 @@ function prepare(pre: ReplicaFile, c: Change, inexact: string[]): Finish {
     case 'mod-component':
     case 'del-component':
     case 'restore-component':
+    case 'purge-component':
       return prepComponent(pre, c, inexact);
     case 'set-token':
     case 'set-token-set':
     case 'set-token-theme':
     case 'set-tokens-status':
+    case 'move-token-set':
+    case 'move-token-set-group':
+    case 'rename-token-set-group':
       return prepTokens(pre, c, inexact);
     case 'set-tokens-source': {
       const prev = (pre.data as unknown as { tokensSource?: Uuid }).tokensSource ?? null;
@@ -210,23 +215,14 @@ function prepare(pre: ReplicaFile, c: Change, inexact: string[]): Finish {
       return prepPageEntry(pre, c, 'defaultGrids', c.gridType, 'gridType');
     case 'set-plugin-data':
       return prepPluginData(pre, c);
-    default: {
-      const t = (c as { type: string }).type;
-      if (t === 'purge-component') return prepComponent(pre, c, inexact);
-      if (t === 'move-token-set' || t === 'move-token-set-group' || t === 'rename-token-set-group')
-        return prepTokens(pre, c, inexact);
-      throw new Error(`invertChanges: cannot invert change type '${t}'`);
-    }
+    default:
+      throw new Error(`invertChanges: cannot invert change type '${(c as { type: string }).type}'`);
   }
 }
 
 // ---------------------------------------------------------------------------
 // Shapes
 // ---------------------------------------------------------------------------
-
-function childList(s: ShapeRecord | undefined): Uuid[] {
-  return (s?.['shapes'] as Uuid[] | undefined) ?? [];
-}
 
 /** add-obj changes that re-create `ids` (parent first) exactly as they were in `snap`. */
 function readdShapes(snap: Map<Uuid, ShapeRecord>, order: Uuid[], cref: ContainerRef): Change[] {
@@ -236,7 +232,7 @@ function readdShapes(snap: Map<Uuid, ShapeRecord>, order: Uuid[], cref: Containe
     if (!s) continue;
     const parentId = (s.parentId ?? s.frameId) as Uuid;
     const parent = snap.get(parentId);
-    const index = parent ? childList(parent).indexOf(id) : -1;
+    const index = parent ? childIds(parent).indexOf(id) : -1;
     out.push(
       asChange({
         type: 'add-obj',
@@ -300,7 +296,7 @@ function prepAddObj(pre: ReplicaFile, c: AddObjChange): Finish {
   // Re-adding an existing id replaces it; a later del-obj of it would also
   // remove whatever its new `shapes` list names. Snapshot all of that.
   const candidates = new Set<Uuid>([c.id, ...getChildrenIds(objects, c.id)]);
-  for (const k of childList(c.obj as ShapeRecord)) {
+  for (const k of childIds(c.obj as ShapeRecord)) {
     candidates.add(k);
     for (const d of getChildrenIds(objects, k)) candidates.add(d);
   }
@@ -320,11 +316,8 @@ function prepAddObj(pre: ReplicaFile, c: AddObjChange): Finish {
 
 /** `ids` sorted so every shape comes after its ancestors (stable otherwise). */
 function preorder(objects: Objects, ids: Uuid[]): Uuid[] {
-  const depth = (id: Uuid) => getParentIds(objects, id).length;
-  return ids
-    .map((id, i) => ({ id, i, d: depth(id) }))
-    .sort((a, b) => a.d - b.d || a.i - b.i)
-    .map((x) => x.id);
+  const depth = new Map(ids.map((id) => [id, getParentIds(objects, id).length]));
+  return [...ids].sort((a, b) => depth.get(a)! - depth.get(b)!);
 }
 
 function prepDelObj(pre: ReplicaFile, c: DelObjChange): Finish {
@@ -344,11 +337,7 @@ function prepModObj(pre: ReplicaFile, c: ModObjChange): Finish {
   const cref = ref(c);
   const shape = containerObjects(pre, c)?.[c.id];
   if (!shape) return () => [];
-  const attrs: string[] = [];
-  for (const op of c.operations) {
-    const keys = op.type === 'set' ? [op.attr] : op.type === 'assign' ? Object.keys(op.value) : [];
-    for (const k of keys.map(toCamel)) if (!attrs.includes(k)) attrs.push(k);
-  }
+  const attrs = [...new Set(opAttrs(c.operations).map(toCamel))];
   const prev = new Map(attrs.map((a) => [a, clone(shape[a])]));
   const prevTouched = clone(shape.touched);
   const prevRemote = shape.remoteSynced;
@@ -380,9 +369,9 @@ function prepModObj(pre: ReplicaFile, c: ModObjChange): Finish {
 
 function prepReorder(pre: ReplicaFile, c: ReorderChildrenChange): Finish {
   const cref = ref(c);
-  const before = clone(childList(containerObjects(pre, c)?.[c.parentId]));
+  const before = clone(childIds(containerObjects(pre, c)?.[c.parentId]));
   return (post) => {
-    const now = childList(containerObjects(post, c)?.[c.parentId]);
+    const now = childIds(containerObjects(post, c)?.[c.parentId]);
     if (deepEqual(before, now)) return [];
     return [
       asChange({
@@ -402,7 +391,7 @@ function prepMovObjects(pre: ReplicaFile, c: MovObjectsChange): Finish {
   if (!objects || movObjectsInvalidReason(objects, c)) return () => [];
   const prevParent = new Map(c.shapes.map((id) => [id, objects[id]!.parentId as Uuid]));
   const parents = [...new Set([...prevParent.values(), c.parentId])];
-  const lists = new Map(parents.map((p) => [p, clone(childList(objects[p]))]));
+  const lists = new Map(parents.map((p) => [p, clone(childIds(objects[p]))]));
   // frameIds the move will rewrite; restored if moving back does not.
   const touchedIds = new Set<Uuid>();
   for (const id of c.shapes)
@@ -459,29 +448,25 @@ function prepMovObjects(pre: ReplicaFile, c: MovObjectsChange): Finish {
 function framedDescendants(objects: Objects, id: Uuid): Uuid[] {
   const s = objects[id];
   if (!s || s.type === 'frame') return [];
-  return childList(s).flatMap((k) => [k, ...framedDescendants(objects, k)]);
+  return childIds(s).flatMap((k) => [k, ...framedDescendants(objects, k)]);
 }
 
 /** frameIds after applying the mov-objects in `changes` to `objects` (no mutation). */
 function predictFrameIds(objects: Objects, changes: Change[]): Map<Uuid, Uuid> {
-  const parentOf = new Map<Uuid, Uuid>();
   const frameIdOf = new Map<Uuid, Uuid>();
   const get = (id: Uuid) => frameIdOf.get(id) ?? (objects[id]?.frameId as Uuid);
   const walk = (id: Uuid, fid: Uuid) => {
     frameIdOf.set(id, fid);
     const s = objects[id];
     if (!s || s.type === 'frame') return;
-    for (const k of childList(s)) walk(k, fid);
+    for (const k of childIds(s)) walk(k, fid);
   };
   for (const ch of changes) {
     if (ch.type !== 'mov-objects') continue;
     const p = objects[ch.parentId];
     if (!p) continue;
     const fid = p.type === 'frame' ? (p.id as Uuid) : get(ch.parentId);
-    for (const id of ch.shapes) {
-      parentOf.set(id, ch.parentId);
-      walk(id, fid);
-    }
+    for (const id of ch.shapes) walk(id, fid);
   }
   const out = new Map<Uuid, Uuid>();
   for (const id of Object.keys(objects) as Uuid[]) out.set(id, get(id));
@@ -497,7 +482,7 @@ function groupConsistent(file: ReplicaFile, cref: ContainerRef, id: Uuid): boole
   const objects = containerObjects(file, cref);
   const group = objects?.[id];
   if (!objects || !group) return false;
-  const kids = childList(group)
+  const kids = childIds(group)
     .map((k) => objects[k])
     .filter((x): x is ShapeRecord => !!x);
   if (kids.length === 0) return true;
@@ -536,7 +521,7 @@ function sameContent(a: unknown, b: unknown): boolean {
 function prepRegObjects(
   pre: ReplicaFile,
   c: RegObjectsChange,
-  original: ReplicaFile | null,
+  original: ReplicaFile,
   recomputeAtEnd: (cref: ContainerRef, id: Uuid) => void,
   inexact: string[],
 ): Finish {
@@ -552,8 +537,8 @@ function prepRegObjects(
   }
   const explicit = new Set<Uuid>();
   for (const g of groups) {
-    if (original && containerObjects(original, cref)?.[g] === undefined) continue; // created by the batch
-    if (original && groupConsistent(original, cref, g)) recomputeAtEnd(cref, g);
+    if (containerObjects(original, cref)?.[g] === undefined) continue; // created by the batch
+    if (groupConsistent(original, cref, g)) recomputeAtEnd(cref, g);
     else explicit.add(g);
   }
   const prev = new Map(
@@ -576,11 +561,9 @@ function prepRegObjects(
       }
       if (ops.length) {
         out.push(asChange({ type: 'mod-obj', ...cref, id: g, operations: ops }));
-        if (original) {
-          inexact.push(
-            `group ${String(now.name ?? g)} had geometry not matching its children; undo restores it with mod-obj selrect/points, which the JSON API rejects (needs Transit)`,
-          );
-        }
+        inexact.push(
+          `group ${String(now.name ?? g)} had geometry not matching its children; undo restores it with mod-obj selrect/points, which the JSON API rejects (needs Transit)`,
+        );
       }
     }
     return out;
@@ -607,10 +590,7 @@ function prepPage(pre: ReplicaFile, c: Change): Finish {
       : [];
   switch (c.type) {
     case 'add-page':
-      return () =>
-        page
-          ? [asChange({ type: 'del-page', id: pageId }), ...restore()]
-          : [asChange({ type: 'del-page', id: pageId })];
+      return () => [asChange({ type: 'del-page', id: pageId }), ...restore()];
     case 'del-page':
       return () => restore();
     case 'mod-page':
@@ -801,7 +781,7 @@ export function restoreComponentRecord(prev: Rec, post?: ReplicaFile): Change[] 
   const done = () => sameComponent(cur(), prev);
   let now = cur();
   if (!now) {
-    const add: AddComponentWire = {
+    const add: AddComponentChange = {
       type: 'add-component',
       id,
       name: prev['name'] as string,
@@ -926,32 +906,27 @@ function prepTokens(pre: ReplicaFile, c: Change, inexact: string[]): Finish {
         ];
         break;
       }
+      case 'move-token-set-group':
+      case 'rename-token-set-group':
+        inv = invSetGroup(preLib, postLib, c);
+        break;
       default: {
-        const mv = c as unknown as MoveTokenSetChange;
-        const t = (c as { type: string }).type;
+        const mv = c as MoveTokenSetChange;
         inv = [];
-        if (t === 'rename-token-set-group' || t === 'move-token-set-group') {
-          inv = invSetGroup(preLib, postLib, c);
-        } else if (mv.type === 'move-token-set') {
-          const from = mv.fromPath.join('/');
-          const to = mv.toPath.join('/');
-          const moved = preLib.sets.find((x) => x.name === from);
-          if (
-            moved &&
-            from !== to &&
-            postLib.sets.some((x) => x.id === moved.id && x.name === to)
-          ) {
-            inv = [
-              asChange({
-                type: 'move-token-set',
-                fromPath: mv.toPath,
-                toPath: mv.fromPath,
-                beforePath: null,
-                beforeGroup: null,
-              }),
-            ];
-          }
-        } else inexact.push(`${(c as { type: string }).type}: not inverted`);
+        const from = mv.fromPath.join('/');
+        const to = mv.toPath.join('/');
+        const moved = preLib.sets.find((x) => x.name === from);
+        if (moved && from !== to && postLib.sets.some((x) => x.id === moved.id && x.name === to)) {
+          inv = [
+            asChange({
+              type: 'move-token-set',
+              fromPath: mv.toPath,
+              toPath: mv.fromPath,
+              beforePath: null,
+              beforeGroup: null,
+            }),
+          ];
+        }
       }
     }
     // Verify on a copy of the token library and fix the set order if needed.
@@ -1049,14 +1024,16 @@ function invSetGroup(preLib: TokensLibModel, postLib: TokensLibModel, c: Change)
   const ids = new Set(moved.map((s) => s.id));
   for (const clobbered of preLib.sets.filter((s) => targets.has(s.name) && !ids.has(s.id))) {
     out.push(...restoreSetChanges(clobbered));
-    for (const t of themesReferencing(preLib, clobbered.name))
-      out.push(asChange({ type: 'set-token-theme', id: t.id, attrs: fullThemeAttrs(t) }));
+    out.push(...restoreThemesUsing(preLib, clobbered.name));
   }
   return out;
 }
 
-function themesReferencing(lib: TokensLibModel, name: string): TokenThemeModel[] {
-  return lib.themes.filter((t) => t.sets.includes(name));
+/** Changes that put back every theme with the set `name`. */
+function restoreThemesUsing(lib: TokensLibModel, name: string): Change[] {
+  return lib.themes
+    .filter((t) => t.sets.includes(name))
+    .map((t) => asChange({ type: 'set-token-theme', id: t.id, attrs: fullThemeAttrs(t) }));
 }
 
 function invSetTokenSet(
@@ -1065,13 +1042,9 @@ function invSetTokenSet(
   c: SetTokenSetChange,
 ): Change[] {
   const prevSet = preLib.sets.find((s) => s.id === c.id);
-  const restoreThemes = (name: string) =>
-    themesReferencing(preLib, name).map((t) =>
-      asChange({ type: 'set-token-theme', id: t.id, attrs: fullThemeAttrs(t) }),
-    );
   if (!c.attrs) {
     if (!prevSet) return [];
-    return [...restoreSetChanges(prevSet), ...restoreThemes(prevSet.name)];
+    return [...restoreSetChanges(prevSet), ...restoreThemesUsing(preLib, prevSet.name)];
   }
   if (!prevSet) {
     const created = postLib.sets.find((s) => !preLib.sets.some((p) => p.id === s.id));
@@ -1079,7 +1052,7 @@ function invSetTokenSet(
     const out: Change[] = [asChange({ type: 'set-token-set', id: created.id, attrs: null })];
     const replaced = preLib.sets.find((s) => s.name === created.name);
     if (replaced) out.push(...restoreSetChanges(replaced));
-    out.push(...restoreThemes(created.name));
+    out.push(...restoreThemesUsing(preLib, created.name));
     return out;
   }
   const out: Change[] = restoreSetChanges(prevSet);

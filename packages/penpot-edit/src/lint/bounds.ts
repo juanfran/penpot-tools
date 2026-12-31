@@ -29,6 +29,7 @@
  * axis-aligned box over-approximates), and so are hidden layers and the
  * page's top-level boards.
  */
+import { MIN, SIZING, WORD, type Axis } from './collapsed.ts';
 import {
   boxOf,
   clips,
@@ -75,12 +76,7 @@ function intoCopyPadding(parent: Rec, pb: Box, s: Rec, drawn: Box): string | und
   const right = Number(p['p2'] ?? 0);
   if (left <= TOL && right <= TOL) return undefined;
   const content: Box = { ...pb, x: pb.x + left, width: Math.max(0, pb.width - left - right) };
-  const parts: string[] = [];
-  const l = content.x - drawn.x;
-  const r = drawn.x + drawn.width - (content.x + content.width);
-  if (l > TOL) parts.push(`${fmt(l)}px left`);
-  if (r > TOL) parts.push(`${fmt(r)}px right`);
-  return parts.length ? parts.join(', ') : undefined;
+  return overhang(content, drawn) || undefined;
 }
 
 /** Nearest ancestor board (through groups), or undefined at the page root. */
@@ -92,9 +88,7 @@ function containingBoard(ctx: LintContext, s: Rec): Rec | undefined {
   return undefined;
 }
 
-type Axis = 'h' | 'v';
-const SIZING = { h: 'layoutItemHSizing', v: 'layoutItemVSizing' } as const;
-const WORD = { h: 'width', v: 'height' } as const;
+const minOf = (c: Rec, axis: Axis) => Number(c[MIN[axis]] ?? 0) || 0;
 
 const isFlex = (s: Rec | undefined): s is Rec => !!s && isBoard(s) && s['layout'] === 'flex';
 const rowDir = (s: Rec) => String(s['layoutFlexDir'] ?? 'row').startsWith('row');
@@ -151,9 +145,7 @@ function checkGridFill(ctx: LintContext, s: Rec): void {
     if (!peers.every((c) => c[SIZING[axis]] === 'fill')) continue;
     // report once per track: on its first item
     if (peers[0] !== s) continue;
-    const minOf = (c: Rec) =>
-      Number(c[axis === 'h' ? 'layoutItemMinW' : 'layoutItemMinH'] ?? 0) || 0;
-    const min = Math.max(0, ...peers.map(minOf));
+    const min = Math.max(0, ...peers.map((c) => minOf(c, axis)));
     const w = WORD[axis];
     ctx.report(
       'outside-parent',
@@ -183,10 +175,8 @@ function checkFillInHug(ctx: LintContext, s: Rec): void {
     if (s[SIZING[axis]] !== 'fill' || p[SIZING[axis]] !== 'auto') continue;
     const kids = flowKids(ctx, p);
     if (axis !== main && !kids.every((c) => c[SIZING[axis]] === 'fill')) continue;
-    const minOf = (c: Rec) =>
-      Number(c[axis === 'h' ? 'layoutItemMinW' : 'layoutItemMinH'] ?? 0) || 0;
     // Main axis: its own min; across: the line is the largest min of all.
-    const min = axis === main ? minOf(s) : Math.max(0, ...kids.map(minOf));
+    const min = axis === main ? minOf(s, axis) : Math.max(0, ...kids.map((c) => minOf(c, axis)));
     const w = WORD[axis];
     ctx.report(
       'outside-parent',

@@ -29,8 +29,6 @@ import {
   isInstanceHead,
   isMainInstance,
   isVariantContainer,
-  libraryMap,
-  locateShape,
   mergePathItem,
   normalizePathName,
   pageObjects,
@@ -44,23 +42,9 @@ import {
   type Rec,
   type ShapeRecord,
 } from './model.ts';
+import { LAYOUT_CHILD_ATTRS } from './instantiate.ts';
 
 const IDENTITY = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
-
-/** Layout-child attrs a wrapping board takes from a single wrapped shape (Penpot `layout-child-attrs`). */
-const LAYOUT_CHILD_ATTRS = [
-  'layoutItemMargin',
-  'layoutItemMarginType',
-  'layoutItemHSizing',
-  'layoutItemVSizing',
-  'layoutItemMaxH',
-  'layoutItemMinH',
-  'layoutItemMaxW',
-  'layoutItemMinW',
-  'layoutItemAbsolute',
-  'layoutItemZIndex',
-  'layoutItemAlignSelf',
-];
 
 /** A board as Penpot's `setup-shape` makes it for "selection to board" (fill-less, hidden in viewer). */
 export function wrapperBoard(
@@ -123,12 +107,6 @@ export interface CreateComponentOptions {
   /** Ids to use (tests, idempotent retries). */
   componentId?: Uuid;
   boardId?: Uuid;
-  /**
-   * An artwork main (see {@link artworkLayers}: an icon, an imported SVG)
-   * gets `scale` constraints on its layers left at the default left / top,
-   * so a copy sized to another px size scales its drawing. Default true.
-   */
-  scaleArtwork?: boolean;
 }
 
 /** Layer types an artwork main is drawn with (`svg-raw`: an SVG import). */
@@ -207,10 +185,8 @@ export function planCreateComponent(
   const single = shapes.length === 1 && isFrame(first) && !isInstanceHead(first);
 
   let rootId: Uuid;
-  let oldRootChildren: Uuid[];
   if (single) {
     rootId = first.id as Uuid;
-    oldRootChildren = childIds(first);
   } else {
     if (shapes.length > 1 && shapes.every(isFrame))
       b.warn(
@@ -227,6 +203,7 @@ export function planCreateComponent(
       parentId,
       (first.frameId as Uuid) ?? ROOT_ID,
     );
+    // a wrapping board takes the layout-child attrs of a single wrapped shape
     if (shapes.length === 1 && hasLayout(objects[parentId])) {
       for (const k of LAYOUT_CHILD_ATTRS) if (first[k] !== undefined) (board as Rec)[k] = first[k];
     }
@@ -252,7 +229,6 @@ export function planCreateComponent(
     for (const s of ordered) {
       b.setAttrs(pageId, s.id as Uuid, { constraintsH: 'scale', constraintsV: 'scale' });
     }
-    oldRootChildren = ordered.map((s) => s.id as Uuid);
   }
 
   if (opts.name !== undefined) {
@@ -287,8 +263,7 @@ export function planCreateComponent(
   for (const id of getChildrenIds(objs, rootId)) {
     if (objs[id]?.componentRoot !== undefined) b.setAttrs(pageId, id, { componentRoot: null });
   }
-  void oldRootChildren;
-  if (opts.scaleArtwork !== false && scaleArtwork(b, pageId, rootId) > 0)
+  if (scaleArtwork(b, pageId, rootId) > 0)
     b.note(pageId, rootId, 'artwork: its layers scale with it (constraints scale)');
   b.rootIds.push(rootId);
   return { ...b.finish(), componentId, mainId: rootId };
@@ -297,16 +272,12 @@ export function planCreateComponent(
 // --- main → copies propagation (the slice of Penpot's component sync we need) ---
 
 /**
- * After a main shape's `attrs` changed, give every copy of it (in this file,
- * any page, through nested chains) the new value unless the copy has that
- * attr's sync group touched — what Penpot's component sync does when the
- * editor saves a main. Only for the attrs our planners change on mains.
+ * After a main shape's name changed, give every copy of it (in this file,
+ * any page, through nested chains) the new one unless the copy has its
+ * name group touched — what Penpot's component sync does when the editor
+ * saves a main.
  */
-export function propagateToCopies(
-  b: PlanBuilder,
-  mainId: Uuid,
-  attrs: Record<string, string>,
-): void {
+function propagateToCopies(b: PlanBuilder, mainId: Uuid): void {
   const frontier: Uuid[] = [mainId];
   const seen = new Set<Uuid>(frontier);
   const valueOf = (id: Uuid): Rec | undefined => {
@@ -329,12 +300,8 @@ export function propagateToCopies(
           : s.shapeRef;
         if (copied !== ref || seen.has(s.id as Uuid)) continue;
         seen.add(s.id as Uuid);
-        const touched = touchedOf(s);
-        const patch: Rec = {};
-        for (const [attr, group] of Object.entries(attrs)) {
-          if (!touched.includes(group)) patch[attr] = origin[attr];
-        }
-        b.setAttrs(pid, s.id as Uuid, patch, { ignoreTouched: true });
+        if (!touchedOf(s).includes('name-group'))
+          b.setAttrs(pid, s.id as Uuid, { name: origin.name }, { ignoreTouched: true });
         frontier.push(s.id as Uuid);
       }
     }
@@ -391,7 +358,7 @@ export function planRenameComponent(
   }
   b.emit(modComponent(c, { name, path }));
   b.setAttrs(c.mainInstancePage, c.mainInstanceId, { name: clean });
-  propagateToCopies(b, c.mainInstanceId, { name: 'name-group' });
+  propagateToCopies(b, c.mainInstanceId);
   b.rootIds.push(c.mainInstanceId);
   b.warn(
     'copies in other files that use this library get the new name when Penpot syncs them (on open, after accepting the library update)',
@@ -425,7 +392,7 @@ export function planAnnotateComponent(
     );
   }
   const b = new PlanBuilder(file);
-  const label = c.path ? `${c.path} / ${c.name}` : c.name;
+  const label = componentFullName(c);
   let text = annotation;
   if (text !== null && text.trim() === '') {
     b.warn('an empty annotation removes it (the editor never keeps a blank one)');
@@ -488,7 +455,6 @@ export function planDuplicateComponent(
   const newCompId = opts.newComponentId ?? (randomUUID() as Uuid);
   const order = subtreePreorder(objects, main.id as Uuid);
   const ids = new Map(order.map((id) => [id, randomUUID() as Uuid]));
-  const inverted = new Map([...ids].map(([a, n]) => [n, a]));
   // mains of other components inside this one (legacy files)
   const nestedMains = new Set(
     order.filter(
@@ -504,14 +470,9 @@ export function planDuplicateComponent(
     n.frameId = ids.get(objects[id]!.frameId as Uuid) ?? (objects[id]!.frameId as Uuid);
     if (Array.isArray(n['shapes']))
       n['shapes'] = (n['shapes'] as Uuid[]).map((x) => ids.get(x) ?? x);
-    const origin = inverted.get(n.id as Uuid)!;
-    if (nestedMains.has(origin)) delete n['mainInstance'];
-    if (
-      [...parentsOf(objects, origin), objects[origin]].some(
-        (p) => p && nestedMains.has(p.id as Uuid),
-      )
-    )
-      n['shapeRef'] = origin;
+    if (nestedMains.has(id)) delete n['mainInstance'];
+    if ([...parentsOf(objects, id), objects[id]].some((p) => p && nestedMains.has(p.id as Uuid)))
+      n['shapeRef'] = id;
     return n;
   });
   for (const s of shapes)
@@ -562,7 +523,7 @@ export function renameVariantSetInto(
   const r = variantSetRename(b.scratch, pageId, variantId, clean);
   for (const n of r.names) b.setAttrs(pageId, n.id, { name: n.name });
   b.emit(...r.components);
-  for (const n of r.names.slice(1)) propagateToCopies(b, n.id, { name: 'name-group' });
+  for (const n of r.names.slice(1)) propagateToCopies(b, n.id);
   b.rootIds.push(variantId);
 }
 
@@ -783,5 +744,3 @@ export function planRestoreComponent(
   b.rootIds.push(c.mainInstanceId);
   return b.finish();
 }
-
-export { libraryMap, locateShape };

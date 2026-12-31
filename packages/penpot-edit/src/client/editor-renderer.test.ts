@@ -9,23 +9,20 @@ import { PenpotClient } from './client.ts';
 
 describe('resolveEditorRenderer (frontend setup-wasm-features)', () => {
   it('with the default flags the profile decides, svg unless it chose wasm; the team is not read', () => {
-    expect(resolveEditorRenderer({}).renderer).toBe('svg');
-    expect(resolveEditorRenderer({ profileRenderer: 'svg' }).renderer).toBe('svg');
+    expect(resolveEditorRenderer({})).toBe('svg');
+    expect(resolveEditorRenderer({ profileRenderer: 'svg' })).toBe('svg');
     expect(
-      resolveEditorRenderer({ profileRenderer: undefined, teamFeatures: ['render-wasm/v1'] })
-        .renderer,
+      resolveEditorRenderer({ profileRenderer: undefined, teamFeatures: ['render-wasm/v1'] }),
     ).toBe('svg');
-    expect(resolveEditorRenderer({ profileRenderer: 'wasm' }).renderer).toBe('wasm');
+    expect(resolveEditorRenderer({ profileRenderer: 'wasm' })).toBe('wasm');
   });
 
   it('without the renderer switch: the instance flag, else the team feature', () => {
     const flags = 'enable-login disable-render-switch';
-    expect(resolveEditorRenderer({ flags, profileRenderer: 'svg' }).renderer).toBe('wasm');
+    expect(resolveEditorRenderer({ flags, profileRenderer: 'svg' })).toBe('wasm');
     const off = `${flags} disable-feature-render-wasm`;
-    expect(resolveEditorRenderer({ flags: off, profileRenderer: 'wasm' }).renderer).toBe('svg');
-    expect(resolveEditorRenderer({ flags: off, teamFeatures: ['render-wasm/v1'] }).renderer).toBe(
-      'wasm',
-    );
+    expect(resolveEditorRenderer({ flags: off, profileRenderer: 'wasm' })).toBe('svg');
+    expect(resolveEditorRenderer({ flags: off, teamFeatures: ['render-wasm/v1'] })).toBe('wasm');
   });
 
   it('flags: defaults, then enable/disable in order (last wins)', () => {
@@ -71,7 +68,7 @@ describe('PenpotClient.editorRenderer', () => {
 
   it('reads the profile setting under the default flags (cached), the team only without the switch', async () => {
     const { c, calls } = client({ props: { renderer: 'wasm' } }, 'enable-mcp');
-    expect((await c.editorRenderer('team' as never)).renderer).toBe('wasm');
+    expect(await c.editorRenderer('team' as never)).toBe('wasm');
     await c.editorRenderer('team' as never);
     // both asked at once
     expect([...calls].sort()).toEqual(['/api/rpc/command/get-profile', '/js/config.js']);
@@ -79,7 +76,7 @@ describe('PenpotClient.editorRenderer', () => {
     const off = client({ props: {} }, 'disable-render-switch disable-feature-render-wasm', {
       features: ['render-wasm/v1'],
     });
-    expect((await off.c.editorRenderer('team' as never)).renderer).toBe('wasm');
+    expect(await off.c.editorRenderer('team' as never)).toBe('wasm');
     expect(off.calls).toContain('/api/rpc/command/get-team');
   });
 
@@ -91,7 +88,7 @@ describe('PenpotClient.editorRenderer', () => {
     let now = 1_000_000;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     const { c, calls } = client({}, null);
-    expect((await c.editorRenderer()).renderer).toBe('svg');
+    expect(await c.editorRenderer()).toBe('svg');
     await c.editorRenderer();
     // not one read per write
     expect(calls.filter((u) => u === '/js/config.js')).toHaveLength(1);
@@ -113,17 +110,17 @@ describe('PenpotClient.editorRenderer', () => {
         });
       }) as typeof fetch,
     });
-    expect((await flaky.editorRenderer()).renderer).toBe('svg');
+    expect(await flaky.editorRenderer()).toBe('svg');
     fail = false;
-    expect((await flaky.editorRenderer()).renderer).toBe('svg');
+    expect(await flaky.editorRenderer()).toBe('svg');
     expect(profileReads).toBe(1);
     now += 11_000;
-    expect((await flaky.editorRenderer()).renderer).toBe('wasm');
+    expect(await flaky.editorRenderer()).toBe('wasm');
   });
 
   it('without the switch but with the instance flag: the profile does not decide and the team is not read', async () => {
     const { c, calls } = client({}, 'disable-render-switch enable-feature-render-wasm');
-    expect((await c.editorRenderer('team' as never)).renderer).toBe('wasm');
+    expect(await c.editorRenderer('team' as never)).toBe('wasm');
     expect(calls).not.toContain('/api/rpc/command/get-team');
   });
 
@@ -140,15 +137,15 @@ describe('PenpotClient.editorRenderer', () => {
     const profile = { props: { renderer: 'wasm' } };
     const { c, calls } = client(profile, '');
     const reads = () => calls.filter((u) => u.endsWith('/get-profile')).length;
-    expect((await c.editorRenderer()).renderer).toBe('wasm');
+    expect(await c.editorRenderer()).toBe('wasm');
     profile.props.renderer = 'svg';
     now += 61_000;
-    expect((await c.editorRenderer()).renderer).toBe('wasm');
+    expect(await c.editorRenderer()).toBe('wasm');
     expect(reads()).toBe(2);
-    expect((await c.editorRenderer()).renderer).toBe('svg');
+    expect(await c.editorRenderer()).toBe('svg');
     // too old to serve: read first
     profile.props.renderer = 'wasm';
     now += 11 * 60_000;
-    expect((await c.editorRenderer()).renderer).toBe('wasm');
+    expect(await c.editorRenderer()).toBe('wasm');
   });
 });

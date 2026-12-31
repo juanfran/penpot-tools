@@ -20,7 +20,7 @@ import { planEdit } from '../../ops/plan.ts';
 import { executeWrite } from '../../execute.ts';
 import { ReplicaStore } from '../../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../../testing/conformance-env.ts';
-import { frame, rect } from '../../testing/fixtures.ts';
+import { barePlan, frame, rect } from '../../testing/fixtures.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../../types.ts';
 import {
   planCombineAsVariants,
@@ -145,14 +145,7 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
     return res.plan;
   }
 
-  const raw = (changes: Change[]): WritePlan => ({
-    changes,
-    inverse: [],
-    preconditions: [],
-    diff: [],
-    warnings: [],
-    rootIds: [],
-  });
+  const raw = barePlan;
 
   async function editor(...events: string[]): Promise<void> {
     await oracle.open(F, page);

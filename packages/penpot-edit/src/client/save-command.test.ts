@@ -72,11 +72,6 @@ describe('Penpot 2.19 / 2.20 (update-file)', () => {
       }) as typeof fetch,
     });
     await c.updateFile({ ...args, changes: [rename('A'), mov] });
-    await c.updateFile({
-      ...args,
-      changes: [],
-      commits: [{ commitId: COMMIT, changes: [rename('A')] }],
-    });
     await c.updateFile({ ...args, changes: [rename('A')], wire: 'json' });
     // recorded from the client before it knew update-file-v2
     expect(sent).toMatchInlineSnapshot(`
@@ -84,10 +79,6 @@ describe('Penpot 2.19 / 2.20 (update-file)', () => {
         [
           "http://penpot.test/api/rpc/command/update-file",
           "["^ ","~:id","~u08e7d139-0000-4000-8000-000000000001","~:session-id","~u08e7d139-0000-4000-8000-000000000005","~:revn",0,"~:vern",0,"~:features",["~#set",["components/v2"]],"~:changes",[["^ ","~:type","~:mod-obj","~:page-id","~u08e7d139-0000-4000-8000-000000000003","^0","~u08e7d139-0000-4000-8000-000000000004","~:operations",[["^ ","^7","~:set","~:attr","~:name","~:val","A"]]],["^ ","^7","~:mov-objects","^9","~u08e7d139-0000-4000-8000-000000000003","~:parent-id","~u00000000-0000-0000-0000-000000000000","~:shapes",["~u08e7d139-0000-4000-8000-000000000004"],"~:index",0]]]",
-        ],
-        [
-          "http://penpot.test/api/rpc/command/update-file",
-          "["^ ","~:id","~u08e7d139-0000-4000-8000-000000000001","~:session-id","~u08e7d139-0000-4000-8000-000000000005","~:revn",0,"~:vern",0,"~:features",["~#set",["components/v2"]],"~:changes-with-metadata",[["^ ","~:changes",[["^ ","~:type","~:mod-obj","~:page-id","~u08e7d139-0000-4000-8000-000000000003","^0","~u08e7d139-0000-4000-8000-000000000004","~:operations",[["^ ","^8","~:set","~:attr","~:name","~:val","A"]]]],"~:commit-id","~u08e7d139-0000-4000-8000-000000000006"]]]",
         ],
         [
           "http://penpot.test/api/rpc/command/update-file",
@@ -133,7 +124,7 @@ describe('Penpot 2.21 (update-file-v2)', () => {
         },
       ],
     });
-    expect(r).toMatchObject({ revn: 5, previousRevn: 4, saved: true, lagged: [], repaired: false });
+    expect(r).toMatchObject({ revn: 5, previousRevn: 4, saved: true, lagged: [] });
     expect(r.unlisted).toBeUndefined();
   });
 
@@ -196,32 +187,6 @@ describe('Penpot 2.21 (update-file-v2)', () => {
     );
   });
 
-  it('with commits, reports the rejected suffix', async () => {
-    const { c, server } = v221({
-      reject: (changes) =>
-        changes[0]!.type === 'mov-objects'
-          ? { type: 'validation', code: 'invalid-move' }
-          : undefined,
-    });
-    await c.getFile(FILE);
-    const r = await c.updateFile({
-      ...args,
-      changes: [],
-      commits: [{ changes: [rename('A')] }, { changes: [mov] }, { changes: [rename('B')] }],
-    });
-    const ids = server.calls[0]!.params.commits.map((x) => x.commitId);
-    expect(r).toMatchObject({
-      revn: 1,
-      saved: true,
-      acceptedCommitIds: [ids[0]],
-      rejected: {
-        commitIds: ids.slice(1),
-        failedCommitId: ids[1],
-        error: { code: 'invalid-move' },
-      },
-    });
-  });
-
   it('says which revisions others saved that the answer does not list', async () => {
     const { c } = v221({ revn: 6 });
     await c.getFile(FILE);
@@ -235,7 +200,6 @@ describe('Penpot 2.21 (update-file-v2)', () => {
     const r = await c.updateFile({ ...args, revn: 2, changes: [rename('A')] });
     expect(r).toMatchObject({
       revn: 3,
-      repaired: true,
       lagged: [{ revn: 3, sessionId: REPAIR_SESSION_ID, changes: [rename('fixed')] }],
     });
   });

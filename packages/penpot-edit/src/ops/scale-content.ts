@@ -11,36 +11,18 @@
  * bindings of the scaled attributes are removed (both reported by the
  * caller), since their values no longer match.
  */
+import { RADIUS_KEYS, SIZING_KEYS, SPACING_KEYS, STROKE_WIDTH_KEYS } from '../tokens/attributes.ts';
+
 type Rec = Record<string, unknown>;
 
 /** Token attributes whose value a scale changes. */
-export const SCALED_TOKEN_ATTRS = new Set([
-  'width',
-  'height',
-  'r1',
-  'r2',
-  'r3',
-  'r4',
+const SCALED_TOKEN_ATTRS = new Set<string>([
+  ...SIZING_KEYS,
+  ...RADIUS_KEYS,
   'strokeWidth',
-  'strokeWidthTop',
-  'strokeWidthRight',
-  'strokeWidthBottom',
-  'strokeWidthLeft',
+  ...STROKE_WIDTH_KEYS,
+  ...SPACING_KEYS,
   'shadow',
-  'rowGap',
-  'columnGap',
-  'p1',
-  'p2',
-  'p3',
-  'p4',
-  'm1',
-  'm2',
-  'm3',
-  'm4',
-  'layoutItemMinW',
-  'layoutItemMaxW',
-  'layoutItemMinH',
-  'layoutItemMaxH',
   'fontSize',
   'letterSpacing',
   'typography',
@@ -120,21 +102,10 @@ export function scaleContent(
       }));
     }
   }
-  for (const k of ['r1', 'r2', 'r3', 'r4'])
-    if (typeof shape[k] === 'number') patch[k] = mul(shape[k], f);
+  for (const k of RADIUS_KEYS) if (typeof shape[k] === 'number') patch[k] = mul(shape[k], f);
   if (Array.isArray(shape['strokes']) && shape['strokes'].length)
     patch['strokes'] = (shape['strokes'] as Rec[]).map((s) =>
-      scaleKeys(
-        s,
-        [
-          'strokeWidth',
-          'strokeWidthTop',
-          'strokeWidthRight',
-          'strokeWidthBottom',
-          'strokeWidthLeft',
-        ],
-        f,
-      ),
+      scaleKeys(s, ['strokeWidth', ...STROKE_WIDTH_KEYS], f),
     );
   if (Array.isArray(shape['shadow']) && shape['shadow'].length)
     patch['shadow'] = (shape['shadow'] as Rec[]).map((s) =>

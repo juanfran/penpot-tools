@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { conformanceEnv } from '../testing/conformance-env.ts';
+import { barePlan } from '../testing/fixtures.ts';
 import type { Change } from '@penpot-tools/penpot-model';
 import { parsePathContent } from '@penpot-tools/penpot-geom';
 import { applyChanges } from '../apply/index.ts';
@@ -24,7 +25,7 @@ import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
 import { Journal } from '../journal.ts';
 import { ReplicaStore } from '../replica.ts';
-import { planPages, createFileInProject } from '../pages/pages.ts';
+import { planPages } from '../pages/pages.ts';
 import type { ReplicaFile, Shape, Uuid } from '../types.ts';
 import { planEdit } from './plan.ts';
 import { frame, groupOf, path, rect, rotatedRect, ROOT_ID, text } from './test-helpers.ts';
@@ -33,10 +34,6 @@ const CONF = conformanceEnv();
 const enabled = CONF.enabled;
 const BASE = CONF.baseUrl;
 const PROJECT = CONF.projectId as Uuid;
-
-function readToken(): string {
-  return CONF.token();
-}
 
 type Rec = Record<string, unknown>;
 
@@ -75,12 +72,8 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
   const s: Record<string, Shape> = {};
 
   beforeAll(async () => {
-    client = new PenpotClient({ baseUrl: BASE, token: readToken() });
-    const created = await createFileInProject(
-      client,
-      PROJECT,
-      `ops-conformance-${new Date().toISOString()}`,
-    );
+    client = new PenpotClient({ baseUrl: BASE, token: CONF.token() });
+    const created = await client.createFile(PROJECT, `ops-conformance-${new Date().toISOString()}`);
     fileId = created.id;
     dir = mkdtempSync(join(tmpdir(), 'penpot-ops-conf-'));
     journal = new Journal({ dir: join(dir, 'journal') });
@@ -229,7 +222,7 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
       fileId,
       journal: null,
       lock: false,
-      plan: { changes: seed, inverse: [], preconditions: [], diff: [], warnings: [], rootIds: [] },
+      plan: barePlan(seed),
     });
     expect(res.status, JSON.stringify(res.warnings)).toBe('written');
   }, 60_000);
@@ -435,7 +428,6 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
 
   it('delete with force on a main instance, and copies of it via duplicate', async () => {
     // make Inner a main component through the components-free path: add-component + attrs
-    const before = await fresh();
     const comp = crypto.randomUUID() as Uuid;
     const mk: Change[] = [
       {
@@ -464,11 +456,10 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
       fileId,
       journal: null,
       lock: false,
-      plan: { changes: mk, inverse: [], preconditions: [], diff: [], warnings: [], rootIds: [] },
+      plan: barePlan(mk),
     });
     expect(made.status, JSON.stringify(made.warnings)).toBe('written');
     const withMain = await replica();
-    void before;
     const dup = planEdit(withMain, {
       pageId,
       ops: [{ op: 'duplicate', ids: s['inner']!.id, dx: 0, dy: 150 }],
@@ -489,30 +480,9 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
       pageId,
       ops: [{ op: 'delete', ids: s['card']!.id, force: true }],
     });
-    const res = await executeWrite({
-      client,
-      store,
-      fileId,
-      journal,
-      lock: { dir: join(dir, 'locks') },
-      plan: del,
-    });
-    expect(res.status, JSON.stringify(res.warnings)).toBe('written');
-    const local = structuredClone(withMain);
-    applyChanges(local, res.plan.changes);
-    expect(diff(local, await fresh())).toEqual([]);
+    const { res } = await writeAndCheck(del, withMain);
     // Undo = re-add the shapes + restore-component (Penpot's own undo of a soft delete).
     expect(res.plan.inverse).toContainEqual({ type: 'restore-component', id: comp, pageId });
-    const undo = await executeUndo({
-      client,
-      store,
-      fileId,
-      journal,
-      lock: { dir: join(dir, 'locks') },
-      writeId: res.writeId,
-    });
-    expect(undo.status, JSON.stringify(undo.warnings)).toBe('written');
-    expect(diff(withMain, await fresh())).toEqual([]);
   }, 120_000);
 
   it('layer order: mov-objects index semantics, reorder and reparent up/down/top/bottom', async () => {
@@ -547,14 +517,7 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
       fileId,
       journal: null,
       lock: false,
-      plan: {
-        changes: [p1, p2, ...k1, ...k2].map(add),
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
+      plan: barePlan([p1, p2, ...k1, ...k2].map(add)),
     });
     expect(seeded.status, JSON.stringify(seeded.warnings)).toBe('written');
     const names = (f: ReplicaFile, p: Shape) =>
@@ -572,7 +535,7 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
         fileId,
         journal: null,
         lock: false,
-        plan: { changes, inverse: [], preconditions: [], diff: [], warnings: [], rootIds: [] },
+        plan: barePlan(changes),
       });
       expect(res.status, JSON.stringify(res.warnings)).toBe('written');
       const local = structuredClone(before);

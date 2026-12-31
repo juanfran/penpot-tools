@@ -22,8 +22,6 @@ export interface LockOptions {
   staleMs?: number;
   /** Poll interval while waiting. Default 50 ms (with jitter). */
   pollMs?: number;
-  /** Heartbeat period while held. Default staleMs / 3. 0 disables. */
-  heartbeatMs?: number;
 }
 
 export interface LockInfo {
@@ -35,10 +33,6 @@ export interface LockInfo {
 }
 
 export class LockTimeoutError extends Error {
-  readonly path: string;
-  readonly holder: LockInfo | null;
-
-  // No parameter properties: this module also runs under Node's type stripping.
   constructor(path: string, holder: LockInfo | null) {
     super(
       `timed out waiting for lock ${path}` +
@@ -47,8 +41,6 @@ export class LockTimeoutError extends Error {
           : ''),
     );
     this.name = 'LockTimeoutError';
-    this.path = path;
-    this.holder = holder;
   }
 }
 
@@ -102,7 +94,7 @@ export async function acquireFileLock(fileId: string, opts: LockOptions = {}): P
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const staleMs = opts.staleMs ?? 60_000;
   const pollMs = opts.pollMs ?? 50;
-  const heartbeatMs = opts.heartbeatMs ?? Math.floor(staleMs / 3);
+  const heartbeatMs = Math.floor(staleMs / 3);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, `${safeName(fileId)}.lock`);
   const deadline = Date.now() + timeoutMs;
@@ -164,27 +156,24 @@ async function takeOver(path: string, judged: LockInfo | null): Promise<void> {
 
 function makeHandle(path: string, info: LockInfo, heartbeatMs: number): FileLock {
   let released = false;
-  let timer: NodeJS.Timeout | undefined;
-  if (heartbeatMs > 0) {
-    timer = setInterval(() => {
-      void (async () => {
-        const cur = await readLock(path);
-        if (released || cur?.token !== info.token) return;
-        info.heartbeatAt = Date.now();
-        const tmp = `${path}.hb-${info.token}`;
-        await fs.writeFile(tmp, JSON.stringify(info), { mode: 0o600 });
-        await fs.rename(tmp, path).catch(() => fs.rm(tmp, { force: true }));
-      })().catch(() => undefined);
-    }, heartbeatMs);
-    timer.unref();
-  }
+  const timer = setInterval(() => {
+    void (async () => {
+      const cur = await readLock(path);
+      if (released || cur?.token !== info.token) return;
+      info.heartbeatAt = Date.now();
+      const tmp = `${path}.hb-${info.token}`;
+      await fs.writeFile(tmp, JSON.stringify(info), { mode: 0o600 });
+      await fs.rename(tmp, path).catch(() => fs.rm(tmp, { force: true }));
+    })().catch(() => undefined);
+  }, heartbeatMs);
+  timer.unref();
   return {
     path,
     info,
     async release() {
       if (released) return;
       released = true;
-      if (timer) clearInterval(timer);
+      clearInterval(timer);
       const cur = await readLock(path);
       if (cur?.token === info.token) await fs.rm(path, { force: true });
     },

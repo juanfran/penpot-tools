@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { Change } from '@penpot-tools/penpot-model';
-import { applyChanges } from '../apply/index.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeWrite } from '../execute.ts';
 import { ReplicaStore } from '../replica.ts';
 import { simulate } from '../simulate.ts';
 import { FakePenpotClient } from '../testing/fake-client.ts';
 import { frame, makeFile, objectsOf, rect, ROOT_ID, seed, uuid } from '../testing/index.ts';
-import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import type { ReplicaFile, Shape, Uuid } from '../types.ts';
+import { appliedChecked as apply } from '../testing/apply-plan.ts';
 import {
+  componentsOf,
   composePlans,
   mapOverrides,
   normalizePropertyText,
@@ -17,7 +17,6 @@ import {
   planCombineAsVariants,
   planCreateComponent,
   planCreateVariantSet,
-  planCreateVariantSetFromShapes,
   planDeleteComponent,
   planDetach,
   planInstantiate,
@@ -36,6 +35,7 @@ import {
   sanitizePropertiesSet,
   variantComponents,
 } from './index.ts';
+import { planVariantSet } from '../testing/variant-set.ts';
 
 type Rec = Record<string, any>;
 
@@ -76,20 +76,6 @@ function text(o: Rec): Shape {
   };
   for (const k of ['r1', 'r2', 'r3', 'r4', 'proportion', 'proportionLock', 'text']) delete t[k];
   return t as unknown as Shape;
-}
-
-/** Apply a plan, then its inverse; the file must be back where it was. */
-function apply(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const sim = simulate(file, plan.changes);
-  expect(sim.hazards).toEqual([]);
-  expect(sim.structure).toEqual([]);
-  expect(sim.report.skipped).toEqual([]);
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  const back = structuredClone(post);
-  applyChanges(back, plan.inverse);
-  expect(compareReplicas(back, file)).toEqual([]);
-  return post;
 }
 
 interface Kit {
@@ -328,10 +314,8 @@ describe('instantiate', () => {
     const main = objectsOf(file, pageId)[ids['btn']!]!;
     main['layoutItemAbsolute'] = true;
     main['layoutItemZIndex'] = 3;
-    const host = objectsOf(file, pageId)[ids['host']!]!;
     const a = rect({ parentId: ids['host'], frameId: ids['host'], x: 0, y: 600 });
     seed(file, pageId, [a]);
-    void host;
     const plan = planInstantiate(file, null, ids['btnComp']!, {
       pageId,
       parentId: ids['host'],
@@ -958,8 +942,7 @@ describe('plans', () => {
     const parent = plan.preconditions.find((p) => p.shapeId === ids['host']);
     expect(parent?.attrs).toEqual([]);
     expect(plan.diff.filter((d) => d.kind === 'created')).toHaveLength(3);
-    const ch: Change[] = plan.changes;
-    expect(ch.every((c) => c.type === 'add-obj')).toBe(true);
+    expect(plan.changes.every((c) => c.type === 'add-obj')).toBe(true);
   });
 });
 
@@ -970,7 +953,7 @@ describe('a variant set from scratch', () => {
     const b2 = frame({ name: 'B', x: 150, y: 0, width: 100, height: 40 });
     const c = rect({ name: 'C', x: 300, y: 0, width: 100, height: 40 });
     seed(file, file.pageId, [a, b2, c]);
-    const plan = planCreateVariantSetFromShapes(file, {
+    const plan = planVariantSet(file, {
       pageId: file.pageId,
       name: 'Controls / Button',
       properties: ['Type', 'State'],
@@ -1016,25 +999,32 @@ describe('a variant set from scratch', () => {
   });
 });
 
+/** Two boards made components and combined as variants. */
+function variantSet(names = ['Button / Primary', 'Button / Secondary'], widthB = 100) {
+  let file: ReplicaFile = makeFile();
+  const pageId = file.data.pages[0]!;
+  const a = frame({ name: names[0], x: 0, y: 0, width: 100, height: 40 });
+  const b = frame({ name: names[1], x: 150, y: 0, width: widthB, height: 40 });
+  seed(file, pageId, [a, b]);
+  const ca = planCreateComponent(file, { pageId, shapeIds: [a.id] });
+  file = apply(file, ca);
+  const cb = planCreateComponent(file, { pageId, shapeIds: [b.id] });
+  file = apply(file, cb);
+  const comb = planCombineAsVariants(file, { pageId, mainIds: [a.id, b.id] });
+  file = apply(file, comb);
+  return { file, pageId, a: ca.componentId, b: cb.componentId, set: comb.variantId };
+}
+
 describe('references resolve to the exact component', () => {
   function set3() {
-    let file: ReplicaFile = makeFile();
-    const pageId = file.data.pages[0]!;
-    const a = frame({ name: 'Button / Primary', x: 0, y: 0, width: 100, height: 40 });
-    const b = frame({ name: 'Button / Secondary', x: 150, y: 0, width: 120, height: 40 });
-    seed(file, pageId, [a, b]);
-    const ca = planCreateComponent(file, { pageId, shapeIds: [a.id] });
-    file = apply(file, ca);
-    const cb = planCreateComponent(file, { pageId, shapeIds: [b.id] });
-    file = apply(file, cb);
-    file = apply(file, planCombineAsVariants(file, { pageId, mainIds: [a.id, b.id] }));
-    const add = planAddVariant(file, cb.componentId);
-    file = apply(file, add);
+    const { pageId, a, b, ...s } = variantSet(undefined, 120);
+    const add = planAddVariant(s.file, b);
+    const file = apply(s.file, add);
     return {
       file,
       pageId,
-      primary: ca.componentId,
-      secondary: cb.componentId,
+      primary: a,
+      secondary: b,
       third: add.componentId,
     };
   }
@@ -1044,7 +1034,6 @@ describe('references resolve to the exact component', () => {
     for (const id of [s.secondary, s.third]) {
       const r = resolveComponentRef(s.file, [], { component: id });
       expect(r.componentId).toBe(id);
-      expect(r.defaulted).toBeUndefined();
       expect(r.warnings).toEqual([]);
     }
   });
@@ -1053,7 +1042,6 @@ describe('references resolve to the exact component', () => {
     const s = set3();
     const r = resolveComponentRef(s.file, [], { component: 'Button' });
     expect(r.componentId).toBe(s.primary);
-    expect(r.defaulted).toBe(true);
     expect(r.warnings.join()).toMatch(/default variant/);
   });
 
@@ -1219,22 +1207,9 @@ describe('combine names', () => {
 
 describe('property names Penpot normalises', () => {
   it('warn with the stored form; lookups by the original spelling still find it', () => {
-    const s = (() => {
-      let file: ReplicaFile = makeFile();
-      const pageId = file.data.pages[0]!;
-      const a = frame({ name: 'Nav / A', x: 0, y: 0, width: 100, height: 40 });
-      const b = frame({ name: 'Nav / B', x: 150, y: 0, width: 100, height: 40 });
-      seed(file, pageId, [a, b]);
-      const ca = planCreateComponent(file, { pageId, shapeIds: [a.id] });
-      file = apply(file, ca);
-      const cb = planCreateComponent(file, { pageId, shapeIds: [b.id] });
-      file = apply(file, cb);
-      const comb = planCombineAsVariants(file, { pageId, mainIds: [a.id, b.id] });
-      file = apply(file, comb);
-      return { file, pageId, variantId: comb.variantId, ca: ca.componentId, cb: cb.componentId };
-    })();
+    const s = variantSet(['Nav / A', 'Nav / B']);
     let file = s.file;
-    const add = planAddVariantProperty(file, s.variantId, {
+    const add = planAddVariantProperty(file, s.set, {
       name: 'Destination, state & layout',
       value: 'Home, row',
     });
@@ -1243,43 +1218,36 @@ describe('property names Penpot normalises', () => {
       'value "Home, row" stored as "Home row" ("," and "=" are not allowed)',
     ]);
     file = apply(file, add);
-    const props = getComponentProps(file, s.ca);
+    const props = componentsOf(file)[s.a]!.variantProperties!;
     expect(props.map((p) => p.name)).toEqual(['Property 1', 'Destination state & layout']);
     expect(propertyIndex(props, 'Destination, state & layout')).toBe(1);
     expect(propertyIndex(props, 'Nope')).toBe(-1);
     expect(normalizePropertyText(' a=b, c ')).toBe('ab c');
-    const ren = planRenameVariantProperty(file, s.variantId, 1, 'Where=');
+    const ren = planRenameVariantProperty(file, s.set, 1, 'Where=');
     expect(ren.warnings).toEqual([
       'property name "Where=" stored as "Where" ("," and "=" are not allowed)',
     ]);
-    const val = planSetVariantPropertyValue(file, s.cb, 1, 'Away, stacked');
+    const val = planSetVariantPropertyValue(file, s.b, 1, 'Away, stacked');
     expect(val.warnings).toEqual([
       'value "Away, stacked" stored as "Away stacked" ("," and "=" are not allowed)',
     ]);
     file = apply(file, val);
-    expect(() => planRenameVariantProperty(file, s.variantId, 1, ',=')).toThrow(
+    expect(() => planRenameVariantProperty(file, s.set, 1, ',=')).toThrow(
       /invalid property name ",=" \(empty without "," and "="\)/,
     );
-    expect(() => planAddVariantProperty(file, s.variantId, { value: 'x'.repeat(61) })).toThrow(
+    expect(() => planAddVariantProperty(file, s.set, { value: 'x'.repeat(61) })).toThrow(
       /over 60 characters/,
     );
     // switch by the original spelling of both property and value
-    const inst = planInstantiate(file, null, s.ca, { pageId: s.pageId, x: 0, y: 300 });
+    const inst = planInstantiate(file, null, s.a, { pageId: s.pageId, x: 0, y: 300 });
     file = apply(file, inst);
     const sw = planSwitchVariant(file, [], inst.copyId, {
       property: 'Destination, state & layout',
       value: 'Away, stacked',
     });
-    expect(sw.componentId).toBe(s.cb);
+    expect(sw.componentId).toBe(s.b);
   });
 });
-
-function getComponentProps(file: ReplicaFile, id: Uuid) {
-  return ((file.data.components as Rec)[id].variantProperties ?? []) as Array<{
-    name: string;
-    value: string;
-  }>;
-}
 
 describe('instantiate into a flex parent: visual order', () => {
   function row(dir = 'row') {
@@ -1384,7 +1352,7 @@ describe('instantiate into a flex parent: visual order', () => {
   });
 });
 
-describe('second verification run', () => {
+describe('swap, layer references and instantiate index', () => {
   it('swap in a flex row keeps the copy id and its place in the flow; the diff says replaced', () => {
     const k = kit();
     const r = frame({
@@ -1471,24 +1439,9 @@ describe('second verification run', () => {
   });
 });
 
-describe('third verification run: no noise', () => {
-  function set2() {
-    let file: ReplicaFile = makeFile();
-    const pageId = file.data.pages[0]!;
-    const a = frame({ name: 'Button / Primary', x: 0, y: 0, width: 100, height: 40 });
-    const b = frame({ name: 'Button / Secondary', x: 150, y: 0, width: 100, height: 40 });
-    seed(file, pageId, [a, b]);
-    const ca = planCreateComponent(file, { pageId, shapeIds: [a.id] });
-    file = apply(file, ca);
-    const cb = planCreateComponent(file, { pageId, shapeIds: [b.id] });
-    file = apply(file, cb);
-    const comb = planCombineAsVariants(file, { pageId, mainIds: [a.id, b.id] });
-    file = apply(file, comb);
-    return { file, pageId, a: ca.componentId, b: cb.componentId, set: comb.variantId };
-  }
-
+describe('set references and final-state variant checks', () => {
   it('a set-level reference does not warn about the default variant', () => {
-    const s = set2();
+    const s = variantSet();
     expect(resolveComponentRef(s.file, [], { component: 'Button', scope: 'set' }).warnings).toEqual(
       [],
     );
@@ -1496,7 +1449,7 @@ describe('third verification run: no noise', () => {
   });
 
   it('variant set validity is checked on the final state of the plan', () => {
-    const s = set2();
+    const s = variantSet();
     // one op that leaves two equal variants: warned
     const bad = planSetVariantPropertyValue(s.file, s.b, 0, 'Primary');
     expect(bad.warnings.join()).toMatch(/has two variants with Property 1=Primary/);

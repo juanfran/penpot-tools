@@ -1,6 +1,7 @@
 /** Layer references (overrides, `layer:`) when layer names contain slashes. */
 import { describe, expect, it } from 'vitest';
 import { applyChanges } from '../apply/index.ts';
+import { getChildrenIds, type Objects } from '../apply/util.ts';
 import { frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
 import { mapOverrides, planCreateComponent, planInstantiate, resolveLayer } from './index.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
@@ -32,15 +33,7 @@ function scene() {
   file = run(file, inst);
   const o = objectsOf(file, pageId);
   const byName = (n: string) =>
-    Object.values(o).find((s) => s['name'] === n && isInCopy(s['id'] as Uuid))!['id'] as Uuid;
-  const isInCopy = (id: Uuid): boolean => {
-    let cur: Uuid | undefined = id;
-    while (cur && cur !== '00000000-0000-0000-0000-000000000000') {
-      if (cur === inst.copyId) return true;
-      cur = o[cur]?.['parentId'] as Uuid | undefined;
-    }
-    return false;
-  };
+    getChildrenIds(o as Objects, inst.copyId).find((id) => o[id]!['name'] === n)!;
   return {
     file,
     copy: inst.copyId,

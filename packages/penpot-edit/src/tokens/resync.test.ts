@@ -8,7 +8,7 @@ import { isDerivedTokenWrite } from './resync.ts';
 import { Journal } from '../journal.ts';
 import { ReplicaStore } from '../replica.ts';
 import { FakePenpotClient } from '../testing/fake-client.ts';
-import { frame, makeFile, objectsOf, rect, seed } from '../testing/fixtures.ts';
+import { barePlan, frame, makeFile, objectsOf, rect, seed } from '../testing/fixtures.ts';
 import type { ReplicaFile } from '../types.ts';
 import { planApplyToken } from './apply.ts';
 import { tokenLibraryDiff } from './describe.ts';
@@ -227,7 +227,7 @@ describe('token re-sync', () => {
   });
 
   it('leaves plans that do not touch the token library alone', async () => {
-    const { f, a, store, common, client } = setup();
+    const { f, a, common, client } = setup();
     const rename = {
       type: 'mod-obj',
       pageId: f.pageId,
@@ -236,16 +236,8 @@ describe('token re-sync', () => {
     } as Change;
     const w = await executeWrite({
       ...common,
-      plan: {
-        changes: [rename],
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
+      plan: barePlan([rename]),
     });
-    void store;
     const u = await executeUndo({ ...common, writeId: w.writeId });
     expect(u.plan.changes).toHaveLength(1);
     expect(objectsOf(client.server(f.id), f.pageId)[a.id]!['name']).toBe('See all');

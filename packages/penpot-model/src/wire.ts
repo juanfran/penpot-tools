@@ -32,6 +32,7 @@ import {
   type WireAnnotation,
 } from './schemas.ts';
 import {
+  isPlainObject,
   kw,
   stringify,
   tagged,
@@ -60,14 +61,6 @@ export interface WireOptions {
   shapeType?: (id: string) => ShapeType | undefined;
 }
 
-export interface UpdateFileCommit {
-  changes: readonly Change[];
-  commitId?: string;
-  /** Free-form origin keyword for Penpot's logs, e.g. `penpot-tools`. */
-  hintOrigin?: string;
-  hintEvents?: readonly string[];
-}
-
 /** `update-file` params, camelCase, as the JSON API takes them. */
 export interface UpdateFileBody {
   id: string;
@@ -76,8 +69,6 @@ export interface UpdateFileBody {
   vern: number;
   features?: readonly string[];
   changes?: readonly Change[];
-  /** Send as separate commits (Penpot keeps the longest valid prefix). */
-  changesWithMetadata?: readonly UpdateFileCommit[];
   skipValidate?: boolean;
 }
 
@@ -128,12 +119,6 @@ type AnyDef = {
 };
 
 const defOf = (s: z.ZodType): AnyDef => (s as unknown as { _zod: { def: AnyDef } })._zod.def;
-
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  if (v === null || typeof v !== 'object') return false;
-  const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
-}
 
 const WRAPPERS = new Set([
   'optional',
@@ -595,15 +580,6 @@ export function updateFileBodyToTransit(
     vern: body.vern,
   };
   if (body.features) out['features'] = new Set(body.features);
-  if (body.changesWithMetadata) {
-    out['changesWithMetadata'] = body.changesWithMetadata.map((m, i) => {
-      const commit: Record<string, unknown> = { changes: enc(m.changes, `commit[${i}].changes`) };
-      if (m.commitId) commit['commitId'] = tuuid(m.commitId);
-      if (m.hintOrigin) commit['hintOrigin'] = kw(m.hintOrigin);
-      if (m.hintEvents) commit['hintEvents'] = [...m.hintEvents];
-      return commit;
-    });
-  }
   if (body.changes) out['changes'] = enc(body.changes, 'changes');
   if (body.skipValidate !== undefined) out['skipValidate'] = body.skipValidate;
   return out;
@@ -640,15 +616,4 @@ export function encodeUpdateFileV2Body(body: UpdateFileV2Body, opts: WireOptions
       ),
     })),
   });
-}
-
-/** One shape (as in add-obj `obj`) as a tagged `shape` record. */
-export function shapeToTransit(shapeValue: unknown): unknown {
-  return shape(shapeValue, RAW, 'shape');
-}
-
-/** One attribute value typed as `mod-obj` `set` sends it. */
-export function attrToTransit(attr: string, val: unknown, shapeType?: ShapeType): unknown {
-  const a = toCamel(attr);
-  return attrValue(a, val, shapeType, RAW, a);
 }

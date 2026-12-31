@@ -8,44 +8,22 @@
  * `add-flow`, `rename-flow`, `remove-flow`, the implicit flow of a first
  * interaction) and `ui/workspace/sidebar/options/menus/exports.cljs`.
  */
-import type { Change } from '@penpot-tools/penpot-model';
+import {
+  ACTION_TYPES,
+  ANIMATION_TYPES,
+  DIRECTIONS,
+  EASINGS,
+  EVENT_TYPES,
+  EXPORT_TYPES,
+  OVERLAY_POSITIONS,
+  type Change,
+} from '@penpot-tools/penpot-model';
 import { ROOT_ID, type ShapeRecord } from '../apply/util.ts';
 import { uniqueName } from '../pages/pages.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
 
 type Rec = Record<string, unknown>;
-
-export const EVENT_TYPES = [
-  'click',
-  'mouse-press',
-  'mouse-over',
-  'mouse-enter',
-  'mouse-leave',
-  'after-delay',
-] as const;
-export const ACTION_TYPES = [
-  'navigate',
-  'open-overlay',
-  'toggle-overlay',
-  'close-overlay',
-  'prev-screen',
-  'open-url',
-] as const;
-export const OVERLAY_POSITIONS = [
-  'manual',
-  'center',
-  'top-left',
-  'top-right',
-  'top-center',
-  'bottom-left',
-  'bottom-right',
-  'bottom-center',
-] as const;
-export const ANIMATION_TYPES = ['dissolve', 'slide', 'push'] as const;
-export const EASINGS = ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out'] as const;
-export const DIRECTIONS = ['right', 'left', 'up', 'down'] as const;
-export const EXPORT_FORMATS = ['png', 'jpeg', 'webp', 'svg', 'pdf'] as const;
 
 /** Penpot `default-delay`. */
 const DEFAULT_DELAY = 600;
@@ -93,22 +71,6 @@ export interface InteractionInput {
   animation?: AnimationInput | null;
 }
 
-const INPUT_KEYS = new Set([
-  'event',
-  'delay',
-  'action',
-  'destination',
-  'url',
-  'preserveScroll',
-  'position',
-  'x',
-  'y',
-  'relativeTo',
-  'closeOnClickOutside',
-  'backgroundOverlay',
-  'animation',
-]);
-
 const OVERLAY_FIELDS = [
   'destination',
   'position',
@@ -129,6 +91,8 @@ const ACTION_FIELDS: Record<string, readonly string[]> = {
   'prev-screen': [],
   'open-url': ['url'],
 };
+
+const INPUT_KEYS = new Set(['event', 'delay', 'action', ...Object.values(ACTION_FIELDS).flat()]);
 
 const isOverlay = (a: string) => a === 'open-overlay' || a === 'toggle-overlay';
 
@@ -225,7 +189,7 @@ function oneOf<T extends string>(
 function nonNegInt(ctx: PlanContext, v: unknown, what: string): number {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 0)
     ctx.fail(`${what}: expected a whole number of ms >= 0, got ${JSON.stringify(v)}`);
-  return v as number;
+  return v;
 }
 
 /**
@@ -235,14 +199,13 @@ function nonNegInt(ctx: PlanContext, v: unknown, what: string): number {
  * reference (`$N`) into a layer id. Fields that the action does not use are
  * refused (Penpot keeps them stale; an agent sending one made a mistake).
  */
-export function buildInteraction(
+function buildInteraction(
   ctx: PlanContext,
   sourceId: Uuid,
   input: InteractionInput,
   resolve: (ref: string) => Uuid,
 ): Rec {
   const src = checkSource(ctx, sourceId);
-  if (!input || typeof input !== 'object') ctx.fail('expected interaction fields');
   const unknown = Object.keys(input).filter((k) => !INPUT_KEYS.has(k));
   if (unknown.length)
     ctx.fail(`unknown interaction field(s) ${unknown.join(', ')} (${[...INPUT_KEYS].join(', ')})`);
@@ -283,9 +246,9 @@ export function buildInteraction(
       const d = ctx.shape(dest);
       if (!d || dest === ROOT_ID)
         ctx.fail(`destination ${raw}: no such layer on page "${ctx.pageName()}"`);
-      if (d!.type !== 'frame')
+      if (d.type !== 'frame')
         ctx.fail(
-          `destination ${ctx.describe(dest)} is a ${String(d!.type)}: the destination must be a board`,
+          `destination ${ctx.describe(dest)} is a ${String(d.type)}: the destination must be a board`,
         );
       if (dest === sourceId) ctx.fail(`destination: a board cannot lead to itself`);
       if (dest === src.frameId)
@@ -293,7 +256,7 @@ export function buildInteraction(
           `destination ${ctx.describe(dest)} is the board that holds ${ctx.describe(sourceId)}: a layer cannot lead to its own board (Penpot's rule)`,
         );
       out['destination'] = dest;
-      if (action === 'navigate' && d!['hideInViewer'] === true)
+      if (action === 'navigate' && d['hideInViewer'] === true)
         ctx.warn(
           `${ctx.describe(dest)} is hidden in view mode (hideInViewer): navigating to it shows the first board instead; set it to show (edit set {hideInViewer:false})`,
         );
@@ -513,7 +476,7 @@ function indexIn(
 ): number {
   if (typeof index !== 'number' || !Number.isInteger(index))
     ctx.fail(`index: expected a whole number (0 = first ${what})`);
-  const i = (index as number) < 0 ? list.length + (index as number) : (index as number);
+  const i = index < 0 ? list.length + index : index;
   if (i < 0 || i >= list.length)
     ctx.fail(
       `${ctx.describe(id)} has ${list.length} ${what}(s); index ${String(index)} is out of range`,
@@ -627,7 +590,7 @@ function needBoard(ctx: PlanContext, id: Uuid, what: string): ShapeRecord {
 
 function checkFlowName(ctx: PlanContext, name: unknown, except?: unknown): string {
   if (typeof name !== 'string' || !name.trim()) ctx.fail('name: expected a non-empty flow name');
-  const n = (name as string).trim();
+  const n = name.trim();
   if (flowsOf(ctx).some((f) => f['name'] === n && f['id'] !== except))
     ctx.warn(`another flow on this page is already called "${n}"`);
   return n;
@@ -657,13 +620,13 @@ export function renameFlow(ctx: PlanContext, ids: Uuid[], name: string): void {
   const id = ids[0]!;
   const f = flowAt(ctx, id);
   if (!f) ctx.fail(`no flow starts at ${ctx.describe(id)}; ${flowList(ctx)}`);
-  const n = checkFlowName(ctx, name, f!['id']);
-  if (n === f!['name']) return;
+  const n = checkFlowName(ctx, name, f['id']);
+  if (n === f['name']) return;
   ctx.emit({
     type: 'set-flow',
     pageId: ctx.pageId,
-    id: f!['id'] as Uuid,
-    params: { ...f!, name: n },
+    id: f['id'] as Uuid,
+    params: { ...f, name: n },
   } as Change);
 }
 
@@ -674,7 +637,7 @@ export function removeFlow(ctx: PlanContext, ids: Uuid[]): void {
     ctx.emit({
       type: 'set-flow',
       pageId: ctx.pageId,
-      id: f!['id'] as Uuid,
+      id: f['id'] as Uuid,
       params: null,
     } as Change);
   }
@@ -797,7 +760,7 @@ export function duplicatePageEntries(
 
 export interface ExportInput {
   /** Default `png`. */
-  type?: (typeof EXPORT_FORMATS)[number];
+  type?: (typeof EXPORT_TYPES)[number];
   /** Default 1. */
   scale?: number;
   /** File name suffix (default ""). */
@@ -810,7 +773,7 @@ export function buildExport(ctx: PlanContext, e: ExportInput, what = 'export'): 
     ctx.fail(`${what}: expected {type, scale, suffix}`);
   const extra = Object.keys(e).filter((k) => !['type', 'scale', 'suffix'].includes(k));
   if (extra.length) ctx.fail(`${what}: unknown field(s) ${extra.join(', ')} (type, scale, suffix)`);
-  const type = oneOf(ctx, e.type ?? 'png', EXPORT_FORMATS, `${what}.type`);
+  const type = oneOf(ctx, e.type ?? 'png', EXPORT_TYPES, `${what}.type`);
   const scale = e.scale ?? 1;
   if (typeof scale !== 'number' || !Number.isFinite(scale) || scale <= 0)
     ctx.fail(`${what}.scale: expected a number > 0`);

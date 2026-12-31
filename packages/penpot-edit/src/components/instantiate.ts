@@ -38,18 +38,17 @@ import {
   inCopy,
   isFrame,
   isVariantContainer,
-  libraryMap,
   ROOT_ID,
   subtreePreorder,
   type ComponentRecord,
-  type Libraries,
   type Objects,
   type Rec,
   type ShapeRecord,
 } from './model.ts';
+import { remapGridCells } from '../layout/grid-cells.ts';
 
-/** Attrs a copy root never inherits from its main (Penpot `swap-keep-attrs`). */
-export const SWAP_KEEP_ATTRS = [
+/** What a shape is as a layout child (Penpot `layout-child-attrs`). */
+export const LAYOUT_CHILD_ATTRS = [
   'layoutItemMargin',
   'layoutItemMarginType',
   'layoutItemHSizing',
@@ -61,8 +60,10 @@ export const SWAP_KEEP_ATTRS = [
   'layoutItemAbsolute',
   'layoutItemZIndex',
   'layoutItemAlignSelf',
-  'interactions',
 ] as const;
+
+/** Attrs a copy root never inherits from its main (Penpot `swap-keep-attrs`). */
+export const SWAP_KEEP_ATTRS = [...LAYOUT_CHILD_ATTRS, 'interactions'] as const;
 
 export interface InstantiateOptions {
   pageId: Uuid;
@@ -150,17 +151,6 @@ function withoutSwapKeepAttrs(shape: ShapeRecord): ShapeRecord {
   return out as ShapeRecord;
 }
 
-function remapGridCells(shape: ShapeRecord, ids: Map<Uuid, Uuid>): void {
-  const cells = shape['layoutGridCells'] as Record<string, Rec> | undefined;
-  if (!cells || typeof cells !== 'object') return;
-  const out: Record<string, Rec> = {};
-  for (const [k, cell] of Object.entries(cells)) {
-    const shapes = (cell['shapes'] as Uuid[] | undefined) ?? [];
-    out[k] = { ...cell, shapes: shapes.map((s) => ids.get(s) ?? s) };
-  }
-  shape['layoutGridCells'] = out;
-}
-
 /** Default placement: right of everything on the page, top-aligned. */
 export function freeSpotRightOf(objects: Objects): { x: number; y: number } {
   let maxx = -Infinity;
@@ -185,8 +175,8 @@ export function cloneComponent(
   component: ComponentRecord,
   opts: InstantiateOptions & {
     forceFrameId?: Uuid;
-    /** Raw `add-obj` index, bypassing the visual placement (`'append'`: none). */
-    layerIndex?: number | 'append';
+    /** No `add-obj` index (last child), bypassing the visual placement. */
+    append?: boolean;
     /** The caller places the copy in its grid cell (swap): no grid warning here. */
     gridCellByCaller?: boolean;
   },
@@ -258,12 +248,11 @@ export function cloneComponent(
         : (created.find((c) => c.id === n.parentId)!.frameId as Uuid);
       delete n.componentRoot;
     }
-    if (n['layoutGridCells']) remapGridCells(n, ids);
+    remapGridCells(n, ids);
     created.push(n);
   }
 
-  const index =
-    opts.layerIndex === 'append' ? undefined : (opts.layerIndex ?? insertionIndex(parent, opts));
+  const index = opts.append ? undefined : insertionIndex(parent, opts);
   const [root, ...rest] = created;
   b.emit({
     type: 'add-obj',
@@ -333,5 +322,3 @@ export function planInstantiate(
   // the editor re-resolves the new copy's tokens against this file
   return { ...withCopyTokens(file, b.finish(), [rootId]), copyId: rootId };
 }
-
-export { libraryMap, type Libraries };

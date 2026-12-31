@@ -23,12 +23,13 @@ import { PenpotOracle } from '../components/conformance/oracle.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
 import { Journal } from '../journal.ts';
-import { createFileInProject, planPages } from '../pages/pages.ts';
+import { planPages } from '../pages/pages.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../testing/conformance-env.ts';
-import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import type { ReplicaFile, Shape, Uuid } from '../types.ts';
 import { planEdit } from './plan.ts';
 import { frame, rect } from './test-helpers.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -50,14 +51,7 @@ function addAll(pageId: Uuid, shapes: Shape[]): Change[] {
   });
 }
 
-const raw = (changes: Change[]): WritePlan => ({
-  changes,
-  inverse: [],
-  preconditions: [],
-  diff: [],
-  warnings: [],
-  rootIds: [],
-});
+const raw = barePlan;
 
 /**
  * An interaction without the fields its action does not read: the editor
@@ -154,8 +148,7 @@ describe.skipIf(!devBuild)('prototype and export settings vs the Penpot editor (
     dir = mkdtempSync(join(tmpdir(), 'penpot-proto-conf-'));
     journal = new Journal({ dir: join(dir, 'journal') });
     fileId = (
-      await createFileInProject(
-        client,
+      await client.createFile(
         CONF.projectId as Uuid,
         `ops-prototype-oracle-${new Date().toISOString()}`,
       )

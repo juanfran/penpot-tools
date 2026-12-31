@@ -36,18 +36,17 @@ import { PenpotOracle } from '../components/conformance/oracle.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
 import { Journal } from '../journal.ts';
-import { createFileInProject } from '../pages/pages.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../testing/conformance-env.ts';
-import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import type { ReplicaFile, Shape, Uuid } from '../types.ts';
 import { planEdit } from './plan.ts';
-import { circle, frame, groupOf, path, rect, rotatedRect } from './test-helpers.ts';
+import { circle, frame, groupOf, path, rect, rotatedRect, ROOT_ID } from './test-helpers.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 type Rec = Record<string, unknown>;
 
 const CONF = conformanceEnv();
 const devBuild = CONF.enabled && (await frontendInfo(CONF.baseUrl)).devBuild;
-const ROOT = '00000000-0000-0000-0000-000000000000' as Uuid;
 
 function addAll(pageId: Uuid, shapes: Shape[]): Change[] {
   return shapes.map((sh) => {
@@ -64,14 +63,7 @@ function addAll(pageId: Uuid, shapes: Shape[]): Change[] {
   });
 }
 
-const raw = (changes: Change[]): WritePlan => ({
-  changes,
-  inverse: [],
-  preconditions: [],
-  diff: [],
-  warnings: [],
-  rootIds: [],
-});
+const raw = barePlan;
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -102,11 +94,7 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
   beforeAll(async () => {
     client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
     fileId = (
-      await createFileInProject(
-        client,
-        CONF.projectId as Uuid,
-        `bool-content-${new Date().toISOString()}`,
-      )
+      await client.createFile(CONF.projectId as Uuid, `bool-content-${new Date().toISOString()}`)
     ).id;
   }, 60_000);
 
@@ -204,8 +192,8 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
           type: 'bool',
           name: boolType,
           boolType,
-          parentId: ROOT,
-          frameId: ROOT,
+          parentId: ROOT_ID,
+          frameId: ROOT_ID,
           shapes: [],
           content: [],
           fills: [{ fillColor: '#000000', fillOpacity: 1 }],
@@ -278,11 +266,7 @@ describe.skipIf(!CONF.enabled)('type changes in one session (no re-read between 
     const journal = new Journal({ dir: join(dir, 'journal') });
     const lock = { dir: join(dir, 'locks') };
     const fileId = (
-      await createFileInProject(
-        client,
-        CONF.projectId as Uuid,
-        `bool-types-${new Date().toISOString()}`,
-      )
+      await client.createFile(CONF.projectId as Uuid, `bool-types-${new Date().toISOString()}`)
     ).id;
     try {
       const pageId = (await store.get(fileId)).data.pages[0]!;
@@ -330,11 +314,7 @@ describe.skipIf(!CONF.enabled)('undo of an approximate boolean', () => {
     const journal = new Journal({ dir: join(dir, 'journal') });
     const lock = { dir: join(dir, 'locks') };
     const fileId = (
-      await createFileInProject(
-        client,
-        CONF.projectId as Uuid,
-        `bool-undo-${new Date().toISOString()}`,
-      )
+      await client.createFile(CONF.projectId as Uuid, `bool-undo-${new Date().toISOString()}`)
     ).id;
     try {
       const pageId = (await store.get(fileId)).data.pages[0]!;
@@ -378,9 +358,9 @@ describe.skipIf(!CONF.enabled)('undo of an approximate boolean', () => {
       expect(u1.status).toBe('written');
       const after = objsOf(await client.getFile(fileId));
       expect(after[boolId]).toBeUndefined();
-      expect(after[pill.id]!['parentId']).toBe(ROOT);
-      expect(after[knob.id]!['parentId']).toBe(ROOT);
-      expect(after[ROOT]!['shapes']).toEqual(objsOf(before)[ROOT]!['shapes']);
+      expect(after[pill.id]!['parentId']).toBe(ROOT_ID);
+      expect(after[knob.id]!['parentId']).toBe(ROOT_ID);
+      expect(after[ROOT_ID]!['shapes']).toEqual(objsOf(before)[ROOT_ID]!['shapes']);
     } finally {
       await client.deleteFile(fileId).catch(() => undefined);
       await fs.rm(dir, { recursive: true, force: true });
@@ -535,11 +515,7 @@ describe.skipIf(!devBuild)('booleans, masks and flatten vs the Penpot editor (or
     dir = mkdtempSync(join(tmpdir(), 'penpot-bool-conf-'));
     journal = new Journal({ dir: join(dir, 'journal') });
     fileId = (
-      await createFileInProject(
-        client,
-        CONF.projectId as Uuid,
-        `ops-bool-oracle-${new Date().toISOString()}`,
-      )
+      await client.createFile(CONF.projectId as Uuid, `ops-bool-oracle-${new Date().toISOString()}`)
     ).id;
     pageId = (await store.get(fileId)).data.pages[0]!;
     const changes: Change[] = [];
@@ -573,7 +549,7 @@ describe.skipIf(!devBuild)('booleans, masks and flatten vs the Penpot editor (or
     if (dir) await fs.rm(dir, { recursive: true, force: true });
   }, 60_000);
 
-  /** Plan on both twins' "before" (ours by planEdit, applied to both when `setup`). */
+  /** Plan `ops` on the store's replica and write them (`journalled`: so executeUndo can revert it). */
   async function write(ops: unknown[], journalled = false) {
     const before = structuredClone(await store.get(fileId));
     const plan = planEdit(before, { pageId, ops: ops as never });

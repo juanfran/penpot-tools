@@ -30,7 +30,7 @@ import {
   type Matrix,
   type StoredGeometry,
 } from '@penpot-tools/penpot-geom';
-import { closeAttrs, resolveSyncGroup, syncAttrs, SYNC_ATTRS } from '../apply/touched.ts';
+import { closeAttrs, closeNum, resolveSyncGroup, syncAttrs, SYNC_ATTRS } from '../apply/touched.ts';
 import {
   mergeOverrides,
   textOverrides,
@@ -44,7 +44,7 @@ import type { DiffEntry, Precondition, ReplicaFile, Uuid, WritePlan } from '../t
 import { capturePreconditions } from '../preconditions.ts';
 import { PlanBuilder, preconditionsFor } from './builder.ts';
 import { followParent, movedShape, selrectXY } from './geometry.ts';
-import { SWAP_KEEP_ATTRS } from './instantiate.ts';
+import { LAYOUT_CHILD_ATTRS, SWAP_KEEP_ATTRS } from './instantiate.ts';
 import { modComponent } from './create.ts';
 import {
   childIds,
@@ -68,6 +68,7 @@ import {
   isMainInstance,
   isSwapped,
   libraryMap,
+  locateShape,
   parentsOf,
   ROOT_ID,
   splitGroupName,
@@ -95,6 +96,7 @@ import {
 } from './placement.ts';
 import { CONSTRAINT_ATTRS, setSwapRef, takeConstraints, takePosition } from './swap-position.ts';
 import { textChangeValue } from './text.ts';
+import { remapGridCells } from '../layout/grid-cells.ts';
 
 /** Penpot `updatable-attrs`: synced attrs minus swap-keep ones and grid cells. */
 export const UPDATABLE_ATTRS: readonly string[] = Object.keys(SYNC_ATTRS).filter(
@@ -106,12 +108,7 @@ const UPDATABLE_ATTRS_221: readonly string[] = Object.keys(syncAttrs(true)).filt
 export const updatableAttrs = (v221: boolean): readonly string[] =>
   v221 ? UPDATABLE_ATTRS_221 : UPDATABLE_ATTRS;
 const FLIP_ATTRS = new Set(['flipX', 'flipY']);
-export const FLEX_CHILD_ATTRS = SWAP_KEEP_ATTRS.filter((a) => a !== 'interactions');
 const DRIFTING = new Set(['x', 'y', 'width', 'height', 'selrect', 'points']);
-
-function closeNum(a: unknown, b: unknown): boolean {
-  return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 0.001;
-}
 
 /** Penpot `position-data-close?`: entry by entry, numbers with tolerance, the rest exact. */
 function positionDataClose(a: unknown, b: unknown): boolean {
@@ -577,7 +574,7 @@ function flexChildAttrs(
     const childMain =
       (child.shapeRef ? componentShapeById(mainCC, child.shapeRef as Uuid) : undefined) ??
       (slot ? componentShapeById(mainCC, slot) : undefined);
-    if (childMain) propagate(ctx, child, childMain, FLEX_CHILD_ATTRS);
+    if (childMain) propagate(ctx, child, childMain, LAYOUT_CHILD_ATTRS);
   }
 }
 
@@ -998,7 +995,7 @@ function mainsAbove(objects: Objects, ids: Iterable<Uuid>): Set<Uuid> {
 }
 
 /** Component ids whose main `change` modifies, read on the state before it. */
-export function componentsChanged(file: ReplicaFile, change: Change): Set<Uuid> {
+function componentsChanged(file: ReplicaFile, change: Change): Set<Uuid> {
   const c = change as unknown as Rec;
   const pageId = c['pageId'] as Uuid | undefined;
   if (!pageId) return new Set();
@@ -1166,7 +1163,6 @@ export function withComponentSync(
   }
   const b = new PlanBuilder(file);
   const libs = libraryMap(b.scratch, libraries);
-  libs.set(file.id, b.scratch);
   const queue: Uuid[] = [];
   const enqueue = (ids: Set<Uuid>) => {
     for (const id of ids) {
@@ -1314,8 +1310,6 @@ export function syncDiff(
     };
   });
 }
-
-export { componentContainer };
 
 // ---------------------------------------------------------------------------
 // touch-component: the main's `modifiedAt`
@@ -1490,7 +1484,6 @@ export interface UpdateLibraryMainPlan {
   library: WritePlan & { componentId: Uuid; mainId: Uuid };
   /** The consumer's write: the copy loses its overrides (it shows the main again once synced). */
   consumer: WritePlan;
-  libraryId: Uuid;
   /**
    * Main layers the library's write removes though no swap in the copy
    * replaced them: usually layers the library gained and this file has not
@@ -1526,7 +1519,6 @@ export function planUpdateLibraryMain(
     return {
       library: { ...lb.finish(), componentId: r.componentId, mainId: r.mainId },
       consumer: { ...cb.finish(), changes: [], diff: [] } as WritePlan,
-      libraryId: library.id,
       unswapped: [],
     };
   }
@@ -1538,19 +1530,12 @@ export function planUpdateLibraryMain(
       mainId: r.mainId,
     },
     consumer: cb.finish(r.guards),
-    libraryId: library.id,
     unswapped: r.unswapped,
   };
 }
 
 function copyHead(file: ReplicaFile, copyHeadId: Uuid): { inst: ShapeRecord; pageId: Uuid } {
-  let pageId: Uuid | undefined;
-  for (const pid of file.data.pages)
-    if ((file.data.pagesIndex[pid]?.objects as unknown as Objects | undefined)?.[copyHeadId])
-      pageId = pid;
-  if (!pageId) throw new ComponentError(`shape ${copyHeadId} not found`);
-  const objects = file.data.pagesIndex[pageId]!.objects as unknown as Objects;
-  const inst = objects[copyHeadId]!;
+  const { pageId, shape: inst } = locateShape(file, copyHeadId);
   if (!inCopy(inst) || !isInstanceHead(inst) || isMainInstance(inst))
     throw new ComponentError(`"${String(inst.name)}" is not the root of a component copy`);
   if (inst.componentRoot !== true)
@@ -1562,12 +1547,12 @@ function copyHead(file: ReplicaFile, copyHeadId: Uuid): { inst: ShapeRecord; pag
 
 /**
  * The inverse sync of copy `inst` (page `copyPage`, held by `cb`) into its
- * main in `mainFile` (written by `b`).
+ * main in `file` (written by `b`).
  */
 function inverseInto(
   b: PlanBuilder,
   cb: PlanBuilder,
-  mainFile: ReplicaFile,
+  file: ReplicaFile,
   inst: ShapeRecord,
   pageId: Uuid,
   libraries: readonly ReplicaFile[],
@@ -1578,7 +1563,6 @@ function inverseInto(
   followNote: string;
   unswapped: string[];
 } {
-  const file = mainFile;
   const comp = getComponent(file, inst.componentId as Uuid);
   if (!comp)
     throw new ComponentError(`the component of "${String(inst.name)}" is deleted or missing`);
@@ -1604,13 +1588,13 @@ function inverseInto(
     movedTouched: [],
     left: [],
   };
-  const left = notes.left;
   const read: Uuid[] = [];
   inverseRec(ctx, cb, pageId, inst, cc.root, notes, read);
+  const full = componentFullName(comp);
   // the copy's own name renames the component, cleaned as Penpot does
   if (touchedOf(inst).includes('name-group')) {
     if (comp.variantId)
-      left.push(`its name "${String(inst.name)}" (a variant's name is its set's)`);
+      notes.left.push(`its name "${String(inst.name)}" (a variant's name is its set's)`);
     else {
       const clean = cleanPath(String(inst.name));
       const [path, name] = splitGroupName(clean);
@@ -1618,12 +1602,11 @@ function inverseInto(
         b.emit(modComponent(comp, { name, path }));
         b.setAttrs(cc.pageId, cc.root.id as Uuid, { name: clean }, { ignoreTouched: true });
         b.warn(
-          `update-main renames component "${componentFullName(comp)}" → "${clean}" (the copy's own name, as Penpot does); components rename puts another one`,
+          `update-main renames component "${full}" → "${clean}" (the copy's own name, as Penpot does); components rename puts another one`,
         );
       }
     }
   }
-  const full = componentFullName(comp);
   const names = (xs: string[]) =>
     `${xs
       .slice(0, 6)
@@ -1643,9 +1626,9 @@ function inverseInto(
     b.warn(
       `update-main: ${names(notes.movedTouched)} moved in the main but their own overrides are not pushed in this pass (as Penpot): update-main again pushes them`,
     );
-  if (left.length)
+  if (notes.left.length)
     b.warn(
-      `update-main: not pushed into the main of "${full}": ${left.slice(0, 6).join('; ')}${left.length > 6 ? ` and ${left.length - 6} more` : ''}`,
+      `update-main: not pushed into the main of "${full}": ${notes.left.slice(0, 6).join('; ')}${notes.left.length > 6 ? ` and ${notes.left.length - 6} more` : ''}`,
     );
   b.rootIds.push(cc.root.id as Uuid);
   return {
@@ -1655,7 +1638,7 @@ function inverseInto(
     // what update-main relies on: the copy's layers as read (another actor's
     // change to them since the read refuses the write, not pushed unseen)
     guards: capturePreconditions(cb.file, pageId, read, COPY_GUARD_ATTRS),
-    followNote: `update-main: the main of "${componentFullName(comp)}" now has the values of copy ${String(inst.id)}; its other copies follow (their own overrides kept)`,
+    followNote: `update-main: the main of "${full}" now has the values of copy ${String(inst.id)}; its other copies follow (their own overrides kept)`,
   };
 }
 
@@ -1842,18 +1825,7 @@ function addShapeToMain(
     n.id = ids.get(cid)!;
     if (Array.isArray(n['shapes']))
       n['shapes'] = (n['shapes'] as Uuid[]).map((c) => ids.get(c) ?? c);
-    if (n['layoutGridCells'] && typeof n['layoutGridCells'] === 'object') {
-      const cells = n['layoutGridCells'] as Record<string, Rec>;
-      n['layoutGridCells'] = Object.fromEntries(
-        Object.entries(cells).map(([k, cell]) => [
-          k,
-          {
-            ...cell,
-            shapes: ((cell['shapes'] as Uuid[] | undefined) ?? []).map((s) => ids.get(s) ?? s),
-          },
-        ]),
-      );
-    }
+    remapGridCells(n, ids);
     if (i === 0) {
       n.parentId = parentId;
       n.frameId = (parent.type === 'frame' ? parent.id : parent.frameId) as Uuid;

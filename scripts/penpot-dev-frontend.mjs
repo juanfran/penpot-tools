@@ -28,7 +28,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { frontendVersion, REPO } from './lib/penpot-instance.mjs';
+import { frontendInfo } from '../packages/penpot-edit/src/testing/conformance-env.ts';
+import { REPO } from './lib/penpot-instance.mjs';
 
 const SOURCES = 'https://codeload.github.com/penpot/penpot/tar.gz/refs/tags';
 
@@ -44,17 +45,17 @@ function run(cmd, args, opts = {}) {
 }
 
 /** `2.19.5-1795510585` (the index.html `?version=`) → `2.19.5`. */
-export function tagOf(frontendVersion) {
+function tagOf(frontendVersion) {
   const m = /^(\d+\.\d+\.\d+(?:-RC\d+)?)(?:-\d+)?$/.exec(frontendVersion ?? '');
   if (!m) throw new Error(`not a release frontend version: ${frontendVersion}`);
   return m[1];
 }
 
-export function defaultOut(version) {
+function defaultOut(version) {
   return path.join(REPO, 'tmp/penpot-dev-frontend', version);
 }
 
-export function isBuilt(out) {
+function isBuilt(out) {
   return fs.existsSync(path.join(out, 'js/cljs-runtime/cljs.core.js'));
 }
 
@@ -74,7 +75,7 @@ function kebab(id) {
  * + emscripten + Skia; the frontend only needs these numbers, so read them
  * from the Rust sources the same way the macro does.
  */
-export function renderWasmEnums(srcDir) {
+function renderWasmEnums(srcDir) {
   const out = [];
   const files = fs.readdirSync(srcDir, { recursive: true }).filter((f) => f.endsWith('.rs'));
   for (const f of files.sort()) {
@@ -146,7 +147,7 @@ function clojureBin() {
   return bin;
 }
 
-function build(version, out) {
+export function build(version, out) {
   if (!version) die('usage: penpot-dev-frontend.mjs build <frontend version> [--out <dir>]');
   const tag = tagOf(version);
   out = path.resolve(out ?? defaultOut(version));
@@ -209,9 +210,9 @@ if (isMain) {
       const i = rest.indexOf('--out');
       build(arg, i >= 0 ? rest[i + 1] : undefined);
     } else if (cmd === 'version') {
-      const v = await frontendVersion(arg);
-      if (!v) die(`no Penpot frontend at ${arg}`);
-      console.log(v);
+      const { version } = await frontendInfo(arg);
+      if (!version) die(`no Penpot frontend at ${arg}`);
+      console.log(version);
     } else
       die(
         'usage: penpot-dev-frontend.mjs <build <frontend version> [--out <dir>] | version <base url>>',
@@ -220,5 +221,3 @@ if (isMain) {
     die(e.stack ?? String(e));
   }
 }
-
-export { build };

@@ -4,6 +4,7 @@
  * Penpot's `app.common.data` (`insert-at-index`, `without-obj`) and
  * `app.common.files.helpers` (`append-at-the-end`, `get-children-ids`).
  */
+import type { ObjOperation } from '@penpot-tools/penpot-model';
 import type { Shape, Uuid } from '../types.ts';
 
 export const ROOT_ID = '00000000-0000-0000-0000-000000000000' as Uuid;
@@ -45,6 +46,16 @@ export function appendAtTheEnd<T>(list: readonly T[], items: readonly T[]): T[] 
   return out;
 }
 
+/** The attributes a `mod-obj`'s `set` / `assign` operations write. */
+export function opAttrs(ops: readonly ObjOperation[]): string[] {
+  return ops.flatMap((o) =>
+    o.type === 'set' ? [o.attr] : o.type === 'assign' ? Object.keys(o.value) : [],
+  );
+}
+
+/** Two decimals, for sizes in warnings. */
+export const round2 = (n: number) => Math.round(n * 100) / 100;
+
 export function withoutNils<T>(list: readonly (T | null | undefined)[]): T[] {
   return list.filter((x): x is T => x !== null && x !== undefined);
 }
@@ -82,6 +93,10 @@ export function getParentIds(objects: Objects, id: Uuid): Uuid[] {
   return out;
 }
 
+export function childIds(shape: ShapeRecord | undefined): Uuid[] {
+  return (shape?.['shapes'] as Uuid[] | undefined) ?? [];
+}
+
 export function isFrame(shape: ShapeRecord | undefined): boolean {
   return shape?.type === 'frame';
 }
@@ -112,6 +127,30 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return ak.every((k) => Object.prototype.hasOwnProperty.call(bo, k) && deepEqual(ao[k], bo[k]));
 }
 
+/** Null equals undefined, otherwise JSON equality: the key order counts. */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 export function clone<T>(value: T): T {
   return value === undefined ? value : structuredClone(value);
+}
+
+/** Deep equality with numbers within `tol`; null, undefined and missing are the same. */
+export function closeValue(a: unknown, b: unknown, tol: number): boolean {
+  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < tol;
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length && a.every((x, i) => closeValue(x, b[i], tol));
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const ka = Object.keys(a as Record<string, unknown>);
+    const kb = Object.keys(b as Record<string, unknown>);
+    const keys = new Set([...ka, ...kb]);
+    for (const k of keys)
+      if (!closeValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], tol))
+        return false;
+    return true;
+  }
+  return a === b;
 }

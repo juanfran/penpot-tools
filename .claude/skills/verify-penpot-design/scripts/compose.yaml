@@ -1,7 +1,7 @@
-# Disposable Penpot instance for verify-penpot-design.
-# Compose project name is always `penpot-verify` (set by scripts/ppv), so the
-# volumes below become `penpot-verify_*` and never touch the devenv or any
-# other Penpot instance on this machine.
+# Disposable Penpot instance for verify-penpot-design (scripts/ppv) and
+# scripts/penpot-docker.mjs. Both pass an explicit Compose project (default
+# `penpot-verify`), so the volumes below become `<project>_*` and never touch
+# the devenv or any other Penpot instance on this machine.
 
 x-flags: &flags
   PENPOT_FLAGS: >-

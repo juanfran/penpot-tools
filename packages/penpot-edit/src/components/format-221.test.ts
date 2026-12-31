@@ -24,6 +24,7 @@ import {
   planSwitchVariant,
 } from './index.ts';
 import { planUpdateMain, syncPlan } from './sync.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 type Rec = Record<string, any>;
 
@@ -39,14 +40,7 @@ function step(file: ReplicaFile, plan: WritePlan): ReplicaFile {
   return post;
 }
 
-const EMPTY: WritePlan = {
-  changes: [],
-  inverse: [],
-  preconditions: [],
-  diff: [],
-  warnings: [],
-  rootIds: [],
-};
+const EMPTY: WritePlan = barePlan([]);
 const paint = (c: string) => [{ fillColor: c, fillOpacity: 1 }];
 
 /** Btn, Icon and Star components; Card (Bg, Btn); Panel (Card); a copy of each of the last two. */

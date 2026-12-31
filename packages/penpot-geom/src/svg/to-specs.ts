@@ -49,14 +49,7 @@ export interface SpecStrokeProps {
 }
 
 /** Penpot's stroke caps (paths: open ends only). */
-export type StrokeCap =
-  | 'round'
-  | 'square'
-  | 'line-arrow'
-  | 'triangle-arrow'
-  | 'square-marker'
-  | 'circle-marker'
-  | 'diamond-marker';
+export type StrokeCap = NonNullable<import('@penpot-tools/converter/types').StrokeCap>;
 
 /** Penpot keeps these SVG-only attributes under `svgAttrs` (read by both renderers). */
 export interface SpecSvgAttrs {
@@ -124,8 +117,6 @@ export interface SvgToSpecsOptions {
   currentColor?: string;
   /** Name of the root group. Default: the svg's id/label, else `'svg'`. */
   name?: string;
-  /** Overrides the root's `preserveAspectRatio`. */
-  preserveAspectRatio?: string;
   /**
    * Value of the custom property `--name` (a token), or undefined when it is
    * unknown. `var(--name, fallback)` in presentation attributes, `style` and
@@ -485,6 +476,13 @@ type ResolvedPaint =
   | { kind: 'color'; hex: string; alpha: number; colorAlpha: number }
   | { kind: 'gradient'; gradient: Gradient; opacity: number };
 
+const solidPaint = (color: { hex: string; alpha: number }, opacity: number): ResolvedPaint => ({
+  kind: 'color',
+  hex: color.hex,
+  alpha: clamp01(color.alpha * opacity),
+  colorAlpha: color.alpha,
+});
+
 const GRADIENT_TAGS = new Set(['linearGradient', 'radialGradient']);
 /** render-wasm reads at most this many stops (`MAX-GRADIENT-STOPS`). */
 const MAX_STOPS = 16;
@@ -607,12 +605,8 @@ function resolveGradient(
   };
   const stopsEl = chain.find((g) => g.children.some(isStop));
   const stops = stopsEl ? readStops(stopsEl, ctx, label) : [];
-  const solid = (s: GradientStop): ResolvedPaint => ({
-    kind: 'color',
-    hex: s.color,
-    alpha: clamp01((s.opacity ?? 1) * opacity),
-    colorAlpha: s.opacity ?? 1,
-  });
+  const solid = (s: GradientStop): ResolvedPaint =>
+    solidPaint({ hex: s.color, alpha: s.opacity ?? 1 }, opacity);
   if (stops.length === 0) {
     ctx.warnings.add(`svg: ${label} has no stops; not painted (as in browsers)`);
     return null;
@@ -716,12 +710,7 @@ function resolvePaint(
     case 'none':
       return null;
     case 'color':
-      return {
-        kind: 'color',
-        hex: paint.color.hex,
-        alpha: clamp01(paint.color.alpha * opacity),
-        colorAlpha: paint.color.alpha,
-      };
+      return solidPaint(paint.color, opacity);
     case 'invalid':
       ctx.warnings.add(`svg: invalid ${what} "${paint.value}" ignored`);
       return null;
@@ -735,12 +724,7 @@ function resolvePaint(
         ctx.warnings.add(
           `svg: ${what} url(#${paint.id}) of "${target.name}" not supported, used its fallback colour ${fb.color.hex}`,
         );
-        return {
-          kind: 'color',
-          hex: fb.color.hex,
-          alpha: clamp01(fb.color.alpha * opacity),
-          colorAlpha: fb.color.alpha,
-        };
+        return solidPaint(fb.color, opacity);
       }
       ctx.warnings.add(
         ref
@@ -816,11 +800,7 @@ function markerCap(value: string, ctx: Ctx): { cap: StrokeCap; approx?: string }
     for (const sg of segs)
       if (sg.command !== 'close-path') pts.push({ x: sg.params.x, y: sg.params.y });
   } else {
-    const n = (shape.attrs.points ?? '')
-      .trim()
-      .split(/[\s,]+/)
-      .map(Number);
-    for (let i = 0; i + 1 < n.length; i += 2) pts.push({ x: n[i]!, y: n[i + 1]! });
+    pts = pointsList(shape.attrs.points, ctx, tag).map(([x, y]) => ({ x, y }));
   }
   // drop a closing point repeated on the first
   const same = (a: Point, b: Point) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
@@ -1027,8 +1007,8 @@ function pathSpecFrom(
   c: Computed,
   ctx: Ctx,
   allowFill = true,
-): PathSpec | null {
-  if (segs.length === 0) return null;
+): PathSpec[] {
+  if (segs.length === 0) return [];
   const content = transformPathContent(segs, ctm);
   const open = !segs.some((s) => s.command === 'close-path');
   const common = commonProps(el, c, ctx);
@@ -1039,12 +1019,26 @@ function pathSpecFrom(
     ctm,
     frame: geometry,
   };
+  return [
+    {
+      kind: 'path',
+      ...common,
+      ...buildPaints(c.inherited, c.own, ctm, ctx, { allowFill, openPath: open, target }),
+      geometry,
+      content,
+    },
+  ];
+}
+
+/** What a rect and an ellipse drawn in `box` share. */
+function boxProps(box: Rect, m: Matrix, el: XmlElement, c: Computed, ctx: Ctx) {
+  const common = commonProps(el, c, ctx);
+  const geometry = geometryFromMatrix(box, m);
+  const target = { name: common.name, bbox: box, ctm: m, frame: geometry };
   return {
-    kind: 'path',
     ...common,
-    ...buildPaints(c.inherited, c.own, ctm, ctx, { allowFill, openPath: open, target }),
+    ...buildPaints(c.inherited, c.own, m, ctx, { allowFill: true, openPath: false, target }),
     geometry,
-    content,
   };
 }
 
@@ -1113,7 +1107,7 @@ function describeFit(
   vb: Rect,
   target: Rect,
   par: string | undefined,
-  authored: string | undefined,
+  authored: string,
 ): string | undefined {
   const parts = (par ?? 'xMidYMid meet').trim().split(/\s+/);
   const align = (parts[0] === 'defer' ? parts[1] : parts[0]) ?? 'xMidYMid';
@@ -1142,7 +1136,7 @@ function describeFit(
       ? `scales it ×${Math.round(s * 1000) / 1000} to cover the box, ${side}`
       : `scales it ×${Math.round(s * 1000) / 1000}${where === 'Mid' ? ' and centres it' : ''}, ${side}`;
   const size = mode === 'slice' ? '' : `, or size the box ${px(vb.width * s)}×${px(vb.height * s)}`;
-  return `viewBox "${authored ?? `${vb.x} ${vb.y} ${vb.width} ${vb.height}`}" in a ${px(target.width)}×${px(target.height)} box: ${align} ${mode} ${how} (as in the browser); preserveAspectRatio="none" stretches it${size}`;
+  return `viewBox "${authored}" in a ${px(target.width)}×${px(target.height)} box: ${align} ${mode} ${how} (as in the browser); preserveAspectRatio="none" stretches it${size}`;
 }
 
 function parseViewBox(v: string | undefined): Rect | null {
@@ -1226,8 +1220,8 @@ function walk(el: XmlElement, ctm: Matrix, parent: Inherited, ctx: Ctx): ShapeSp
       const segs = parsePathData(d, warnings);
       for (const w of warnings) ctx.warnings.add(`svg: ${w}`);
       const spec = pathSpecFrom(segs, m, el, c, ctx);
-      if (!spec && d.trim()) ctx.warnings.add('svg: <path> with unusable "d" dropped');
-      return spec ? [spec] : [];
+      if (!spec.length && d.trim()) ctx.warnings.add('svg: <path> with unusable "d" dropped');
+      return spec;
     }
     case 'line': {
       const x1 = parseLength(el.attrs.x1, ctx.vw, ctx) ?? 0;
@@ -1238,8 +1232,7 @@ function walk(el: XmlElement, ctm: Matrix, parent: Inherited, ctx: Ctx): ShapeSp
         { command: 'move-to', params: { x: x1, y: y1 } },
         { command: 'line-to', params: { x: x2, y: y2 } },
       ];
-      const spec = pathSpecFrom(segs, m, el, c, ctx, false);
-      return spec ? [spec] : [];
+      return pathSpecFrom(segs, m, el, c, ctx, false);
     }
     case 'polyline':
     case 'polygon': {
@@ -1250,8 +1243,7 @@ function walk(el: XmlElement, ctm: Matrix, parent: Inherited, ctx: Ctx): ShapeSp
           ({ command: i === 0 ? 'move-to' : 'line-to', params: { x, y } }) as PathSegment,
       );
       if (tag === 'polygon') segs.push({ command: 'close-path' });
-      const spec = pathSpecFrom(segs, m, el, c, ctx);
-      return spec ? [spec] : [];
+      return pathSpecFrom(segs, m, el, c, ctx);
     }
     case 'rect': {
       const x = parseLength(el.attrs.x, ctx.vw, ctx) ?? 0;
@@ -1273,20 +1265,11 @@ function walk(el: XmlElement, ctm: Matrix, parent: Inherited, ctx: Ctx): ShapeSp
       const circular = Math.abs(rx * sx - ry * sy) <= 1e-9 * Math.max(1, rx * sx);
       if (keepsRightAngles(m) && circular) {
         const box = { x, y, width: w, height: h };
-        const common = commonProps(el, c, ctx);
-        const geometry = geometryFromMatrix(box, m);
-        const target = { name: common.name, bbox: box, ctm: m, frame: geometry };
-        const spec: RectSpec = {
-          kind: 'rect',
-          ...common,
-          ...buildPaints(c.inherited, c.own, m, ctx, { allowFill: true, openPath: false, target }),
-          geometry,
-        };
+        const spec: RectSpec = { kind: 'rect', ...boxProps(box, m, el, c, ctx) };
         if (rx > 0) spec.radius = rx * sx;
         return [spec];
       }
-      const spec = pathSpecFrom(roundedRectSegments(x, y, w, h, rx, ry), m, el, c, ctx);
-      return spec ? [spec] : [];
+      return pathSpecFrom(roundedRectSegments(x, y, w, h, rx, ry), m, el, c, ctx);
     }
     case 'circle':
     case 'ellipse': {
@@ -1308,24 +1291,9 @@ function walk(el: XmlElement, ctm: Matrix, parent: Inherited, ctx: Ctx): ShapeSp
       }
       if (keepsRightAngles(m)) {
         const box = { x: cx - rx, y: cy - ry, width: 2 * rx, height: 2 * ry };
-        const common = commonProps(el, c, ctx);
-        const geometry = geometryFromMatrix(box, m);
-        const target = { name: common.name, bbox: box, ctm: m, frame: geometry };
-        return [
-          {
-            kind: 'circle',
-            ...common,
-            ...buildPaints(c.inherited, c.own, m, ctx, {
-              allowFill: true,
-              openPath: false,
-              target,
-            }),
-            geometry,
-          },
-        ];
+        return [{ kind: 'circle', ...boxProps(box, m, el, c, ctx) }];
       }
-      const spec = pathSpecFrom(ellipseSegments(cx, cy, rx, ry), m, el, c, ctx);
-      return spec ? [spec] : [];
+      return pathSpecFrom(ellipseSegments(cx, cy, rx, ry), m, el, c, ctx);
     }
     default:
       ctx.warnings.add(`svg: unknown element <${tag}> dropped`);
@@ -1374,11 +1342,9 @@ export function svgToShapeSpecs(
   const doc = parseXml(svg, xmlWarnings);
   const warnings = new Set<string>(xmlWarnings);
   const root = findElement(doc, 'svg');
-  const defaultColor = (opts.currentColor && parseCssColor(opts.currentColor)) || {
-    hex: '#000000',
-    alpha: 1,
-  };
-  if (opts.currentColor && !parseCssColor(opts.currentColor)) {
+  const parsedColor = opts.currentColor ? parseCssColor(opts.currentColor) : null;
+  const defaultColor = parsedColor ?? { hex: '#000000', alpha: 1 };
+  if (opts.currentColor && !parsedColor) {
     warnings.add(`svg: invalid currentColor "${opts.currentColor}", using #000000`);
   }
 
@@ -1454,7 +1420,7 @@ export function svgToShapeSpecs(
     ...(opts.resolveVar ? { resolveVar: opts.resolveVar } : {}),
     ...(opts.clips ? { clips: true } : {}),
   };
-  const par = opts.preserveAspectRatio ?? root.attrs.preserveAspectRatio;
+  const par = root.attrs.preserveAspectRatio;
   const matrix = viewBoxMatrix(vb, targetRect, par, ctx);
   const rootTransform = root.attrs.transform
     ? parseTransformAttrWarn(root.attrs.transform, ctx)
@@ -1481,7 +1447,7 @@ export function svgToShapeSpecs(
     geometry: children.length ? groupGeometry(children.map(specPoints)) : viewport,
     children,
   };
-  const fit = vb0 ? describeFit(vb, targetRect, par, root.attrs.viewBox?.trim()) : undefined;
+  const fit = vb0 ? describeFit(vb, targetRect, par, root.attrs.viewBox!.trim()) : undefined;
   return {
     root: rootSpec,
     specs: children,

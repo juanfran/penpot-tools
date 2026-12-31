@@ -35,11 +35,7 @@ export interface FontEntry {
   /** Human name (`Source Sans Pro` for the builtin font, else = family). */
   name: string;
   backend: FontBackend;
-  /** Google category (`sans-serif`, `serif`, `monospace`, `display`, `handwriting`). */
-  category?: string;
   variants: FontVariant[];
-  /** True when loading its files needs the Penpot token (custom fonts live under `/assets`). */
-  requiresAuth?: boolean;
 }
 
 export interface FontCatalog {

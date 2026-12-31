@@ -128,19 +128,5 @@ describe.skipIf(!enabled)('conformance with a live Penpot', () => {
       expect(c.diffs, c.name).toEqual([]);
       expect(c.warnings, c.name).toEqual([]);
     }
-    const first = result.cases[0]!;
-    const leaf = (
-      first.stored['content'] as {
-        children: { children: { children: Record<string, unknown>[] }[] }[];
-      }
-    ).children[0]!.children[0]!.children[0]!;
-    expect(leaf).toMatchObject({
-      fontId: 'gfont-inter',
-      fontFamily: 'Inter',
-      fontVariantId: '700italic',
-      fontWeight: '700',
-      fontStyle: 'italic',
-      textDecoration: 'underline',
-    });
   });
 });

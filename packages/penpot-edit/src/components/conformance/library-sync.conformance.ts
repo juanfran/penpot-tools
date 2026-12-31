@@ -23,7 +23,7 @@ import { executeWrite } from '../../execute.ts';
 import { planLibrary } from '../../library/index.ts';
 import { ReplicaStore } from '../../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../../testing/conformance-env.ts';
-import { frame, rect } from '../../testing/fixtures.ts';
+import { barePlan, frame, rect } from '../../testing/fixtures.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../../types.ts';
 import {
   composePlans,
@@ -39,6 +39,7 @@ import {
   planUpdateLibraryMain,
   setFileShared,
   type LibrarySyncPlan,
+  planDeleteComponent,
 } from '../index.ts';
 import type { Objects, Rec } from '../model.ts';
 import { sweepStale, trackFiles } from './cleanup.ts';
@@ -52,14 +53,7 @@ const devBuild = enabled && (await frontendInfo(CONF.baseUrl)).devBuild;
 const id = () => randomUUID() as Uuid;
 const LIBS = `P.ns('app.main.data.workspace.libraries')`;
 
-const raw = (changes: unknown[]): WritePlan => ({
-  changes: changes as Change[],
-  inverse: [],
-  preconditions: [],
-  diff: [],
-  warnings: [],
-  rootIds: [],
-});
+const raw = (changes: unknown[]): WritePlan => barePlan(changes as Change[]);
 
 const addObjs = (pageId: Uuid, shapes: Shape[]) =>
   raw(
@@ -241,7 +235,7 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
   };
 
   /** Pair our consumer's layers with the editor's twin (by position) and compare them all. */
-  async function compareConsumers(ignore: string[] = []): Promise<string[]> {
+  async function compareConsumers(): Promise<string[]> {
     const a = await objs(C.ours, page.ours);
     const b = await objs(C.theirs, page.theirs);
     const ids = new IdMap();
@@ -256,9 +250,7 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     const out: string[] = [];
     for (const k of Object.keys(roots.ours))
       out.push(
-        ...compareTrees(a, roots.ours[k]!, b, roots.theirs[k]!, ids, { ignore }).map(
-          (d) => `${k}: ${d}`,
-        ),
+        ...compareTrees(a, roots.ours[k]!, b, roots.theirs[k]!, ids).map((d) => `${k}: ${d}`),
       );
     return out;
   }
@@ -559,7 +551,6 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
 
   it('a colour deleted from the library is detached; a deleted component keeps its copies', async () => {
     await write(L, (f) => planLibrary(f, [{ op: 'delete-color', color: 'Accent' }]));
-    const { planDeleteComponent } = await import('../index.ts');
     await write(L, (f) => planDeleteComponent(f, K['icon']!));
     await syncOurs();
     await syncTheirs();

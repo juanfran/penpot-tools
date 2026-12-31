@@ -14,14 +14,11 @@
  * `OracleUnavailable` is thrown then; `pnpm penpot:docker dev-frontend` lays
  * a development build of the same release over a Docker instance.
  *
- * Playwright is not a dependency of this package: it is resolved from the
- * monorepo (`apps/mcp`) or from `PENPOT_ORACLE_PLAYWRIGHT` (a path to any
- * package.json whose node_modules has playwright). Test-only.
+ * Playwright is not a dependency of this package: it is resolved from
+ * `apps/mcp`. Test-only.
  */
 import { createRequire } from 'node:module';
-import { existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import type { Renderer } from '../../testing/known-diffs.ts';
 
 /** The instance refused a save of the editor (which then takes the edit back). */
@@ -74,21 +71,8 @@ interface PwBrowser {
 }
 
 function loadPlaywright(): { chromium: { launch(o?: Rec): Promise<PwBrowser> } } {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    process.env['PENPOT_ORACLE_PLAYWRIGHT'],
-    resolve(here, '../../../../../apps/mcp/package.json'),
-  ].filter((x): x is string => !!x && existsSync(x));
-  for (const c of candidates) {
-    try {
-      return createRequire(c)('playwright');
-    } catch {
-      /* try next */
-    }
-  }
-  throw new OracleUnavailable(
-    'playwright not found (set PENPOT_ORACLE_PLAYWRIGHT to a package.json next to a node_modules with playwright)',
-  );
+  const mcp = new URL('../../../../../apps/mcp/package.json', import.meta.url);
+  return createRequire(mcp)('playwright');
 }
 
 /**
@@ -107,8 +91,6 @@ export interface OracleOptions {
   baseUrl: string;
   token: string;
   teamId: string;
-  /** Default: oracleRenderer() (PENPOT_ORACLE_RENDERER, else `wasm`). */
-  renderer?: Renderer;
   /** Per-step deadline (ms). Default 30 s. */
   timeoutMs?: number;
 }
@@ -284,7 +266,7 @@ export class PenpotOracle {
     // a profile to the SVG renderer, which lays out with the CLJS modifiers;
     // the engine lays out like the renderer a write resolves
     // (docs/write-engine.md#which-layout-the-editor-runs).
-    const renderer = this.opts.renderer ?? oracleRenderer();
+    const renderer = oracleRenderer();
     const wasm = renderer === 'profile' ? '' : `&wasm=${renderer === 'wasm'}`;
     await page.goto(
       `${this.base}/#/workspace?team-id=${this.opts.teamId}&file-id=${fileId}&page-id=${pageId}${wasm}`,

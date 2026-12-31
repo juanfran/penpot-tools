@@ -39,14 +39,7 @@ import type { Matrix, Point, Points, Rect, Selrect } from './types.ts';
  *   (`adjust-shape-flips`), which keeps transform = R(rotation)·diag(fx, fy).
  */
 
-export interface Box {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface GeometryInput extends Box {
+export interface GeometryInput extends Rect {
   /** Degrees, clockwise on screen (Penpot's convention). */
   rotation?: number;
   flipX?: boolean;
@@ -167,7 +160,7 @@ function invertOrIdentity(m: Matrix): Matrix {
   return cleanMatrix(invert(m) ?? identity(), 1e-15);
 }
 
-export interface DecomposedGeometry extends Box {
+export interface DecomposedGeometry extends Rect {
   rotation: number;
   flipX: boolean;
   flipY: boolean;
@@ -176,7 +169,7 @@ export interface DecomposedGeometry extends Box {
 }
 
 /** Candidate rotation for transform L = R(θ)·F, with F = diag(fx, fy). */
-function rotationFor(l: Matrix, fx: boolean, _fy: boolean): number {
+function rotationFor(l: Matrix, fx: boolean): number {
   // R = L·F⁻¹ = L·F (F is its own inverse); its first column only depends on fx.
   const a = l.a * (fx ? -1 : 1);
   const b = l.b * (fx ? -1 : 1);
@@ -214,9 +207,7 @@ export function decomposeTransform(
   const hy = !!hint.flipY;
   let chosen = candidates.find(([fx, fy]) => fx === hx && fy === hy);
   if (!chosen && hint.rotation != null) {
-    chosen = candidates.find(
-      ([fx, fy]) => angleDistance(rotationFor(l, fx, fy), hint.rotation!) < 1e-3,
-    );
+    chosen = candidates.find(([fx]) => angleDistance(rotationFor(l, fx), hint.rotation!) < 1e-3);
   }
   chosen ??= candidates[0]!;
   const [flipX, flipY] = chosen;
@@ -225,7 +216,7 @@ export function decomposeTransform(
   const colY = Math.hypot(l.c, l.d);
   const ortho = Math.abs(l.a * l.c + l.b * l.d);
   const skewed = Math.abs(colX - 1) > 1e-4 || Math.abs(colY - 1) > 1e-4 || ortho > 1e-4;
-  let rotation = rotationFor(l, flipX, flipY);
+  let rotation = rotationFor(l, flipX);
   // Keep the stored value when it agrees: it avoids float drift (e.g. 30 vs 29.999999).
   if (hint.rotation != null && angleDistance(rotation, hint.rotation) < 1e-6) {
     rotation = normalizeRotation(hint.rotation);
@@ -286,7 +277,7 @@ export function geometryFromPoints(
 }
 
 /** Place a local box through an affine matrix (e.g. an SVG element with `transform`). */
-export function geometryFromMatrix(box: Box, m: Matrix): ShapeGeometry {
+export function geometryFromMatrix(box: Rect, m: Matrix): ShapeGeometry {
   return geometryFromPoints(applyToPoints(m, rectToPoints(box)));
 }
 
@@ -448,7 +439,7 @@ export function transformShape(shape: StoredGeometry, m: Matrix): GeometryPatch 
   // Expected rotation, used only to disambiguate the decomposition.
   const linear = { ...m, e: 0, f: 0 };
   const newL = multiply(linear, shape.transform ?? identity());
-  const g = geometryFromPoints(pts, { flipX, flipY, rotation: rotationFor(newL, flipX, flipY) });
+  const g = geometryFromPoints(pts, { flipX, flipY, rotation: rotationFor(newL, flipX) });
   const patch: GeometryPatch = {
     selrect: g.selrect,
     points: g.points,
@@ -472,8 +463,6 @@ export function rotateShape(shape: StoredGeometry, delta: number, center?: Point
     // Turning around its own centre leaves the selrect untouched: rebuild exactly.
     const g = computeShapeGeometry({
       ...d,
-      x: shape.selrect.x,
-      y: shape.selrect.y,
       rotation: (shape.rotation ?? d.rotation) + delta,
     });
     const patch: GeometryPatch = {

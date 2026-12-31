@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { applyChanges } from '../apply/index.ts';
 import {
   planCombineAsVariants,
   planCreateComponent,
@@ -7,16 +6,11 @@ import {
   resolveComponentRef,
   variantComponents,
 } from '../components/index.ts';
-import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import type { ReplicaFile, Uuid } from '../types.ts';
+import { applied as step } from '../testing/apply-plan.ts';
 import { PlanError } from './context.ts';
 import { planEdit } from './plan.ts';
 import { frame, makeFile, obj, roundTrip, ROOT_ID, seed } from './test-helpers.ts';
-
-function step(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  return post;
-}
 
 /** A variant set (two variants) next to a plain board and a component main. */
 function scene() {
@@ -60,11 +54,11 @@ describe('edit on a variant set', () => {
       }),
     );
     expect(obj(back, s.p, s.set).selrect).toMatchObject({ x: 0, y: 1100 });
-    roundTrip(
+    const reordered = roundTrip(
       s.f,
       planEdit(s.f, { pageId: s.p, ops: [{ op: 'reorder', ids: s.set, to: 'back' }] }),
     );
-    expect(obj(s.f, s.p, s.set).parentId).toBe(ROOT_ID);
+    expect(obj(reordered, s.p, ROOT_ID)['shapes'][0]).toBe(s.set);
   });
 
   it('a variant reorders inside its set', () => {
@@ -285,6 +279,5 @@ describe('edit on a variant set', () => {
       planEdit(s.f, { pageId: s.p, ops: [{ op: 'reparent', ids: s.set, parent: s.card }] }),
     );
     expect(msg).toMatch(/component main/);
-    void (null as unknown as Uuid);
   });
 });

@@ -7,17 +7,14 @@
  * and adds their `positionData` and, for auto-width / auto-height texts, the
  * new size, so the result is complete without opening the editor.
  */
-import { measureTexts, type TextMeasurerOptions } from '@penpot-tools/penpot-text';
-import type { GrowType } from '@penpot-tools/penpot-text';
+import { measureTexts, type GrowType, type TextMeasurerOptions } from '@penpot-tools/penpot-text';
 import type { ReplicaFile } from '../types.ts';
 import { PlanBuilder, type TokenWritePlan } from './plan.ts';
-
-export type MeasureTextChangesOptions = TextMeasurerOptions;
 
 export async function measureTextChanges(
   file: ReplicaFile,
   plan: TokenWritePlan,
-  opts: MeasureTextChangesOptions,
+  opts: TextMeasurerOptions,
 ): Promise<TokenWritePlan> {
   if (plan.textsToMeasure.length === 0) return plan;
   const b = new PlanBuilder(file);

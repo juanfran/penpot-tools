@@ -17,6 +17,7 @@ import { writeTokenValue } from '../tokens/write.ts';
 import type { Uuid } from '../types.ts';
 import type { LintContext, Rec } from './context.ts';
 import { effectiveTokensLib } from '../tokens/source.ts';
+import { STROKE_WIDTH_KEYS } from '../tokens/attributes.ts';
 
 const SHAPE_KEYS = [
   'fills',
@@ -111,14 +112,13 @@ function textStyles(content: unknown): Rec[] {
   return out;
 }
 
-const SIDES = ['strokeWidthTop', 'strokeWidthRight', 'strokeWidthBottom', 'strokeWidthLeft'];
 const SIDE_NAMES = ['top', 'right', 'bottom', 'left'];
 
 /** A stroke with every side width explicit (a missing side draws `strokeWidth`). */
 function normStroke(st: Rec): Rec {
   const base = Number(st['strokeWidth'] ?? 0);
   const out: Rec = { ...st };
-  for (const k of SIDES) out[k] = typeof st[k] === 'number' ? st[k] : base;
+  for (const k of STROKE_WIDTH_KEYS) out[k] = typeof st[k] === 'number' ? st[k] : base;
   out['strokeWidth'] = out['strokeWidthTop'];
   return out;
 }
@@ -128,7 +128,7 @@ const normStrokes = (v: unknown): Rec[] =>
 
 /** `1px`, `1px on bottom`, `1px on top + bottom`, `top 1 / right 2 / bottom 1 / left 2px`. */
 function sidesText(st: Rec): string {
-  const w = SIDES.map((k) => Number(st[k] ?? 0));
+  const w = STROKE_WIDTH_KEYS.map((k) => Number(st[k] ?? 0));
   const n = (x: number) => String(Math.round(x * 100) / 100);
   if (w.every((x) => x === w[0])) return `${n(w[0]!)}px${w[0] ? ' on all sides' : ''}`;
   const drawn = w.map((x, i) => [x, i] as const).filter(([x]) => x > 0);
@@ -148,7 +148,7 @@ function strokeDiffs(a: Rec[], b: Rec[]): string[] {
       out.push(`${label} ${x ? `${sidesText(x)} → none` : `none → ${sidesText(y!)}`}`);
       continue;
     }
-    if (!SIDES.every((k) => close(x[k], y[k])))
+    if (!STROKE_WIDTH_KEYS.every((k) => close(x[k], y[k])))
       out.push(`${label} width ${sidesText(x)} → ${sidesText(y)}`);
     for (const [k, what] of [
       ['strokeColor', 'colour'],

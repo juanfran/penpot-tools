@@ -21,14 +21,7 @@
  */
 import { orderedEntries } from '@penpot-tools/penpot-model';
 import { TOKEN_TYPE_INFO } from '../tokens/attributes.ts';
-import type {
-  ReplicaFile,
-  TokenModel,
-  TokenSetModel,
-  TokenThemeModel,
-  TokensLibModel,
-  Uuid,
-} from '../types.ts';
+import type { TokenModel, TokenSetModel, TokenThemeModel, TokensLibModel, Uuid } from '../types.ts';
 
 type Obj = Record<string, unknown>;
 
@@ -176,10 +169,4 @@ export function tokensLibToDtcg(
     activeSets: status ? lib.sets.filter((s) => activeSetIds.has(s.id)).map((s) => s.name) : [],
   };
   return doc;
-}
-
-/** {@link tokensLibToDtcg} of a file read with `getFile`. */
-export function dtcgFromFile(file: ReplicaFile): Record<string, unknown> | null {
-  const status = (file.data as unknown as { tokensStatus?: Obj }).tokensStatus ?? null;
-  return tokensLibToDtcg(file.tokens, status);
 }

@@ -14,13 +14,13 @@ import { PenpotClient } from '../client/client.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
 import { Journal } from '../journal.ts';
-import { createFileInProject } from '../pages/pages.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import { planEdit } from './plan.ts';
 import { SET_KEYS } from './props.ts';
 import { frame, rect, ROOT_ID, text, uuid } from './test-helpers.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 const CONF = conformanceEnv();
 
@@ -177,7 +177,7 @@ describe.skipIf(!CONF.enabled)('set, one property at a time (real backend)', () 
     client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
     store = new ReplicaStore(client);
     const name = `set-keys-conformance-${new Date().toISOString()}`;
-    fileId = (await createFileInProject(client, CONF.projectId as Uuid, name)).id;
+    fileId = (await client.createFile(CONF.projectId as Uuid, name)).id;
     pageId = (await store.get(fileId)).data.pages[0]!;
     const changes = [flex, grid, board, item, box, label].map(
       (obj) =>
@@ -196,7 +196,7 @@ describe.skipIf(!CONF.enabled)('set, one property at a time (real backend)', () 
       fileId,
       journal: null,
       lock: false,
-      plan: { changes, inverse: [], preconditions: [], diff: [], warnings: [], rootIds: [] },
+      plan: barePlan(changes),
     });
     expect(seeded.status, JSON.stringify(seeded.warnings)).toBe('written');
     before = await client.getFile(fileId);

@@ -25,17 +25,16 @@ planRestoreComponent(file, componentId, { pageId? })
 
 // copies (instantiate.ts, overrides.ts, swap.ts)
 planInstantiate(file, libraryFile | null, componentId, { pageId, parentId?, x?, y?, index?, above?, below?, id? }) → plan & { copyId }  // no parentId: the above/below sibling's
-planOverride(file, copyShapeId, attrs, { positionData?, catalog? }) // attrs: any shape attr + text / x / y / width / height / color (+ colorToken) / stroke + edit set's text style (fontFamily… via ops/props.ts; catalog = team fonts)
+planOverride(file, copyShapeId, attrs, { catalog? }) // attrs: any shape attr + text / x / y / width / height / color (+ colorToken) / stroke + edit set's text style (fontFamily… via ops/props.ts; catalog = team fonts)
 planResetOverrides(file, libraries, copyHeadId)
 planDetach(file, libraries, copyHeadId)
 planUpdateMain(file, copyHeadId) → plan & { componentId, mainId }  // copy → main, same file (sync.ts)
-planUpdateLibraryMain(consumer, library, copyHeadId) → { library, consumer, libraryId }  // copy → a library's main: two plans
+planUpdateLibraryMain(consumer, library, copyHeadId) → { library, consumer, unswapped }  // copy → a library's main: two plans
 planSwap(file, libraries, copyHeadId, newComponentId, { libraryFileId?, keepTouched?, recolored? }) // keepTouched: switch rules; recolored: the caller recolours the new copy (paint not carried)
 
 // variants (variants.ts)
-planCombineAsVariants(file, { pageId, mainIds, variantId?, name?, properties? }) → plan & { variantId, properties, summary }
+planCombineAsVariants(file, { pageId, mainIds, name?, properties? }) → plan & { variantId, properties, summary }
 planCreateVariantSet(file, { pageId, mainId, duplicate? })          → plan & { variantId, variants, summary }
-planCreateVariantSetFromShapes(file, { pageId, name, properties?, variants: [{ shapeIds, values }] })
 planDefineVariantSet(file, { pageId, boardId, name?, variants: [{ mainId, properties }] }) → plan & { variantId, summary, variants }  // the board as the set, in place (markup data-variants); an existing set takes new variants
 planAddVariant(file, componentId)                                   → plan & { componentId, variants, summary }
 planAddVariantProperty(file, variantId, { name?, value? })
@@ -115,7 +114,7 @@ attribute of every shape and component record).
 
 | Operation                                 | What lands in the file                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| create (one board, not a copy)            | board keeps its id; `componentId`, `componentFile` (= file id), `componentRoot: true` (absent inside another instance), `mainInstance: true`; descendants lose `componentRoot`; name normalised to `path / name` (`Icons/Star` → `Icons / Star`) with `ignoreTouched`; an artwork board (no layout, only vector layers / groups / boards, one drawn) gets `constraintsH/V: scale` on its layers left at left / top (deliberate: Penpot's svg import is a group, which scales; `scaleArtwork: false` opts out); `add-component {id, name, path, mainInstanceId, mainInstancePage}`                                                                                                                                                                                                                         |
+| create (one board, not a copy)            | board keeps its id; `componentId`, `componentFile` (= file id), `componentRoot: true` (absent inside another instance), `mainInstance: true`; descendants lose `componentRoot`; name normalised to `path / name` (`Icons/Star` → `Icons / Star`) with `ignoreTouched`; an artwork board (no layout, only vector layers / groups / boards, one drawn) gets `constraintsH/V: scale` on its layers left at left / top (deliberate: Penpot's svg import is a group, which scales); `add-component {id, name, path, mainInstanceId, mainInstancePage}`                                                                                                                                                                                                                                                         |
 | create (several shapes, or one non-board) | new board inserted after the first selected shape, bounds of the selection, `fills: []`, `hideInViewer: true`, `showContent: true`, named after the single shape or `Component 1`; shapes moved in at index 0 (boards among them get `hideInViewer: true`), `constraintsH/V: scale`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | instantiate                               | main tree cloned in pre-order with new ids, moved by `(x, y) − main root position` (selrect, points, x/y, path content, text position data); every shape `shapeRef` → the shape it copies in the **near** main (nested copies point to the nested copy inside the main), no `touched` / `mainInstance` / `variantId` / `variantName`; root `componentId`, `componentFile` (library id), `componentRoot: true` (absent inside a component), main name; nested heads keep their `componentId`/`componentFile`; root drops the swap-keep attrs (`layoutItem*`, `interactions`) except `auto` sizing on layout boards; frame ids remapped, grid cells remapped; appended on top unless `index`                                                                                                                |
 | override                                  | plain `set` ops, no `ignoreTouched`: the **backend** adds the sync group to `touched` (verified; our applier mirrors it): `fills` → `fill-group`, `name` → `name-group`, text `content` → `content-group` + `text-content-text` / `-attribute` / `-structure`, geometry → `geometry-group`, … (table: `SYNC_ATTRS` in `apply/touched.ts`). `text` keeps every leaf style (font ids…); stale `positionData` is cleared unless given                                                                                                                                                                                                                                                                                                                                                                        |
@@ -317,33 +316,10 @@ PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
   name's parts), are trimmed and cut at 60 characters, and are made unique
   (` (n)`), as in Penpot: each change is a warning with the stored form;
   `propertyIndex` / `planSwitchVariant` also find the original spelling.
-- Keep-touched (variant switch, swap with `keepTouched`), deliberate
-  differences from Penpot: (0) an old copy whose visible vector paints all
-  share one recoloured paint (its own override or its main's nested copy's)
-  gives that paint, token included, to every visible stroke and solid fill
-  of the new copy's vector layers, when both mains are drawn in one same
-  colour (Wave's muted strokes → Alert's strokes and "!" dot); (1) what no name path relates falls back to the
-  structural slot (same type class and index among its siblings, names
-  ignored) for paint overrides and swapped copies, and a group of siblings
-  recoloured alike recolours every sibling of the new copy (Icon / Wind →
-  Icon / Swell keeps the accent on both of Swell's paths); (2) a recolour is
-  carried when the two mains have the same colours but differ otherwise
-  (stroke caps / width); mains of other colours keep Penpot's rule (the
-  variant's colour wins); (3) a copy resized from its main keeps its size
-  when the new main has the old main's size, children following their
-  constraints (Penpot: the new main's size on a swap; a switch sets the size
-  without moving the children, and gives a copy with fixed sizing in a layout
-  the new variant's size even then); per axis, mains of different sizes give
-  the new variant's size, fixed sizing included, as Penpot (warned); a layer the copy moved, resized or rotated
-  inside it takes its constraint place instead, warned (`position / size`);
-  (4) a text the copy changed itself is kept with the new main's styles and
-  their text-case / decoration tokens (`text, restyled`) when the mains
-  differ in text (Penpot drops it). Only the copy's own overrides (`own`:
-  its touched groups and those of an outer main holding it) get (3)/(4) and
-  the same-value token rule below, and only their loss is warned: what the
-  old variant's main overrides in its own layers (a nested label, a token)
-  is its design, and the new variant's wins. (5) a kept swapped nested copy whose slot the two variants draw in different colours takes the new variant's one paint when it showed the old variant's (shown as is or carried by the swap); a colour the copy gave it stays, warned (Penpot keeps the swapped copy as is). A plain `planSwap` (no `keepTouched`) stays the editor's swap
-  panel.
+- Keep-touched (variant switch, swap with `keepTouched`): the deliberate
+  differences from Penpot are the Keep-touched and Switch rows of
+  [`docs/penpot-deviations.md`](../../../../docs/penpot-deviations.md). A plain
+  `planSwap` (no `keepTouched`) stays the editor's swap panel.
 - `planOverride` `width` / `height` resize through the engine's
   `GeometryEdit`: children follow their constraints (groups scale, flex /
   grid items are laid out again by the layout pass). `color` (CSS colour or

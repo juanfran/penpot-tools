@@ -151,27 +151,6 @@ function fuzzyLookup(catalog: FontCatalog, name: string): FontEntry | undefined 
   return prefix;
 }
 
-function resolved(
-  font: FontEntry,
-  variant: FontVariant,
-  exact: boolean,
-  warning?: string,
-  suggestion?: string,
-): ResolvedFont {
-  return {
-    fontId: font.id,
-    fontFamily: font.family,
-    fontVariantId: variant.id,
-    fontWeight: variant.weight,
-    fontStyle: variant.style,
-    exact,
-    ...(warning ? { warning } : {}),
-    ...(suggestion ? { suggestion } : {}),
-    font,
-    variant,
-  };
-}
-
 function describe(weight: number, style: FontStyle): string {
   return style === 'italic' ? `${weight} italic` : String(weight);
 }
@@ -199,7 +178,11 @@ export function resolveFont(
   const style = parseFontStyle(request.style);
   const names = splitFamilyList(request.family ?? '');
 
-  const withVariant = (font: FontEntry, familyWarning?: string, suggestion?: string) => {
+  const withVariant = (
+    font: FontEntry,
+    familyWarning?: string,
+    suggestion?: string,
+  ): ResolvedFont => {
     const { variant, exact } = pickVariant(font, weight, style);
     const parts: string[] = [];
     if (familyWarning) parts.push(familyWarning);
@@ -208,13 +191,18 @@ export function resolveFont(
         `${font.name} has no ${describe(weight, style)} variant; using ${describe(Number(variant.weight), variant.style)} (${variant.id})`,
       );
     }
-    return resolved(
+    return {
+      fontId: font.id,
+      fontFamily: font.family,
+      fontVariantId: variant.id,
+      fontWeight: variant.weight,
+      fontStyle: variant.style,
+      exact: exact && !familyWarning,
+      ...(parts.length ? { warning: parts.join('. ') } : {}),
+      ...(suggestion ? { suggestion } : {}),
       font,
       variant,
-      exact && !familyWarning,
-      parts.length ? parts.join('. ') : undefined,
-      suggestion,
-    );
+    };
   };
 
   const skipped: string[] = [];

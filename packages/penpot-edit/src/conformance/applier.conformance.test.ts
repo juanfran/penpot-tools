@@ -310,7 +310,7 @@ describe.skipIf(!enabled)('applier conformance (real backend)', () => {
       ch({
         type: 'mov-objects',
         pageId,
-        parentId: ids['r4'] === ids['r4'] ? ids['group'] : ROOT_ID,
+        parentId: ids['group'],
         shapes: [ids['inner']],
       }),
     ]);
@@ -548,7 +548,6 @@ describe.skipIf(!enabled)('applier conformance (real backend)', () => {
       },
       { undo: true },
     );
-    ids['setNight'] = ids['setDark']!;
     await step(() => [ch({ type: 'set-token-set', id: ids['setDark'], attrs: null })], {
       undo: true,
     });

@@ -111,10 +111,8 @@ export function compareTrees(
   theirs: Objects,
   theirRoot: Uuid,
   ids: IdMap,
-  opts: { ignore?: string[] } = {},
 ): string[] {
   const out = ids.pairTrees(ours, ourRoot, theirs, theirRoot);
-  const ignore = new Set(opts.ignore ?? []);
   const walk = (id: Uuid) => {
     const s = ours[id] as ShapeRecord | undefined;
     const t = theirs[ids.get(id) as Uuid] as ShapeRecord | undefined;
@@ -122,7 +120,7 @@ export function compareTrees(
     const label = String(s.name);
     const keys = new Set([...Object.keys(s), ...Object.keys(t)]);
     for (const k of keys) {
-      if (SKIP.has(k) || ignore.has(k)) continue;
+      if (SKIP.has(k)) continue;
       if (k === 'positionData') continue;
       diffValues(mapValue(s[k], ids), t[k], `${label}.${k}`, out, k);
     }

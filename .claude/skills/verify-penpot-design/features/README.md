@@ -37,9 +37,8 @@ script or command instead.
   diff images it names, all in `tmp/verify/<run-id>/`.
 - Quote the failing audit lines in the report. Name the feature file and the
   fixture used.
-- When the MCP has no tool for a step (for example, creating a component), the
-  journey still runs its spec: the checks fail and the report says which tool
-  is missing. Do not drop the checks.
+- When the MCP has no tool for a step, the journey still runs its spec: the
+  checks fail and the report says which tool is missing. Do not drop the checks.
 - A journey that could not run (doctor failure, Docker down) is reported as not
   verified, with the failing command. It is never reported through another
   journey.

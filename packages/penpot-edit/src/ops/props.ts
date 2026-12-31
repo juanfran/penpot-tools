@@ -39,6 +39,7 @@ import {
   fixFlexSizing,
   flowsReversed,
   hasLayout,
+  isCol,
   isFlex,
   isGrid,
   layoutItemCleanup,
@@ -150,7 +151,6 @@ export const SET_KEYS: readonly string[] = [
 
 const RADIUS_TYPES = new Set(['rect', 'frame', 'image']);
 
-/** Applied-token keys whose value an attribute overrides (Penpot unapplies them on a manual change). */
 /** The applied-token keys an attribute set by value unapplies (Penpot `shape-attr->token-attrs`). */
 export const TOKEN_KEYS_OF: Record<string, string[]> = {
   fills: ['fill'],
@@ -580,7 +580,11 @@ export function withGaps(s: Rec, props: Rec): Rec {
   };
 }
 
-const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
+/**
+ * Layers a colour recolours: Penpot's plain shapes (an icon's paths, dots,
+ * bools). Hidden ones too (they match once shown, as CSS `currentColor`).
+ */
+export const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
 
 /**
  * An imported `<svg>` is a paint-less clipping board around its vector
@@ -630,7 +634,7 @@ function fixLayoutSizing(ctx: PlanContext, id: Uuid): void {
     .map((c) => ctx.shape(c))
     .filter((c): c is ShapeRecord => !!c && c['layoutItemAbsolute'] !== true);
   if (!kids.length) return;
-  const col = String(self['layoutFlexDir'] ?? 'row').startsWith('column');
+  const col = isCol(self);
   const changed: string[] = [];
   const axes = new Set<string>();
   for (const k of ['layoutItemHSizing', 'layoutItemVSizing'] as const) {
@@ -810,9 +814,7 @@ function stretchSelf(ctx: PlanContext, id: Uuid, s: ShapeRecord, props: Rec, att
     return;
   }
   if (!isFlex(parent)) return;
-  const key = String(parent['layoutFlexDir'] ?? 'row').startsWith('column')
-    ? 'layoutItemHSizing'
-    : 'layoutItemVSizing';
+  const key = isCol(parent) ? 'layoutItemHSizing' : 'layoutItemVSizing';
   if (key in props) {
     if (props[key] !== 'fill')
       ctx.warn(
@@ -829,22 +831,18 @@ function stretchSelf(ctx: PlanContext, id: Uuid, s: ShapeRecord, props: Rec, att
 
 /** Validate and normalize the text style props in place. */
 function checkFontProps(ctx: PlanContext, p: Rec): void {
-  const positive = (k: string, allowZero = false, allowNegative = false) => {
+  const positive = (k: string, allowNegative = false) => {
     const v = p[k];
     if (v === undefined) return;
     const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
-    if (
-      typeof n !== 'number' ||
-      !Number.isFinite(n) ||
-      (!allowNegative && (allowZero ? n < 0 : n <= 0))
-    ) {
-      ctx.fail(`props.${k}: expected a number${allowNegative ? '' : allowZero ? ' >= 0' : ' > 0'}`);
+    if (typeof n !== 'number' || !Number.isFinite(n) || (!allowNegative && n <= 0)) {
+      ctx.fail(`props.${k}: expected a number${allowNegative ? '' : ' > 0'}`);
     }
     p[k] = n;
   };
   positive('fontSize');
   positive('lineHeight');
-  positive('letterSpacing', true, true);
+  positive('letterSpacing', true);
   if (p['fontFamily'] !== undefined) {
     const f = p['fontFamily'];
     if (typeof f !== 'string' || !f.trim()) ctx.fail('props.fontFamily: expected a family name');
@@ -1070,12 +1068,12 @@ function writeText(
   return { attrs, byValue };
 }
 
-/** `typographyRefId → typographyRefFile` of the paragraphs and runs of `content`. */
-function typographyRefs(content: unknown): Map<string, string | undefined> {
-  const out = new Map<string, string | undefined>();
+/** `typographyRefId` of the paragraphs and runs of `content`. */
+function typographyRefs(content: unknown): Set<string> {
+  const out = new Set<string>();
   mapTextNodes(content, (node) => {
     const ref = node['typographyRefId'];
-    if (typeof ref === 'string') out.set(ref, node['typographyRefFile'] as string | undefined);
+    if (typeof ref === 'string') out.add(ref);
     return node;
   });
   return out;
@@ -1100,7 +1098,7 @@ function warnDetached(
   const typos = (
     ctx.work.data as { typographies?: Record<string, { name?: string; path?: string }> }
   ).typographies;
-  const names = [...was.keys()]
+  const names = [...was]
     .filter((ref) => !now.has(ref))
     .map((ref) => {
       const t = typos?.[ref];
@@ -1327,25 +1325,20 @@ export function setFlag(
 // Layout grids (board guides): `grids`
 // ---------------------------------------------------------------------------
 
+const TRACK_GRID: Rec = {
+  size: 12,
+  type: 'stretch',
+  itemLength: null,
+  gutter: 8,
+  margin: 0,
+  color: { color: '#DE4762', opacity: 0.1 },
+};
+
 /** Penpot `default-grid-params` (common/types/grid.cljc) with `colors/info` / `default-layout`. */
 const GRID_DEFAULTS: Record<'square' | 'column' | 'row', Rec> = {
   square: { size: 16, color: { color: '#59B9E2', opacity: 0.4 } },
-  column: {
-    size: 12,
-    type: 'stretch',
-    itemLength: null,
-    gutter: 8,
-    margin: 0,
-    color: { color: '#DE4762', opacity: 0.1 },
-  },
-  row: {
-    size: 12,
-    type: 'stretch',
-    itemLength: null,
-    gutter: 8,
-    margin: 0,
-    color: { color: '#DE4762', opacity: 0.1 },
-  },
+  column: TRACK_GRID,
+  row: TRACK_GRID,
 };
 
 const GRID_FLAT = ['size', 'gutter', 'margin', 'itemLength', 'align', 'color', 'opacity'] as const;

@@ -1,7 +1,7 @@
 /**
  * Per-shape (and per-entity) preconditions: a stable hash of the attributes
  * a write is about to touch, captured when the plan is made and compared
- * against a fresh replica right before sending (section 6 of the plan).
+ * against a fresh replica right before sending.
  */
 import { createHash } from 'node:crypto';
 import { parseSvgPath, toCamel, type Change } from '@penpot-tools/penpot-model';
@@ -18,12 +18,15 @@ import type {
   Uuid,
 } from './types.ts';
 import type { Objects } from './apply/util.ts';
-import { derivedAttrs, flowItemOf } from './undo-derived.ts';
+import { derivedAttrs, flowItemOf, POSITION } from './undo-derived.ts';
 import type { ShapeRecord } from './apply/util.ts';
 import { displayNamespace } from './plugin-data.ts';
 
 /** `attrs: ['*']` in a precondition = every attribute of the shape/entity. */
 export const ALL_ATTRS = '*';
+
+/** What a ruler guide holds (Penpot `schema:guide`, its id aside): what a `guide` precondition hashes. */
+export const GUIDE_ATTRS = ['axis', 'position', 'frameId', 'color'] as const;
 
 // ---------------------------------------------------------------------------
 // Attribute paths: one plugin data key
@@ -38,9 +41,6 @@ const PLUGIN_DATA_PATH = `${PLUGIN_DATA}:`;
  * `set-plugin-data` sets one key), so a write relies on the keys it sets,
  * not on the whole map; another writer's other keys are not a conflict.
  */
-/** What a ruler guide holds (Penpot `schema:guide`, its id aside): what a `guide` precondition hashes. */
-export const GUIDE_ATTRS = ['axis', 'position', 'frameId', 'color'] as const;
-
 export function pluginDataAttr(namespace: string, key: string): string {
   return PLUGIN_DATA_PATH + JSON.stringify([namespace, key]);
 }
@@ -423,8 +423,7 @@ export function describeTarget(p: Precondition, file: ReplicaFile, entity?: Rec)
     const board = typeof frameId === 'string' ? (objects?.[frameId] as Rec | undefined) : undefined;
     return `guide ${p.shapeId}${board ? ` on board "${String(board['name'])}"` : ''}`;
   }
-  const label = kind === 'shape' ? 'shape' : kind;
-  return `${label} ${p.shapeId}${name ? ` (${String(name).replace(/^"|"$/g, '')})` : ''}`;
+  return `${kind} ${p.shapeId}${name ? ` (${String(name).replace(/^"|"$/g, '')})` : ''}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -462,7 +461,7 @@ export function captureEntityPrecondition(
     pageId: container,
     shapeId: id,
     attrs,
-    hash: entity ? hashShape(entity, attrs.length ? attrs : []) : null,
+    hash: entity ? hashShape(entity, attrs) : null,
   };
   if (kind !== 'shape') p.kind = kind;
   const snap = entity ? snapshotOf(entity, attrs) : undefined;
@@ -550,8 +549,6 @@ function rank(attr: string): number {
 // ---------------------------------------------------------------------------
 // Since the caller's read (basedOn)
 // ---------------------------------------------------------------------------
-
-const POSITION_ATTRS = ['x', 'y', 'selrect', 'points'];
 
 /**
  * A board's or group's children list: others' changes to it (a layer added,
@@ -642,7 +639,7 @@ function layoutDerived(
     same((s1['y'] ?? 0) - (s0['y'] ?? 0), (i1['y'] ?? 0) - (i0['y'] ?? 0)) &&
     same(s1['width'], s0['width']) &&
     same(s1['height'], s0['height']);
-  if (withGroup) for (const a of POSITION_ATTRS) out.add(a);
+  if (withGroup) for (const a of POSITION) out.add(a);
   return out;
 }
 

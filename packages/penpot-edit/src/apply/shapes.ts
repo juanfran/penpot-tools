@@ -26,6 +26,7 @@ import { setMaskSelrect, updateBoolShape, updateGroupSelrect } from './geometry.
 import { setShapeAttr } from './touched.ts';
 import {
   appendAtTheEnd,
+  childIds,
   deepEqual,
   getChildrenIds,
   getParentIds,
@@ -56,10 +57,6 @@ export function containerObjects(file: ReplicaFile, ref: ContainerRef): Objects 
   return undefined;
 }
 
-function children(shape: ShapeRecord | undefined): Uuid[] {
-  return (shape?.['shapes'] as Uuid[] | undefined) ?? [];
-}
-
 // --- add-obj ----------------------------------------------------------------
 
 export function applyAddObj(file: ReplicaFile, c: AddObjChange, ctx: ApplyContext): void {
@@ -77,7 +74,7 @@ export function applyAddObj(file: ReplicaFile, c: AddObjChange, ctx: ApplyContex
 
   const parent = writable(objects, parentId);
   if (!parent) return;
-  let list = [...children(parent)];
+  let list = [...childIds(parent)];
   if (!list.includes(c.id)) {
     list =
       c.index === null || c.index === undefined
@@ -216,7 +213,7 @@ export function applyDelObj(file: ReplicaFile, c: DelObjChange, ctx: ApplyContex
   for (const id of [c.id, ...getChildrenIds(objects, c.id)]) delete objects[id];
   const parent = parentId ? writable(objects, parentId) : undefined;
   if (parent) {
-    parent['shapes'] = children(parent).filter((id) => id !== c.id);
+    parent['shapes'] = childIds(parent).filter((id) => id !== c.id);
     if (parent.shapeRef && !c.ignoreTouched) delete parent.remoteSynced;
   }
 }
@@ -241,18 +238,11 @@ export function applyReorderChildren(
     if (!idx.has(id)) idx.set(id, i);
   });
   // Stable sort; ids missing from the list sort first (-1).
-  const sorted = old
-    .map((id, i) => ({ id, i, k: idx.get(id) ?? -1 }))
-    .sort((a, b) => a.k - b.k || a.i - b.i)
-    .map((x) => x.id);
+  const sorted = [...old].sort((a, b) => (idx.get(a) ?? -1) - (idx.get(b) ?? -1));
   writable(objects, c.parentId)!['shapes'] = sorted;
 }
 
 // --- mov-objects ------------------------------------------------------------
-
-function invalidTargets(objects: Objects, id: Uuid): Set<Uuid> {
-  return new Set([id, ...getChildrenIds(objects, id)]);
-}
 
 function componentsNestingLoop(objects: Objects, shapeId: Uuid, parentId: Uuid): boolean {
   const childComponents = new Set(
@@ -274,7 +264,8 @@ export function movObjectsInvalidReason(objects: Objects, c: MovObjectsChange): 
   for (const id of c.shapes) {
     const shape = objects[id];
     if (!shape) return `shape ${id} not found`;
-    if (invalidTargets(objects, id).has(c.parentId)) return `cannot move ${id} inside itself`;
+    if (id === c.parentId || getChildrenIds(objects, id).includes(c.parentId))
+      return `cannot move ${id} inside itself`;
     if (componentsNestingLoop(objects, id, c.parentId))
       return `moving ${id} would nest a component in itself`;
     if (!c.allowAlteringCopies) {
@@ -291,7 +282,7 @@ function updateFrameId(objects: Objects, frameId: Uuid, id: Uuid): void {
   if (!obj) return;
   obj.frameId = frameId;
   if (isFrame(obj)) return;
-  for (const child of children(obj)) updateFrameId(objects, frameId, child);
+  for (const child of childIds(obj)) updateFrameId(objects, frameId, child);
 }
 
 export function applyMovObjects(file: ReplicaFile, c: MovObjectsChange, ctx: ApplyContext): void {
@@ -304,13 +295,13 @@ export function applyMovObjects(file: ReplicaFile, c: MovObjectsChange, ctx: App
 
   let index = c.index ?? null;
   if (c.afterShape !== undefined && c.afterShape !== null) {
-    const at = children(parent).indexOf(c.afterShape);
+    const at = childIds(parent).indexOf(c.afterShape);
     if (at >= 0) index = at + 1;
   }
   const frameId = isFrame(parent) ? (parent.id as Uuid) : (parent.frameId as Uuid);
 
   // 1. add to the new parent
-  const prev = children(parent);
+  const prev = childIds(parent);
   const next =
     index === null ? appendAtTheEnd(prev, c.shapes) : insertAtIndex(prev, index, c.shapes);
   parent['shapes'] = withoutNils(next);
@@ -334,26 +325,19 @@ export function applyMovObjects(file: ReplicaFile, c: MovObjectsChange, ctx: App
 export function applyRegObjects(file: ReplicaFile, c: RegObjectsChange, ctx: ApplyContext): void {
   const objects = containerObjects(file, c);
   if (!objects) return ctx.skip(c, 'container not found');
-  const ids: Uuid[] = [];
-  const seen = new Set<Uuid>();
+  const ids = new Set<Uuid>();
   for (const id of c.shapes) {
     for (const cand of [id, ...getParentIds(objects, id)]) {
       const t = objects[cand]?.type;
-      if ((t === 'group' || t === 'bool') && !seen.has(cand)) {
-        seen.add(cand);
-        ids.push(cand);
-      }
+      if (t === 'group' || t === 'bool') ids.add(cand);
     }
   }
   // Deepest first, so a parent sees its children already updated.
-  const depth = new Map(ids.map((id) => [id, getParentIds(objects, id).length]));
-  const ordered = ids
-    .map((id, i) => ({ id, i }))
-    .sort((a, b) => depth.get(b.id)! - depth.get(a.id)! || a.i - b.i)
-    .map((x) => x.id);
+  const depth = new Map([...ids].map((id) => [id, getParentIds(objects, id).length]));
+  const ordered = [...ids].sort((a, b) => depth.get(b)! - depth.get(a)!);
   for (const id of ordered) {
     const group = writable(objects, id)!;
-    const kids = children(group);
+    const kids = childIds(group);
     if (kids.length === 0) continue;
     if (group.type === 'bool') {
       updateBoolShape(group, objects, ctx);

@@ -100,7 +100,7 @@ export interface TokensStatusModel {
 /**
  * Snapshot of the attributes of one shape we are about to touch. Before
  * sending, the engine re-reads the shape and compares the hash; a mismatch
- * aborts that shape's part of the plan (section 6 of the plan).
+ * aborts that shape's part of the plan.
  */
 export interface Precondition {
   pageId: Uuid;
@@ -211,8 +211,8 @@ export interface WritePlan {
   /**
    * Set when the engine re-laid out flex / grid boards after the plan (what
    * the editor does after an edit): how many boards and layers it moved.
+   * `renderer`: set when the layout followed the editor's CLJS (SVG renderer) layout.
    */
-  /** `renderer`: set when the layout followed the editor's CLJS (SVG renderer) layout. */
   layout?: { boards: number; layers: number; renderer?: 'svg' };
   /** Data removals the plan intends (see {@link PlanIntent}); honoured by the hazard check. */
   intents?: PlanIntent[];
@@ -304,7 +304,7 @@ export interface PenpotWriteClient {
    * the team (`client/editor-renderer.ts`). Optional: without it writes lay
    * out with the WASM rules.
    */
-  editorRenderer?(teamId?: Uuid): Promise<{ renderer: 'wasm' | 'svg'; reason: string }>;
+  editorRenderer?(teamId?: Uuid): Promise<'wasm' | 'svg'>;
 }
 
 export type { Change, FileData, Page, Shape, Uuid };

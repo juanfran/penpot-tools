@@ -56,17 +56,17 @@ describe('ReplicaStore', () => {
   });
 
   it('ingests lagged changes in revision order and skips old ones', async () => {
-    const { store, f, p, a, b } = setup();
+    const { store, f, p, board, a, b } = setup();
     await store.get(f.id);
     const res = store.ingestLagged(f.id, [
       { revn: 2, changes: [rename(p, b.id, 'B2')], sessionId: 's' },
       { revn: 1, changes: [rename(p, a.id, 'A1')], sessionId: 's' },
-      { revn: 0, changes: [rename(p, a.id, 'never')], sessionId: 's' },
+      { revn: 0, changes: [rename(p, board.id, 'never')], sessionId: 's' },
     ]);
-    expect(res.applied).toBe(2);
     const r = store.peek(f.id)!;
     expect(r.revn).toBe(2);
     expect(objectsOf(r, p)[a.id]!['name']).toBe('A1');
+    expect(objectsOf(r, p)[board.id]!['name']).toBe('Board');
     expect(res.foreignTouched.has(b.id)).toBe(true);
   });
 
@@ -96,7 +96,7 @@ describe('ReplicaStore', () => {
   });
 
   it('marks the replica stale when a lagged change cannot be reproduced', async () => {
-    const { store, f, client } = setup();
+    const { store, f } = setup();
     await store.get(f.id);
     const res = store.ingestLagged(f.id, [
       { revn: 1, changes: [ch({ type: 'set-tokens-lib', tokensLib: null })] },
@@ -104,7 +104,6 @@ describe('ReplicaStore', () => {
     expect(res.needsRefetch).toBe(true);
     await store.get(f.id);
     expect(store.fetches).toBe(2);
-    void client;
   });
 });
 
@@ -157,21 +156,6 @@ describe('executeWrite', () => {
     expect(server[a.id]!['name']).toBe('A');
     expect(server[a.id]!['fills']).toEqual([{ fillColor: '#ff0000', fillOpacity: 1 }]);
     expect(server[b.id]!['name']).toBe('B!');
-  });
-
-  it('atomic plans are refused whole', async () => {
-    const { common, store, client, p, a, b, f } = setup();
-    const pre = capturePreconditions(await store.get(f.id), p, [a.id], ['name']);
-    client.externalEdit(f.id, [rename(p, a.id, 'theirs')]);
-    const res = await executeWrite({
-      ...common,
-      plan: plan([rename(p, a.id, 'x'), rename(p, b.id, 'y')], {
-        preconditions: pre,
-        atomic: true,
-      }),
-    });
-    expect(res.status).toBe('refused');
-    expect(objectsOf(client.server(f.id), p)[b.id]!['name']).toBe('B');
   });
 
   it('refuses a plan that would silently lose data', async () => {

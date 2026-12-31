@@ -6,11 +6,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import { applyChanges } from '../apply/index.ts';
-import { compareReplicas } from '../conformance/compare.ts';
-import { simulate } from '../simulate.ts';
 import { planTokens } from '../tokens/index.ts';
 import { frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
-import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import type { ReplicaFile, Shape, Uuid } from '../types.ts';
+import { kids, strokes } from './test-helpers.ts';
+import { appliedChecked as apply } from '../testing/apply-plan.ts';
 import {
   planCombineAsVariants,
   planCreateComponent,
@@ -22,32 +22,11 @@ import {
 
 type Rec = Record<string, any>;
 
-const strokes = (c: string) => [
-  {
-    strokeColor: c,
-    strokeOpacity: 1,
-    strokeWidth: 2,
-    strokeStyle: 'solid',
-    strokeAlignment: 'center',
-  },
-];
 const INK = '#0F1A20';
 const ACCENT = '#126F69';
 
-function apply(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const sim = simulate(file, plan.changes);
-  expect(sim.hazards).toEqual([]);
-  expect(sim.structure).toEqual([]);
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  const back = structuredClone(post);
-  applyChanges(back, plan.inverse);
-  expect(compareReplicas(back, file)).toEqual([]);
-  return post;
-}
-
 /**
- * An icon as the trial built them: `Icon / <name>` (24×24) > board `<name>`
+ * An icon as an agent built it in a real design run: `Icon / <name>` (24×24) > board `<name>`
  * > `paths` glyphs named "path", strokes tokenized, scale constraints.
  */
 function icon(name: string, x: number, paths: number, size = 24): Shape[] {
@@ -88,7 +67,6 @@ function component(file: ReplicaFile, pageId: Uuid, id: Uuid) {
   return { file: apply(file, p), componentId: p.componentId };
 }
 
-const kids = (o: Rec, id: Uuid): Rec[] => (o[id]['shapes'] as Uuid[]).map((k) => o[k]);
 const box = (s: Rec) => ({
   x: Math.round(s['selrect'].x * 100) / 100,
   y: Math.round(s['selrect'].y * 100) / 100,
@@ -123,7 +101,7 @@ function statKit() {
   });
   file = apply(file, nested);
   ids['mainIcon'] = nested.copyId;
-  // the slot in the main: 18 px, accent (the trial's `width:18px;color:var(--color-accent)`)
+  // the slot in the main: 18 px, accent (as that run wrote it: `width:18px;color:var(--color-accent)`)
   file = apply(file, planOverride(file, nested.copyId, { width: 18, height: 18 }));
   let o = objectsOf(file, pageId);
   const glyph = kids(o, kids(o, nested.copyId)[0]!['id'])[0]!;
@@ -434,7 +412,7 @@ describe('override color (currentColor on a copy)', () => {
     expect(half!['appliedTokens'] ?? {}).toEqual({});
     expect(full!['appliedTokens']).toEqual({ strokeColor: 'color.accent' });
     expect(plan.warnings).toEqual([
-      `"Icon / Swell": {color.accent} not linked to 1 layer(s) with translucent paint: translucent, not linked (a colour token would set the paint's opacity to 100%; a token with that alpha links); the colour was used`,
+      `"Icon / Swell": {color.accent} not linked to 1 layer(s) with translucent paint (a colour token would set its opacity to 100%; a token with that alpha links); the colour was used`,
     ]);
   });
 });

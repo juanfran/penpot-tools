@@ -13,7 +13,7 @@
 import { ROOT_ID } from '../apply/util.ts';
 import { blend, contrastRatio, parseHex, toHex, type Rgb } from './color.ts';
 import { boxOf, contains, fmt, isRoot, type Box, type LintContext, type Rec } from './context.ts';
-import { glyphBox, textLeaves } from './text.ts';
+import { glyphBox, textLeaves, BLANK } from './text.ts';
 
 const WHITE: Rgb = { r: 255, g: 255, b: 255 };
 
@@ -140,7 +140,7 @@ export function checkContrast(ctx: LintContext): void {
     const bgShown = top ? shown(top.color, top.alpha, bg) : toHex(bg);
     let gradient = false;
     for (const leaf of textLeaves(s)) {
-      if (!leaf.text.replace(/[\s ​]/g, '')) continue;
+      if (!leaf.text.replace(BLANK, '')) continue;
       const fill = leaf.fills?.[leaf.fills.length - 1];
       if (!fill) continue;
       if (fill['fillColorGradient'] || fill['fillImage']) {

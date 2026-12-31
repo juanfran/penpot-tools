@@ -22,14 +22,13 @@
  * (token, library ref) are never touched.
  */
 import type { LibraryColor, Typography } from '@penpot-tools/converter/types';
-import type { FontCatalog } from '@penpot-tools/penpot-text';
+import { familyKey, type FontCatalog } from '@penpot-tools/penpot-text';
 import type { Selector } from '../find/index.ts';
 import { linkTypographyInto, runLibraryOp } from '../library/ops.ts';
 import { LintContext, type Rec } from '../lint/context.ts';
 import {
   buildTokenIndexes,
   colorKey,
-  familyKey,
   matchToken,
   numKey,
   translucentMatch,
@@ -62,15 +61,13 @@ export const LINK_KINDS: readonly LinkKind[] = [
   'font-size',
 ];
 
-const KIND: Record<Kind, LinkKind | null> = {
+const KIND: Record<Kind, LinkKind> = {
   color: 'color',
   radius: 'radius',
   spacing: 'spacing',
   strokeWidth: 'stroke-width',
   typography: 'typography',
   fontSize: 'font-size',
-  fontFamily: null,
-  fontWeight: null,
 };
 
 export interface LinkMatchingOp {
@@ -94,7 +91,7 @@ export interface LinkedValue {
   /** `{color.action}`, `typography "Brand / H1"`, `colour "Brand / Ink"`. */
   to: string;
   /** What kind of value it is (`spacing`, `color`, …). */
-  kind?: LinkKind;
+  kind: LinkKind;
   /**
    * Linked to a token that holds the value in every theme, while theme
    * aliases (`color.accent`) hold it in the active theme only: the link will
@@ -267,7 +264,7 @@ export function linkMatchingInto(
       name: name(site.shape),
       what: site.what,
       to: `{${token}}`,
-      ...(KIND[site.kind] ? { kind: KIND[site.kind]! } : {}),
+      kind: KIND[site.kind],
       ...(themed.length && value ? { alsoThemed: { value, tokens: [...themed] } } : {}),
     });
   };
@@ -308,7 +305,7 @@ export function linkMatchingInto(
     if (typoSite && linkedTypo.has(id(site.shape))) continue;
     // A library typography binds more than a font-size token: try it first.
     if (site.attr === 'fontSize' && libraryTypography(site) !== 'none') continue;
-    if (!kind || !kinds.has(kind)) continue;
+    if (!kinds.has(kind)) continue;
     const m = matchToken(idx, site.kind, site.key);
     if (m.stable.length && !site.whole) {
       skip(
@@ -468,17 +465,11 @@ export function summarize(
     translucent:
       "translucent, not linked (a colour token would set the paint's opacity to 100%; a token with that alpha links)",
   };
-  for (const reason of [
-    'ambiguous',
-    'theme-specific',
-    'mixed',
-    'differs',
-    'translucent',
-  ] as const) {
+  for (const [reason, label] of Object.entries(LABEL)) {
     const list = skipped.filter((s) => s.reason === reason);
     if (!list.length) continue;
     parts.push(
-      `${list.length} ${LABEL[reason]}: ${list
+      `${list.length} ${label}: ${list
         .slice(0, LIST_MAX)
         .map((s) => `"${s.name}" ${s.what} (${s.candidates.slice(0, 4).join(', ')})`)
         .join('; ')}${list.length > LIST_MAX ? `; +${list.length - LIST_MAX} more` : ''}`,

@@ -45,9 +45,7 @@ const TOL = 2;
 const NAMES = 3;
 
 function issuesOn(file: ReplicaFile, pageId: Uuid, touched: ReadonlySet<string>): LintIssue[] {
-  const objects = file.data.pagesIndex[pageId]?.objects as unknown as
-    | Record<string, Record<string, unknown>>
-    | undefined;
+  const objects = objectsAt(file, pageId);
   if (!objects) return [];
   const roots = new Set<Uuid>();
   for (const id of touched) {
@@ -67,9 +65,9 @@ function issuesOn(file: ReplicaFile, pageId: Uuid, touched: ReadonlySet<string>)
     // texts collide across cards: compare with every text of their top-level
     // board (a text moved onto the neighbouring card's), when that is cheap
     const tops = new Set<Uuid>();
-    for (const r of roots) tops.add(topLevel(objects, r));
-    const wide = tops.size ? new LintContext(file, pageId, [...tops]) : ctx;
-    if (wide !== ctx && wide.scope.length <= POST_WRITE_BUDGET) {
+    for (const r of roots) tops.add(ctx.topLevel(objects[r]!)['id'] as Uuid);
+    const wide = new LintContext(file, pageId, [...tops]);
+    if (wide.scope.length <= POST_WRITE_BUDGET) {
       checkTextCollisions(wide);
       ctx.issues.push(...wide.issues);
     } else checkTextCollisions(ctx);
@@ -80,23 +78,11 @@ function issuesOn(file: ReplicaFile, pageId: Uuid, touched: ReadonlySet<string>)
       (i.check === 'outside-parent'
         ? i.severity !== 'info' || isArtworkCrop(i)
         : i.check === 'unintended-overlap'
-          ? i.message.startsWith('text overlaps text') ||
-            // a sibling overlap or cover that involves a text
-            (i.severity === 'warning' && (isText(i.shapeId) || isText(i.relatedId)))
+          ? // text collisions, and a sibling overlap or cover that involves a text
+            i.severity === 'warning' && (isText(i.shapeId) || isText(i.relatedId))
           : i.severity === 'error') &&
       (touched.has(i.shapeId) || (!!i.relatedId && touched.has(i.relatedId))),
   );
-}
-
-/** The layer right under the page root holding `id` (itself at the top). */
-function topLevel(objects: Record<string, Record<string, unknown>>, id: Uuid): Uuid {
-  let cur = id;
-  for (let n = 0; n < 1000; n++) {
-    const pid = objects[cur]?.['parentId'] as Uuid | undefined;
-    if (!pid || pid === ROOT_ID || pid === cur || !objects[pid]) return cur;
-    cur = pid;
-  }
-  return cur;
 }
 
 /** lint's `info` for a layer an artwork board (an svg's viewport) crops. */

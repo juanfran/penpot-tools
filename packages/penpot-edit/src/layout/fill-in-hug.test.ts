@@ -1,9 +1,9 @@
 /**
- * Fill children in a board that hugs them (design feedback: "Grabado" card
- * mirrored). A row hugging its content collapses fill children to their min
- * size (0.01); a padded card that small has a negative inner width, and its
- * own fill children used to be resized to it: a negative size is a flip
- * (`transform` a = -1), so the card's contents came out mirrored.
+ * Fill children in a board that hugs them. A row hugging its content
+ * collapses fill children to their min size (0.01); a padded card that small
+ * has a negative inner width, and its own fill children must not be resized
+ * to it: a negative size is a flip (`transform` a = -1), so the card's
+ * contents come out mirrored.
  *   - `edit set` does what the editor's `update-layout-child` does: a parent
  *     that hugs on the axis a child now fills becomes fixed at its current
  *     size (`fix-parent-sizing`), and fill children of a board that now hugs
@@ -18,6 +18,7 @@ import { planEdit } from '../ops/plan.ts';
 import { ReplicaStore } from '../replica.ts';
 import { FakePenpotClient, frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 type Rec = Record<string, any>;
 
@@ -149,14 +150,9 @@ describe('fill children in a hugging board', () => {
         id,
         operations: Object.entries(attrs).map(([attr, val]) => ({ type: 'set', attr, val })),
       }) as Change;
-    const { o } = await write(s.file, () => ({
-      changes: s.cards.map((id) => set(id, { layoutItemHSizing: 'fill' })),
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    }));
+    const { o } = await write(s.file, () =>
+      barePlan(s.cards.map((id) => set(id, { layoutItemHSizing: 'fill' }))),
+    );
     for (const id of [...s.cards, ...s.titles]) {
       expect(flipped(o[id]!)).toBe(false);
       expect(width(o[id]!)).toBeGreaterThan(0);

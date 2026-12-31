@@ -7,7 +7,7 @@
 import type { FontCatalog, FontStyle } from '@penpot-tools/penpot-text';
 import { penpotFontCatalog } from '@penpot-tools/penpot-text';
 import { randomUUID } from 'node:crypto';
-import { ROOT_ID, type ShapeRecord } from '../apply/util.ts';
+import { ROOT_ID } from '../apply/util.ts';
 import { translation } from '../ops/geometry.ts';
 import type { Uuid } from '../types.ts';
 import {
@@ -18,6 +18,7 @@ import {
   SIZING_LAYOUT_ITEM_KEYS,
   STROKE_WIDTH_KEYS,
   type TokenAttr,
+  TYPOGRAPHY_KEYS,
 } from './attributes.ts';
 import { parseTokenColor } from './color.ts';
 import type { PlanBuilder } from './plan.ts';
@@ -150,18 +151,7 @@ export function writeTokenValue(
   }
 
   // --- text -----------------------------------------------------------------
-  const textAttrs = attrs.filter((a) =>
-    [
-      'fontFamily',
-      'fontSize',
-      'fontWeight',
-      'letterSpacing',
-      'lineHeight',
-      'textCase',
-      'textDecoration',
-      'typography',
-    ].includes(a),
-  );
+  const textAttrs = has(attrs, TYPOGRAPHY_KEYS);
   if (textAttrs.length && s().type === 'text') {
     changed.push(...writeText(b, pageId, id, textAttrs, resolved, opts));
   }
@@ -400,14 +390,6 @@ function writeText(
 // Geometry
 // ---------------------------------------------------------------------------
 
-function sizeOf(s: ShapeRecord): { width: number; height: number } {
-  const sr = s.selrect as unknown as { width: number; height: number } | undefined;
-  return {
-    width: sr?.width ?? Number(s['width'] ?? 0),
-    height: sr?.height ?? Number(s['height'] ?? 0),
-  };
-}
-
 /** Penpot `update-dimensions` (proportion lock, text grow type). */
 function writeSize(
   b: PlanBuilder,
@@ -427,7 +409,7 @@ function writeSize(
   const v = Math.abs(value) < 0.01 ? 0.01 : value;
   for (const attr of which) {
     const s = b.shape(pageId, id)!;
-    const { width: w0, height: h0 } = sizeOf(s);
+    const { width: w0, height: h0 } = s.selrect;
     const locked = s['proportionLock'] === true;
     const proportion = Number(s['proportion'] ?? 1) || 1;
     const width = attr === 'width' ? v : locked ? v * proportion : w0;

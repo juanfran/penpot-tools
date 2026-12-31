@@ -5,7 +5,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { ReplicaFile, Uuid } from '../types.ts';
-import { isDefaultName, lintDesign } from './index.ts';
+import { lintDesign } from './index.ts';
+import { isDefaultName } from './unnamed.ts';
 
 const DIR = new URL('../../../converter/src/intengration/', import.meta.url);
 const FIXTURES = readdirSync(DIR).filter((f) => f.endsWith('.json'));

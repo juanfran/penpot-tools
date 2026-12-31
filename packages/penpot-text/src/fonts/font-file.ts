@@ -196,9 +196,7 @@ export function styleFromVariantName(variant: string | undefined): 'normal' | 'i
     : 'normal';
 }
 
-const VARIANT_TOKENS =
-  'extra\\s*black|ultra\\s*black|extra\\s*bold|ultra\\s*bold|semi\\s*bold|demi\\s*bold|' +
-  'extra\\s*light|ultra\\s*light|hairline|thin|light|normal|regular|medium|bold|black|heavy|solid|italic|oblique';
+const VARIANT_TOKENS = [...WEIGHTS.map(([words]) => words), 'italic', 'oblique'].join('|');
 
 /** A file name without its extension → the family (weight / style words dropped). */
 export function familyFromFileName(baseName: string): string {

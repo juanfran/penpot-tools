@@ -1,7 +1,7 @@
 /**
  * Small tolerant XML parser, enough for inline SVG: elements, attributes
  * (double, single or unquoted values), text, CDATA, comments, processing
- * instructions and DOCTYPE (skipped), the five XML entities plus numeric
+ * instructions and DOCTYPE (skipped), the common named entities plus numeric
  * references. Mismatched or missing close tags are repaired instead of
  * failing; problems are reported through `warnings`.
  */
@@ -20,26 +20,39 @@ export interface XmlText {
 
 export type XmlNode = XmlElement | XmlText;
 
-const ENTITIES: Record<string, string> = {
+const NAMED_ENTITIES: Record<string, string> = {
   amp: '&',
   lt: '<',
   gt: '>',
   quot: '"',
   apos: "'",
   nbsp: ' ',
+  copy: '©',
+  reg: '®',
+  hellip: '…',
+  mdash: '—',
+  ndash: '–',
+  laquo: '«',
+  raquo: '»',
+  middot: '·',
+  bull: '•',
+  euro: '€',
+  times: '×',
+  rsquo: '’',
+  lsquo: '‘',
+  rdquo: '”',
+  ldquo: '“',
 };
 
 export function decodeEntities(s: string): string {
   if (!s.includes('&')) return s;
-  return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (m, body: string) => {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (m, body: string) => {
     if (body[0] === '#') {
       const code =
-        body[1] === 'x' || body[1] === 'X'
-          ? parseInt(body.slice(2), 16)
-          : parseInt(body.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+        body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : +body.slice(1);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m;
     }
-    return ENTITIES[body] ?? m;
+    return NAMED_ENTITIES[body.toLowerCase()] ?? m;
   });
 }
 

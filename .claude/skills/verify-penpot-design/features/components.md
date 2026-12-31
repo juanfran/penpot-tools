@@ -67,8 +67,8 @@ Preconditions:
 - Earlier run (2026-11-28, MCP `9b368f2`) failed: `$1` resolved to the first
   variant, copies placed into a flex board were not laid out, and a variant
   set could not be moved.
-- `write_markup` import ignores `data-component` / `data-variant` (no
-  warning); the `components` calls do that work.
+- `write_markup` import makes a copy of a `data-component` only when that
+  component exists; in this journey the `components` calls create them.
 - `get-file` lists deleted components with `deleted: true`; the audit skips
   them.
 - A main component placed inside the card would pass `defined` but fail

@@ -384,10 +384,9 @@ export function arcToCurves(
  * API returns a `d`-like string (`M10.0,10.0L…`), while locally built content
  * is usually already an array.
  */
-export function parsePathContent(content: PathContentInput, warnings?: string[]): PathSegment[] {
+export function parsePathContent(content: PathContentInput): PathSegment[] {
   if (content == null) return [];
-  if (typeof content === 'string')
-    return content.trim() === '' ? [] : parsePathData(content, warnings);
+  if (typeof content === 'string') return content.trim() === '' ? [] : parsePathData(content);
   return content.map(cloneSegment);
 }
 

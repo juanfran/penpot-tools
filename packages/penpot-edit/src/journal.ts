@@ -14,7 +14,8 @@ import { checkPreconditions, type PreconditionFailure } from './preconditions.ts
 import { ROOT_ID } from './apply/util.ts';
 import { simulate } from './simulate.ts';
 import { diffOf } from './diff.ts';
-import { isDerivedTokenWrite, isTokenLibraryChange, withTokenResync } from './tokens/resync.ts';
+import { isTokenLibraryChange } from './tokens/plan.ts';
+import { isDerivedTokenWrite, withTokenResync } from './tokens/resync.ts';
 import type { Precondition, ReplicaFile, Uuid, WritePlan } from './types.ts';
 import { isDerivedOnly, relaxDerived } from './undo-derived.ts';
 

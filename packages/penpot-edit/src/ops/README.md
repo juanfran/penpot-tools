@@ -10,8 +10,7 @@ throws `PlanError` (`.errors`: readable lines prefixed with `op #N (kind)`).
   `WritePlan` plus `results[i] = { op, targets, created }`).
 - `find/` — `findShapes(file, { pageId?, selector, limit? }) → { matches, total, truncated }`.
 - `pages/` — `planPages(file, ops) → PagesPlan` (`pages[i]` = page each op
-  acted on), `createFileInProject(client, projectId, name)`,
-  `renameFile(client, fileId, name)`.
+  acted on), `renameFile(client, fileId, name)`.
 
 Spec references are files in the Penpot repo, read and re-implemented.
 

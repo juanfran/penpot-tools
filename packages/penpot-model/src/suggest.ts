@@ -4,7 +4,7 @@
  */
 
 /** Edit distance (insert / delete / substitute, adjacent swap = 1). */
-function distance(a: string, b: string): number {
+export function editDistance(a: string, b: string): number {
   const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i]);
   for (let j = 1; j <= b.length; j++) d[0]![j] = j;
   for (let i = 1; i <= a.length; i++) {
@@ -36,7 +36,7 @@ export function suggestNames(want: string, candidates: Iterable<string>, max = 3
   for (const name of new Set(candidates)) {
     if (name === want) continue;
     const c = fold(name);
-    const dist = distance(w, c);
+    const dist = editDistance(w, c);
     const close =
       (w.length >= 3 && (c.includes(w) || w.includes(c))) ||
       (wl.length >= 3 && last(name) === wl) ||

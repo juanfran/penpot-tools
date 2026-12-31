@@ -115,11 +115,7 @@ export function simulate(
  * removes `annotation` / `variantId` / `variantProperties` it does not carry,
  * `add-component` over an existing id replaces the whole record.
  */
-export function hazardsOf(
-  file: ReplicaFile,
-  c: Change,
-  intents: readonly PlanIntent[] = [],
-): string[] {
+function hazardsOf(file: ReplicaFile, c: Change, intents: readonly PlanIntent[] = []): string[] {
   const out: string[] = [];
   const cc = c as unknown as Rec;
   switch (c.type) {
@@ -179,11 +175,6 @@ export function hazardsOf(
         if (hit) out.push(`would replace token set "${hit.name}" (${hit.tokens.length} token(s))`);
       }
       break;
-    }
-    default: {
-      const t = (c as { type: string }).type;
-      if (t === 'set-tokens-lib')
-        out.push('set-tokens-lib replaces the whole token library; use granular token changes');
     }
   }
   return out;

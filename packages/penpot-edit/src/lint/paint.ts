@@ -14,10 +14,9 @@
  */
 import { parsePathContent, type PathSegment } from '@penpot-tools/penpot-geom';
 import { boxOf, type Rec } from './context.ts';
+import { STROKE_WIDTH_KEYS } from '../tokens/attributes.ts';
 
 const EPS = 0.01;
-
-const STROKE_SIDES = ['strokeWidthTop', 'strokeWidthRight', 'strokeWidthBottom', 'strokeWidthLeft'];
 
 /** A subpath whose points (control points included) lie on one line encloses nothing. */
 function flat(points: ReadonlyArray<{ x: number; y: number }>): boolean {
@@ -78,7 +77,7 @@ export function fillCanRender(s: Rec): boolean {
 export function strokeSideWidths(stroke: Rec): Record<string, number> {
   const base = Number(stroke['strokeWidth'] ?? 0);
   return Object.fromEntries(
-    STROKE_SIDES.map((k) => [k, typeof stroke[k] === 'number' ? Number(stroke[k]) : base]),
+    STROKE_WIDTH_KEYS.map((k) => [k, typeof stroke[k] === 'number' ? Number(stroke[k]) : base]),
   );
 }
 

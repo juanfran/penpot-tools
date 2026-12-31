@@ -1,7 +1,6 @@
 export {
   planPages,
   uniqueName,
-  createFileInProject,
   renameFile,
   type PageOp,
   type PagesPlan,

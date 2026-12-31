@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
-import { applyChanges } from '../apply/index.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
 import { stampsServerDates } from '../replica.ts';
@@ -16,18 +15,14 @@ import {
   uuid,
 } from '../testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import { applied as step } from '../testing/apply-plan.ts';
 import { planCreateComponent, planInstantiate, planLibrarySync, planOverride } from './index.ts';
 import { withTokens } from '../tokens/testing.ts';
 import { touchComponents } from './sync.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 type Rec = Record<string, any>;
 const objectsOf = (f: ReplicaFile, pageId: Uuid) => rawObjects(f, pageId) as Record<string, Rec>;
-
-function step(file: ReplicaFile, plan: { changes: Change[] }): ReplicaFile {
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  return post;
-}
 
 function text(o: Rec, leaf: Rec): Shape {
   const t: Rec = {
@@ -479,14 +474,7 @@ describe('touchComponents', () => {
     const k = kit();
     const client = new FakePenpotClient([k.lib]);
     const store = new ReplicaStore(client);
-    const plan: WritePlan = {
-      changes: [mod(k.lp, k.ids.bg, { r2: 6 })],
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    };
+    const plan: WritePlan = barePlan([mod(k.lp, k.ids.bg, { r2: 6 })]);
     const res = await executeWrite({
       client,
       store,
@@ -523,14 +511,9 @@ describe('touchComponents', () => {
       ...(k.lib.data as Rec)['typographies'][k.typoId],
       fontSize: '20',
     };
-    const plan: WritePlan = {
-      changes: [{ type: 'mod-typography', typography: typo } as unknown as Change],
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    };
+    const plan: WritePlan = barePlan([
+      { type: 'mod-typography', typography: typo } as unknown as Change,
+    ]);
     const res = await executeWrite({
       client,
       store,

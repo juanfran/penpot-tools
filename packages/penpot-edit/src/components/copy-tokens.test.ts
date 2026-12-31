@@ -6,11 +6,10 @@
  * copy changes; a token the file does not have keeps the library's value.
  */
 import { describe, expect, it } from 'vitest';
-import type { Change } from '@penpot-tools/penpot-model';
-import { applyChanges } from '../apply/index.ts';
 import { frame, makeFile, objectsOf as rawObjects, rect, seed } from '../testing/index.ts';
 import { textShape, withTokens } from '../tokens/testing.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
+import { applied as step } from '../testing/apply-plan.ts';
 import { planCreateComponent, planInstantiate, planSwap, planSwitchVariant } from './index.ts';
 import { planCombineAsVariants } from './variants.ts';
 
@@ -21,12 +20,6 @@ const LIGHT = '#ffffff';
 const DARK = '#111111';
 const INK_LIGHT = '#222222';
 const INK_DARK = '#eeeeee';
-
-function step(file: ReplicaFile, plan: { changes: Change[] }): ReplicaFile {
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  return post;
-}
 
 const themes = (f: ReplicaFile, active: string) =>
   withTokens(

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Change, Uuid } from './changes.ts';
 import { ROOT_ID } from './changes.ts';
-import { decodePathData, pathDataToString } from './path-data.ts';
+import { pathDataToString } from './path-data.ts';
 import { parse } from './transit.ts';
 import { encodeUpdateFileBody, parseSvgPath, WireEncodeError } from './wire.ts';
 
@@ -64,34 +64,6 @@ describe('encodeUpdateFileBody: envelope', () => {
       '~:features': { '~#set': ['components/v2'] },
       '~:changes': [],
     });
-  });
-
-  it('sends commits as changes-with-metadata', () => {
-    const t = JSON.parse(
-      encodeUpdateFileBody(
-        {
-          id: FILE,
-          sessionId: U(92),
-          revn: 0,
-          vern: 0,
-          changesWithMetadata: [
-            {
-              changes: [{ type: 'del-page', id: PAGE }],
-              commitId: U(93),
-              hintOrigin: 'penpot-tools',
-            },
-          ],
-        },
-        { verbose: true },
-      ),
-    );
-    expect(t['~:changes-with-metadata']).toEqual([
-      {
-        '~:changes': [{ '~:type': '~:del-page', '~:id': `~u${PAGE}` }],
-        '~:commit-id': `~u${U(93)}`,
-        '~:hint-origin': '~:penpot-tools',
-      },
-    ]);
   });
 
   it('writes compact Transit (cache codes) that reads back like the verbose form', () => {
@@ -800,14 +772,5 @@ describe('parseSvgPath', () => {
     expect(parseSvgPath('M0 0 A 5 5 0 0 1 10 10')).toBeUndefined();
     expect(parseSvgPath('M0 0 L1')).toBeUndefined();
     expect(parseSvgPath('hello')).toBeUndefined();
-  });
-
-  it('round-trips through path-data bytes', () => {
-    const segs = parseSvgPath('M1.5,2.25L3.0,4.0Z')!;
-    const t = first([modObj(U(1), [{ type: 'set', attr: 'content', val: segs }])], {
-      shapeType: () => 'path',
-    });
-    const b64 = ops(t)[0]!['~:val']['~#penpot/path-data'].slice(2);
-    expect(decodePathData(Buffer.from(b64, 'base64'))).toEqual(segs);
   });
 });

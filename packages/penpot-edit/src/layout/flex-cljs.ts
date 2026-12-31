@@ -36,6 +36,7 @@
  */
 import { MIN_SIZE, type Box, type FlexChild, type FlexInput, type LayoutResult } from './flex.ts';
 import type { Placed } from './flex.ts';
+import type { Sides } from './props.ts';
 
 /** `mth/close?` precision. */
 const CLOSE = 0.001;
@@ -55,9 +56,7 @@ interface Item {
   /** `child-min-width` (layout data): min of a fill child, else its size. */
   minM: number;
   minC: number;
-  /** `ctl/child-min-*` / `ctl/child-max-*` (clamps). */
-  ctlMinC: number;
-  ctlMaxM: number;
+  /** `ctl/child-max-*` (clamp). */
   ctlMaxC: number;
   /** Max for the line: fill → ctl max, else the size. */
   maxM: number;
@@ -84,10 +83,10 @@ interface Line {
 }
 
 /** `ctl/child-min-width`: the stored min of a fill child (≥ 0.01), else 0.01. */
-function ctlMin(fill: boolean, v: number | undefined): number {
+export function ctlMin(fill: boolean, v: number | undefined): number {
   return fill && v !== undefined ? Math.max(MIN_SIZE, v) : MIN_SIZE;
 }
-function ctlMax(fill: boolean, v: number | undefined): number {
+export function ctlMax(fill: boolean, v: number | undefined): number {
   return fill && v !== undefined ? Math.max(MIN_SIZE, v) : Infinity;
 }
 
@@ -162,7 +161,6 @@ function itemOf(c: FlexChild, row: boolean): Item {
   const [fillM, fillC] = row ? [c.hFill, c.vFill] : [c.vFill, c.hFill];
   const minM = cljsLayoutMin(c, row, false);
   const minC = cljsLayoutMin(c, !row, false);
-  const ctlMaxM = ctlMax(fillM, row ? c.maxW : c.maxH);
   const ctlMaxC = ctlMax(fillC, row ? c.maxH : c.maxW);
   return {
     c,
@@ -176,10 +174,8 @@ function itemOf(c: FlexChild, row: boolean): Item {
     fillC,
     minM,
     minC,
-    ctlMinC: ctlMin(fillC, row ? c.minH : c.minW),
-    ctlMaxM,
     ctlMaxC,
-    maxM: fillM ? ctlMaxM : sizeM,
+    maxM: fillM ? ctlMax(fillM, row ? c.maxW : c.maxH) : sizeM,
     maxC: fillC ? ctlMaxC : sizeC,
     childM: minM,
   };
@@ -358,7 +354,6 @@ function layoutLines(input: FlexInput, axis: Axis, items: Item[]): Line[] {
             ? Math.max(axis.gapM, space / (k - 1))
             : axis.gapM;
     // add-children-resizes
-    for (const it of l.items) it.childM = it.minM;
     distributeSpace(
       l.items,
       (it) => it.childM,
@@ -395,11 +390,7 @@ function place(input: FlexInput, box: Box): { placed: Placed[]; axis: Axis } {
       let sizeC = it.sizeC;
       if (it.fillC) {
         const lc = Math.min(l.lineC, l.toBoundC);
-        sizeC = clamp(
-          Math.max(lc - it.mCs - it.mCe, MIN_SIZE),
-          it.minC,
-          Math.max(it.ctlMaxC, MIN_SIZE),
-        );
+        sizeC = clamp(Math.max(lc - it.mCs - it.mCe, MIN_SIZE), it.minC, it.ctlMaxC);
       }
       // get-child-position
       const mainPos = start + it.mMs + l.marginM;
@@ -439,7 +430,7 @@ function place(input: FlexInput, box: Box): { placed: Placed[]; axis: Axis } {
 export function cljsFlexContentBounds(
   input: FlexInput,
   boxes: ReadonlyMap<string, Box>,
-  stored: { top: number; right: number; bottom: number; left: number },
+  stored: Sides,
   perLine = false,
 ): Box | null {
   const p = input.props;
@@ -535,7 +526,7 @@ export function cljsFlexContentBounds(
 
 export interface CljsFlexInput extends FlexInput {
   /** The stored paddings p1..p4 (the hug reads them as stored, the layout per padding type). */
-  storedPadding: { top: number; right: number; bottom: number; left: number };
+  storedPadding: Sides;
 }
 
 export function solveFlexCljs(input: CljsFlexInput): LayoutResult {

@@ -1,11 +1,11 @@
 /** Human-sized summary of what a list of shape changes does (`WritePlan.diff`). */
 import { samePathContent, type PathContentInput } from '@penpot-tools/penpot-geom';
 import type { Change } from '@penpot-tools/penpot-model';
-import { getParentIds, ROOT_ID, type Objects } from './apply/util.ts';
+import { closeValue, getParentIds, opAttrs, ROOT_ID, type Objects } from './apply/util.ts';
 import { displayNamespace } from './plugin-data.ts';
 import type { DiffEntry, DiffNote, ReplicaFile, Uuid } from './types.ts';
 
-function objectsOf(file: ReplicaFile, pageId: Uuid | undefined): Objects {
+export function objectsOf(file: ReplicaFile, pageId: Uuid | undefined): Objects {
   return ((pageId && file.data.pagesIndex[pageId]?.objects) ?? {}) as Objects;
 }
 
@@ -78,7 +78,6 @@ export function diffOf(
     if (!prev) return void out.set(key, e);
     if (e.attrs) prev.attrs = [...new Set([...(prev.attrs ?? []), ...e.attrs])];
   };
-  const createdHere = new Set<string>();
   for (const c of changes) {
     const pageId = (c as { pageId?: Uuid }).pageId;
     const after = objectsOf(post, pageId);
@@ -98,30 +97,15 @@ export function diffOf(
     };
     switch (c.type) {
       case 'add-obj':
-        createdHere.add(`${pageId ?? ''}|${c.id}`);
         put(entry('created', c.id));
         break;
       case 'del-obj':
-        if (createdHere.has(`${pageId ?? ''}|${c.id}`)) {
-          // created and deleted by the same plan (e.g. grouped then ungrouped): nothing to report
-          const k = `${pageId ?? ''}|${c.id}`;
-          out.delete(`${k}|life`);
-          out.delete(`${k}|modified`);
-          out.delete(`${k}|moved`);
-          break;
-        }
         if (before[c.id]) put(entry('deleted', c.id));
+        // created by this plan: a layer created again (a swapped copy) is listed where it is now
+        else out.delete(`${pageId ?? ''}|${c.id}|life`);
         break;
       case 'mod-obj':
-        put(
-          entry(
-            'modified',
-            c.id,
-            c.operations.flatMap((o) =>
-              o.type === 'set' ? [o.attr] : o.type === 'assign' ? Object.keys(o.value) : [],
-            ),
-          ),
-        );
+        put(entry('modified', c.id, opAttrs(c.operations)));
         break;
       case 'mov-objects':
         for (const id of c.shapes) put(entry('moved', id));
@@ -262,23 +246,7 @@ function sameAttr(attr: string, a: Record<string, unknown>, b: Record<string, un
     (typeof b[attr] === 'string' || Array.isArray(b[attr]))
   )
     return samePathContent(a[attr] as PathContentInput, b[attr] as PathContentInput);
-  return sameFinal(a[attr], b[attr]);
-}
-
-/** Same final value (numbers within 1e-6). */
-function sameFinal(a: unknown, b: unknown): boolean {
-  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
-  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-6;
-  if (Array.isArray(a) && Array.isArray(b))
-    return a.length === b.length && a.every((x, i) => sameFinal(x, b[i]));
-  if (a && b && typeof a === 'object' && typeof b === 'object') {
-    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-    for (const k of keys)
-      if (!sameFinal((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
-        return false;
-    return true;
-  }
-  return a === b;
+  return closeValue(a[attr], b[attr], 1e-6);
 }
 
 /** One entry per layer and kind: merges attrs (plan, sync and layout entries of the same layer). */

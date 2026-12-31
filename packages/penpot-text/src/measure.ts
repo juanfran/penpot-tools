@@ -24,9 +24,21 @@
  *   are copied from the leaf.
  */
 import type { Fill, TextContent } from '@penpot-tools/converter/types';
-import { faceKey, prepareFonts, withPage, type FaceUse } from './browser.ts';
+import {
+  attr,
+  cssStr,
+  esc,
+  faceFor,
+  faceKey,
+  loadFaces,
+  prepareFonts,
+  s,
+  withPage,
+  type FaceUse,
+  type LeafLike,
+} from './browser.ts';
 import { penpotFontCatalog } from './fonts/catalog.ts';
-import { DEFAULT_FONT_ID, pickVariant, parseFontStyle, parseFontWeight } from './fonts/resolve.ts';
+import { DEFAULT_FONT_ID } from './fonts/resolve.ts';
 import { parseFontMetrics, type FontMetrics } from './fonts/metrics.ts';
 import type { FontCatalog } from './fonts/types.ts';
 import type { GrowType, PenpotTextContent } from './model.ts';
@@ -103,37 +115,6 @@ export interface TextMeasurerOptions {
 // DOM generation (mirrors html_text.cljs / styles.cljs)
 // ---------------------------------------------------------------------------
 
-interface LeafLike {
-  text?: string;
-  [k: string]: unknown;
-}
-
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const attr = (s: string) => esc(s).replace(/"/g, '&quot;');
-const cssStr = (s: string) => `"${s.replace(/["\\]/g, '\\$&')}"`;
-const s = (v: unknown, d: string): string =>
-  typeof v === 'string' && v !== '' ? v : typeof v === 'number' ? String(v) : d;
-
-function faceFor(leaf: LeafLike, catalog: FontCatalog, warnings: string[]): FaceUse {
-  const fontId = s(leaf['fontId'], DEFAULT_FONT_ID);
-  let font = catalog.byId.get(fontId);
-  if (!font) {
-    warnings.push(
-      `font "${fontId}" is not in the catalog; measured with ${DEFAULT_FONT_ID} (what Penpot falls back to)`,
-    );
-    font = catalog.byId.get(DEFAULT_FONT_ID) ?? catalog.fonts[0]!;
-  }
-  const variantId = s(leaf['fontVariantId'], '');
-  const variant =
-    font.variants.find((v) => v.id === variantId) ??
-    pickVariant(
-      font,
-      parseFontWeight(s(leaf['fontWeight'], '400')),
-      parseFontStyle(s(leaf['fontStyle'], 'normal')),
-    ).variant;
-  return { font, variant };
-}
-
 interface LeafRef {
   leaf: LeafLike;
   para: LeafLike;
@@ -141,7 +122,6 @@ interface LeafRef {
 }
 
 function buildTextHtml(
-  index: number,
   input: MeasureTextInput,
   catalog: FontCatalog,
   faces: Map<string, FaceUse>,
@@ -207,7 +187,7 @@ function buildTextHtml(
   const rootStyle = `height:${height}px;width:${width}px;display:flex;white-space:break-spaces;align-items:${align}`;
   const setStyle = `display:inline-flex;flex-direction:column;justify-content:inherit;${autoWidth ? '' : 'min-width:100%;'}margin-right:1px;vertical-align:top`;
   return (
-    `<div class="text-node-html" data-index="${index}" data-grow="${input.growType}" style="${outer}">` +
+    `<div class="text-node-html" data-grow="${input.growType}" style="${outer}">` +
     `<div class="root rich-text" style="${rootStyle}"><div class="paragraph-set" style="${setStyle}">${parasHtml}</div></div></div>`
   );
 }
@@ -218,8 +198,7 @@ function buildTextHtml(
 
 interface PageFragment {
   leaf: number;
-  /** Paragraph index and line index (within the text), in DOM order. */
-  para: number;
+  /** Line index (within the text), in DOM order. */
   line: number;
   x: number;
   y: number;
@@ -230,33 +209,12 @@ interface PageFragment {
 }
 
 interface PageResult {
-  index: number;
   contentWidth: number;
   contentHeight: number;
   fragments: PageFragment[];
 }
 
-interface PageOutput {
-  results: PageResult[];
-  failedFonts: string[];
-}
-
-async function inPageMeasure(
-  fontsToLoad: [key: string, descriptor: string][],
-): Promise<PageOutput> {
-  const failedFonts: string[] = [];
-  await Promise.all(
-    fontsToLoad.map(async ([key, desc]) => {
-      try {
-        const loaded = await document.fonts.load(desc);
-        if (loaded.length === 0 || loaded.some((f) => f.status !== 'loaded')) failedFonts.push(key);
-      } catch {
-        failedFonts.push(key);
-      }
-    }),
-  );
-  await document.fonts.ready;
-
+function inPageMeasure(): PageResult[] {
   const containers = Array.from(document.querySelectorAll<HTMLElement>('.text-node-html'));
   // Phase 1: auto-grow size, then pin the root to it, as Penpot does after
   // `resize-text` (so vertical alignment is computed against the final box).
@@ -282,7 +240,7 @@ async function inPageMeasure(
     return Array.from(range.getClientRects()).filter((r) => r.width > 0);
   };
 
-  const results = containers.map((c, i): PageResult => {
+  return containers.map((c, i): PageResult => {
     const fragments: PageFragment[] = [];
     let line = -1;
     let lastPara = -1;
@@ -338,7 +296,6 @@ async function inPageMeasure(
           last = { cy, pitch };
           fragments.push({
             leaf,
-            para,
             line,
             x: rect.left,
             y: rect.top + rect.height,
@@ -379,9 +336,8 @@ async function inPageMeasure(
         push(rangeRects(textNode, from, to)[0], current);
       }
     }
-    return { index: i, contentWidth: sizes[i]!.width, contentHeight: sizes[i]!.height, fragments };
+    return { contentWidth: sizes[i]!.width, contentHeight: sizes[i]!.height, fragments };
   });
-  return { results, failedFonts };
 }
 
 // ---------------------------------------------------------------------------
@@ -454,9 +410,6 @@ function skiaLines(
 // Public API
 // ---------------------------------------------------------------------------
 
-const fontDescriptor = (f: FaceUse) =>
-  `${f.variant.style} ${f.variant.weight} 16px ${cssStr(f.font.family)}`;
-
 /**
  * Measure many texts in one page load. Results are in input order.
  * Concurrent calls are serialised on one shared, JS-disabled Chromium page.
@@ -479,7 +432,6 @@ export function measureTexts(
       perText[i]!.push(`${input.growType} text measured without a width; assuming 0`);
     }
     return buildTextHtml(
-      i,
       input,
       catalog,
       faces,
@@ -498,16 +450,13 @@ export function measureTexts(
 
   return withPage(source, async (page) => {
     await page.setContent(html, { waitUntil: 'load' });
-    const fontsToLoad = [...faces]
-      .filter(([k]) => !missingFiles.has(k))
-      .map(([k, f]) => [k, fontDescriptor(f)] as [string, string]);
+    const failed = await loadFaces(page, faces, missingFiles);
     // Sent as source with a `__name` shim: under tsx (the CLI and the scripts), esbuild's
     // keepNames wraps named functions in `__name(…)`, which the page lacks.
-    const out = (await page.evaluate(
-      `(() => { const __name = (f) => f; return (${inPageMeasure.toString()})(${JSON.stringify(fontsToLoad)}); })()`,
-    )) as PageOutput;
+    const results = (await page.evaluate(
+      `(() => { const __name = (f) => f; return (${inPageMeasure.toString()})(); })()`,
+    )) as PageResult[];
 
-    const failed = new Set(out.failedFonts);
     const faceName = (k: string) => {
       const f = faces.get(k)!;
       return `${f.font.name} ${f.variant.name} (${f.font.id}/${f.variant.id})`;
@@ -532,8 +481,8 @@ export function measureTexts(
       );
     }
 
-    return out.results.map((r): MeasuredText => {
-      const input = inputs[r.index]!;
+    return results.map((r, i): MeasuredText => {
+      const input = inputs[i]!;
       const ox = input.x ?? 0;
       const oy = input.y ?? 0;
       const skia = opts.renderer === 'svg' ? null : skiaLines(r.fragments, leafRefs, metrics);
@@ -598,18 +547,10 @@ export function measureTexts(
         contentWidth: r.contentWidth,
         contentHeight: r.contentHeight,
         positionData,
-        warnings: [...perText[r.index]!, ...fontWarnings(perTextFaces[r.index]!)],
+        warnings: [...perText[i]!, ...fontWarnings(perTextFaces[i]!)],
       };
     });
   });
-}
-
-/** Measure one text. See {@link measureTexts}. */
-export async function measureText(
-  input: MeasureTextInput,
-  opts: TextMeasurerOptions,
-): Promise<MeasuredText> {
-  return (await measureTexts([input], opts))[0]!;
 }
 
 // ---------------------------------------------------------------------------
@@ -689,27 +630,11 @@ export function measureNormalLineHeights(
     `<body>${bodies.join('')}</body></html>`;
   return withPage(source, async (page) => {
     await page.setContent(html, { waitUntil: 'load' });
-    const fontsToLoad = [...faces]
-      .filter(([k]) => !missing.has(k))
-      .map(([k, f]) => [k, fontDescriptor(f)] as [string, string]);
-    const out = (await page.evaluate(
-      `(async (fonts) => {
-        const failed = [];
-        await Promise.all(fonts.map(async ([key, desc]) => {
-          try {
-            const loaded = await document.fonts.load(desc);
-            if (loaded.length === 0 || loaded.some((f) => f.status !== 'loaded')) failed.push(key);
-          } catch (e) { failed.push(key); }
-        }));
-        await document.fonts.ready;
-        return {
-          failed,
-          heights: Array.from(document.querySelectorAll('.nlh')).map((el) => el.getBoundingClientRect().height),
-        };
-      })(${JSON.stringify(fontsToLoad)})`,
-    )) as { failed: string[]; heights: number[] };
-    const failed = new Set(out.failed);
-    return out.heights.map((px, i): NormalLineHeight => {
+    const failed = await loadFaces(page, faces, missing);
+    const heights = (await page.evaluate(
+      `Array.from(document.querySelectorAll('.nlh')).map((el) => el.getBoundingClientRect().height)`,
+    )) as number[];
+    return heights.map((px, i): NormalLineHeight => {
       const warnings = [...perPara[i]!];
       for (const k of perParaFaces[i]!) {
         if (missing.has(k) || failed.has(k)) {

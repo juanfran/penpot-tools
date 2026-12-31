@@ -65,8 +65,6 @@ export interface ReplicaGetOptions {
 export type LaggedEntry = UpdateFileResponse['lagged'][number];
 
 export interface IngestResult {
-  /** Entries applied locally. */
-  applied: number;
   /** True when an entry could not be applied; the file is marked stale. */
   needsRefetch: boolean;
   /** Ids (shapes, sets…) touched by entries from other sessions. */
@@ -248,12 +246,6 @@ export class ReplicaStore {
     }
   }
 
-  /** Replace the cached copy (e.g. a file just created by us). */
-  set(file: ReplicaFile): void {
-    this.entries.set(file.id, { file, stale: false, fetchedAt: Date.now() });
-    this.logs.set(file.id, new ForeignLog(file.revn));
-  }
-
   /**
    * The cached copy may differ from the backend: the next `get` refetches.
    * `ownOutcomeUnknown`: a write of ours may have landed (see `Entry`).
@@ -263,12 +255,6 @@ export class ReplicaStore {
     if (!e) return;
     e.stale = true;
     if (opts.ownOutcomeUnknown) e.ownOutcomeUnknown = true;
-  }
-
-  forget(fileId: Uuid): void {
-    this.entries.delete(fileId);
-    this.logs.delete(fileId);
-    this.placed.delete(fileId);
   }
 
   /**
@@ -283,7 +269,6 @@ export class ReplicaStore {
   ): IngestResult {
     const entry = this.entries.get(fileId);
     const result: IngestResult = {
-      applied: 0,
       needsRefetch: false,
       foreignTouched: new Set(),
       revn: entry?.file.revn ?? 0,
@@ -333,7 +318,6 @@ export class ReplicaStore {
         return result;
       }
       entry.file.revn = l.revn;
-      result.applied++;
       if (foreign) {
         for (const id of touchedIds(l.changes ?? [])) result.foreignTouched.add(id);
       }
@@ -387,9 +371,9 @@ export class ReplicaStore {
   }): IngestResult {
     const { fileId, baseRevn, sessionId, response } = args;
     this.notePlaced(fileId, args.changes);
-    const lagged = (response.lagged ?? []).filter((l) => l.revn > baseRevn);
+    const lagged = response.lagged.filter((l) => l.revn > baseRevn);
     const maxLagged = lagged.reduce((m, l) => Math.max(m, l.revn), 0);
-    const newRevn = Math.max(maxLagged, response.revn ?? 0, baseRevn + 1);
+    const newRevn = Math.max(maxLagged, response.revn, baseRevn + 1);
     // Our own row: our session id, or (a client that does not report
     // sessions) the revision the response says we saved at. Everything else
     // is another session's (repairs included) and must be ingested.
@@ -413,7 +397,6 @@ export class ReplicaStore {
       if (log) log.supersede(ownWrites(args.changes, fileId));
       else this.logs.set(fileId, new ForeignLog(baseRevn));
       return {
-        applied: lagged.length,
         needsRefetch: false,
         foreignTouched: new Set(),
         revn: newRevn,

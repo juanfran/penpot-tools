@@ -35,13 +35,14 @@ import {
   TYPOGRAPHY_UNITS,
 } from '../apply/text-overrides.ts';
 import { resolveSyncGroup, syncAttrs, textContentDiffType } from '../apply/touched.ts';
-import { deepEqual } from '../apply/util.ts';
+import { deepEqual, round2 } from '../apply/util.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanBuilder } from './builder.ts';
-import { movedShape, resizeWithConstraints, selrectXY } from './geometry.ts';
+import { movedShape, moveSubtree, resizeWithConstraints, selrectXY } from './geometry.ts';
 import { cloneComponent, SWAP_KEEP_ATTRS } from './instantiate.ts';
 import { withCopyTokens } from '../tokens/resync.ts';
-import { recolorVectorsInto, VECTOR_TYPES, type Recolor } from './overrides.ts';
+import { VECTOR_TYPES } from '../ops/props.ts';
+import { recolorVectorsInto, type Recolor } from './overrides.ts';
 import {
   childIds,
   ComponentError,
@@ -188,7 +189,7 @@ export function swapInto(
     forceFrameId: shape.frameId as Uuid,
     // Penpot appends the new copy, then moves it to the old index (checked
     // with the editor, also in flex rows): same id, same place in the flow.
-    layerIndex: 'append',
+    append: true,
     gridCellByCaller: true,
   });
   const created = b.shape(pageId, rootId)!;
@@ -1379,8 +1380,6 @@ function layerPath(objects: Objects, shape: ShapeRecord): string {
   return names.join(' / ');
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
-
 /**
  * `prev` (the old copy's fills / strokes) differs from `ref` (the old main's)
  * only in colours, and `ref` and `cur` (the new main's) have the same
@@ -1553,17 +1552,7 @@ function keepSwappedItem(
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   if (Math.abs(dx) > 1e-9 || Math.abs(dy) > 1e-9) {
-    const objects = b.objects(pageId);
-    for (const id of [s.id as Uuid, ...getChildrenIds(objects, s.id as Uuid)]) {
-      const sh = b.shape(pageId, id)!;
-      const m = movedShape(sh, dx, dy);
-      const patch: Rec = {};
-      for (const k of ['selrect', 'points', 'x', 'y', 'content', 'positionData']) {
-        if (m[k] !== undefined && (k !== 'content' || sh.type === 'path' || sh.type === 'bool'))
-          patch[k] = m[k];
-      }
-      b.setAttrs(pageId, id, patch, { ignoreTouched: true });
-    }
+    moveSubtree(b, pageId, s.id as Uuid, dx, dy, { ignoreTouched: true });
   }
   if (b.v221 && related.shapeRef) {
     const at = findRefShape(libs, b.objects(pageId), related);
@@ -1613,5 +1602,3 @@ function findRemoteRoot(
   }
   return undefined;
 }
-
-export type { ComponentRecord };

@@ -7,13 +7,24 @@ import { randomUUID } from 'node:crypto';
 import { makeRootFrame } from '../apply/library.ts';
 import { ROOT_ID } from '../apply/util.ts';
 import { cloneFile } from '../clone-file.ts';
-import type { ReplicaFile, Shape, Uuid } from '../types.ts';
+import type { Change } from '@penpot-tools/penpot-model';
+import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
 
 export { ROOT_ID };
 
 export function uuid(): Uuid {
   return randomUUID() as Uuid;
 }
+
+/** A plan that only carries `changes`. */
+export const barePlan = (changes: Change[]): WritePlan => ({
+  changes,
+  inverse: [],
+  preconditions: [],
+  diff: [],
+  warnings: [],
+  rootIds: [],
+});
 
 export interface BoxOpts {
   id?: Uuid;
@@ -27,7 +38,7 @@ export interface BoxOpts {
   [extra: string]: unknown;
 }
 
-function geometry(x: number, y: number, w: number, h: number) {
+export function geometry(x: number, y: number, w: number, h: number) {
   return {
     x,
     y,
@@ -46,7 +57,7 @@ function geometry(x: number, y: number, w: number, h: number) {
   };
 }
 
-function box(type: string, opts: BoxOpts, extra: Record<string, unknown>): Shape {
+export function box(type: string, opts: BoxOpts, extra: Record<string, unknown>): Shape {
   const { id, name, x = 0, y = 0, width = 100, height = 100, parentId, frameId, ...rest } = opts;
   return {
     id: id ?? uuid(),

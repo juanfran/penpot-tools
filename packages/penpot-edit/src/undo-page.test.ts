@@ -84,7 +84,7 @@ describe('undoing a page create / duplicate keeps work done on the page since', 
       Object.values(objectsOf(client.server(f.id), page)).some((s) => s['name'] === 'Card'),
     ).toBe(true);
     expect((u.warnings ?? []).join('\n')).toMatch(
-      /page "New" has 2 layer\(s\) added since \("Card", "Bg"\|"Bg", "Card"\)|page "New" has 2 layer\(s\) added since/,
+      /page "New" has 2 layer\(s\) added since \(("Card", "Bg"|"Bg", "Card")\)/,
     );
   });
 

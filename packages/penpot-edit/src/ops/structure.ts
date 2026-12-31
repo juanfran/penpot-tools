@@ -14,7 +14,7 @@
  */
 import type { Change } from '@penpot-tools/penpot-model';
 import { groupGeometry, moveShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
-import { inComponentCopy, ROOT_ID, type ShapeRecord } from '../apply/util.ts';
+import { inComponentCopy, ROOT_ID, round2, type ShapeRecord } from '../apply/util.ts';
 import { getComponent, normalizePathName, splitGroupName } from '../components/model.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
@@ -26,6 +26,7 @@ import {
   childHeads,
   cleanLoops,
   defaultConstraints,
+  dropEmptyGroups,
   emptyGroupsAfter,
   fixFlexSizing,
   flowsReversed,
@@ -44,9 +45,11 @@ import {
   placementIndex,
   regObjects,
   sortByZ,
+  unmaskLosing,
 } from './tree.ts';
 import type { Placement, SetProps } from './types.ts';
 import { calculateFlexParams, type ParamShape } from '../layout/params.ts';
+import { remapGridCells } from '../layout/grid-cells.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -236,36 +239,23 @@ export function reparent(
     }
   }
   // unmask groups whose mask leaves them
-  for (const id of ids) {
-    const p = ctx.parentOf(id);
-    if (
-      p &&
-      p['maskedGroup'] === true &&
-      ctx.children(p.id as Uuid)[0] === id &&
-      p.id !== parentId
-    ) {
-      ctx.mod(p.id as Uuid, { maskedGroup: false });
-      ctx.warn(
-        `${ctx.describe(p.id as Uuid)} lost its mask (${ctx.describe(id)}) and is now a plain group`,
-      );
-    }
-  }
+  for (const [group, mask] of unmaskLosing(ctx, ids, (g) => g === parentId))
+    ctx.warn(
+      `${ctx.describe(group)} lost its mask (${ctx.describe(mask)}) and is now a plain group`,
+    );
   const empty = emptyGroupsAfter(ctx, ids, parentId);
   for (const old of oldParents) if (old !== parentId) freeGridCells(ctx, old, ids);
 
   ctx.emit(moveChange(ctx, parentId, ids, index));
 
-  for (const g of empty) {
-    ctx.warn(`group ${ctx.describe(g)} was left empty and was deleted (Penpot does the same)`);
-    ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: g } as Change);
-  }
+  dropEmptyGroups(ctx, empty);
   if (isGrid(parent))
     for (const [i, id] of ids.entries())
       assignGridCell(ctx, parentId, id, undefined, i === 0 ? placement.cell : undefined);
   for (const p of new Set([...oldParents, parentId])) if (ctx.shape(p)) fixFlexSizing(ctx, p);
   if (pos && (pos.x !== undefined || pos.y !== undefined)) {
     const origin = parentId === ROOT_ID ? { x: 0, y: 0 } : selrect(ctx.need(parentId));
-    const box = joinSelrects(ids.map((id) => ctx.need(id)));
+    const box = boxOf(ctx, ids).selrect;
     const dx = pos.x !== undefined ? origin.x + pos.x - box.x : 0;
     const dy = pos.y !== undefined ? origin.y + pos.y - box.y : 0;
     const geo = new GeometryEdit(ctx);
@@ -277,13 +267,6 @@ export function reparent(
 
 function selrect(s: ShapeRecord): { x: number; y: number; width: number; height: number } {
   return s.selrect as unknown as { x: number; y: number; width: number; height: number };
-}
-
-function joinSelrects(shapes: ShapeRecord[]): { x: number; y: number } {
-  const g = groupGeometry(
-    shapes.map((s) => ({ points: s.points as unknown as Array<{ x: number; y: number }> })),
-  );
-  return { x: g.selrect.x, y: g.selrect.y };
 }
 
 // ---------------------------------------------------------------------------
@@ -398,17 +381,7 @@ export function deleteShapes(ctx: PlanContext, ids: Uuid[], force: boolean): voi
   const parents = [...new Set(toDelete.map((id) => ctx.need(id).parentId as Uuid))];
 
   // masks: deleting the mask turns the group into a plain one
-  for (const id of toDelete) {
-    const p = ctx.parentOf(id);
-    if (
-      p &&
-      p['maskedGroup'] === true &&
-      ctx.children(p.id as Uuid)[0] === id &&
-      !all.has(p.id as Uuid)
-    ) {
-      ctx.mod(p.id as Uuid, { maskedGroup: false });
-    }
-  }
+  unmaskLosing(ctx, toDelete, (g) => all.has(g));
   // interactions leading to deleted boards, flows starting at them, their guides
   applyDeleteCleanup(ctx, all);
   for (const p of parents) freeGridCells(ctx, p, toDelete);
@@ -421,11 +394,7 @@ export function deleteShapes(ctx: PlanContext, ids: Uuid[], force: boolean): voi
     ctx.emit({ type: 'del-component', id: s.componentId as Uuid } as Change);
   }
   for (const id of toDelete) ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id } as Change);
-  for (const e of empty) {
-    if (!ctx.shape(e)) continue;
-    ctx.warn(`group ${ctx.describe(e)} was left empty and was deleted (Penpot does the same)`);
-    ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: e } as Change);
-  }
+  dropEmptyGroups(ctx, empty);
   regObjects(
     ctx,
     parents.filter((p) => ctx.shape(p)),
@@ -526,7 +495,7 @@ export function duplicate(ctx: PlanContext, ids: Uuid[], args: DuplicateArgs): U
           );
         if (clean !== name && k === 1)
           ctx.warn(`variant set names are stored in path form: "${clean}"`);
-        name = clean!;
+        name = clean;
       }
       const group = place ? (s.parentId as Uuid) : id;
       const prev = last.get(group);
@@ -560,28 +529,26 @@ function warnOverlaps(ctx: PlanContext, created: readonly Uuid[]): void {
   const top = ((ctx.shape(ROOT_ID)?.shapes ?? []) as Uuid[])
     .map((id) => ctx.shape(id))
     .filter((s): s is ShapeRecord => !!s && s.type === 'frame');
-  const box = (s: ShapeRecord) => selrect(s);
-  const right = Math.max(...top.map((s) => box(s).x + box(s).width));
+  const right = Math.max(...top.map((s) => selrect(s).x + selrect(s).width));
   for (const id of created) {
     const s = ctx.shape(id);
     if (!s || s.parentId !== ROOT_ID || s.type !== 'frame') continue;
-    const a = box(s);
+    const a = selrect(s);
     const over = top.filter((o) => {
       if (o.id === id) return false;
-      const b = box(o);
+      const b = selrect(o);
       return (
         Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 0.5 &&
         Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 0.5
       );
     });
     if (!over.length) continue;
-    const r = (n: number) => Math.round(n * 100) / 100;
     const names = over
       .slice(0, 5)
       .map((o) => `"${String(o.name)}" ${o.id}`)
       .join(', ');
     ctx.warn(
-      `duplicate "${String(s.name)}" ${id} landed at ${r(a.x)},${r(a.y)} ${r(a.width)}×${r(a.height)}, over top-level board${over.length > 1 ? 's' : ''} ${names}${over.length > 5 ? ` and ${over.length - 5} more` : ''}; a free spot: edit {op:"move", ids:"${id}", x:${Math.ceil(right + 50)}, y:${r(a.y)}, relativeTo:"page"}`,
+      `duplicate "${String(s.name)}" ${id} landed at ${round2(a.x)},${round2(a.y)} ${round2(a.width)}×${round2(a.height)}, over top-level board${over.length > 1 ? 's' : ''} ${names}${over.length > 5 ? ` and ${over.length - 5} more` : ''}; a free spot: edit {op:"move", ids:"${id}", x:${Math.ceil(right + 50)}, y:${round2(a.y)}, relativeTo:"page"}`,
     );
   }
 }
@@ -640,15 +607,7 @@ function cloneTree(
     if (x === id || (renameSet && newComponent.has(x) && s['variantId'] === id)) n.name = name;
     if (Array.isArray(s['shapes'])) n['shapes'] = [];
     delete n['useForThumbnail'];
-    if (n['layoutGridCells']) {
-      const cells = n['layoutGridCells'] as Record<string, Rec>;
-      n['layoutGridCells'] = Object.fromEntries(
-        Object.entries(cells).map(([k, c]) => [
-          k,
-          { ...c, shapes: ((c['shapes'] as Uuid[]) ?? []).map((sid) => idsMap.get(sid) ?? sid) },
-        ]),
-      );
-    }
+    remapGridCells(n, idsMap);
     if (Array.isArray(n['interactions'])) {
       (n as Rec)['interactions'] = (n['interactions'] as unknown as Rec[]).map((i) =>
         typeof i['destination'] === 'string' && idsMap.has(i['destination'] as Uuid)
@@ -704,19 +663,19 @@ function cloneTree(
   for (const [mainId, componentId] of newComponent) {
     const comp = getComponent(ctx.work, ctx.need(mainId).componentId as Uuid);
     if (!comp) ctx.fail(`component of variant ${ctx.describe(mainId)} not found`);
-    const renamed = renameSet && comp!.variantId === id;
+    const renamed = renameSet && comp.variantId === id;
     ctx.emit({
       type: 'add-component',
       id: componentId,
-      name: renamed ? setName : comp!.name,
-      path: renamed ? setPath : (comp!.path ?? ''),
+      name: renamed ? setName : comp.name,
+      path: renamed ? setPath : (comp.path ?? ''),
       mainInstanceId: idsMap.get(mainId)!,
       mainInstancePage: ctx.pageId,
-      variantId: idsMap.get(comp!.variantId as Uuid)!,
-      ...(comp!.variantProperties?.length
-        ? { variantProperties: structuredClone(comp!.variantProperties) }
+      variantId: idsMap.get(comp.variantId as Uuid)!,
+      ...(comp.variantProperties?.length
+        ? { variantProperties: structuredClone(comp.variantProperties) }
         : {}),
-      ...(comp!.annotation ? { annotation: comp!.annotation } : {}),
+      ...(comp.annotation ? { annotation: comp.annotation } : {}),
     } as unknown as Change);
   }
   for (const set of all.filter((x) => ctx.shape(x)?.['isVariantContainer'] === true)) {
@@ -778,56 +737,60 @@ function boxOf(ctx: PlanContext, ids: Uuid[]) {
   );
 }
 
-export function groupShapes(ctx: PlanContext, ids: Uuid[], name?: string): Uuid {
-  const { parentId, ordered } = siblingsFor(ctx, ids, 'group');
+/** Add the empty container (`own`: its type and what only it has) that will hold `ordered`, above their top one. */
+function addContainer(ctx: PlanContext, parentId: Uuid, ordered: Uuid[], own: Rec) {
   const parent = ctx.need0(parentId);
   const top = ordered[ordered.length - 1]!;
   const topCell = cellOf(ctx, parentId, top);
   const g = boxOf(ctx, ordered);
   const id = ctx.newId();
   const frameId = (parent.type === 'frame' ? parentId : parent.frameId) as Uuid;
-  const group: Rec = {
-    id,
-    type: 'group',
-    name: name ?? 'Group',
-    x: g.x,
-    y: g.y,
-    width: g.width,
-    height: g.height,
-    rotation: 0,
-    selrect: g.selrect,
-    points: g.points,
-    transform: g.transform,
-    transformInverse: g.transformInverse,
-    parentId,
-    frameId,
-    shapes: [],
-    fills: [],
-    strokes: [],
-    proportion: 1,
-    proportionLock: false,
-  };
-  const index = ctx.children(parentId).indexOf(top) + 1;
   ctx.emit({
     type: 'add-obj',
     pageId: ctx.pageId,
     id,
-    obj: group,
+    obj: {
+      id,
+      x: g.x,
+      y: g.y,
+      width: g.width,
+      height: g.height,
+      rotation: 0,
+      selrect: g.selrect,
+      points: g.points,
+      transform: g.transform,
+      transformInverse: g.transformInverse,
+      parentId,
+      frameId,
+      shapes: [],
+      strokes: [],
+      proportion: 1,
+      proportionLock: false,
+      ...own,
+    },
     parentId,
     frameId,
-    index,
+    index: ctx.children(parentId).indexOf(top) + 1,
   } as unknown as Change);
+  return { id, g, topCell };
+}
+
+export function groupShapes(ctx: PlanContext, ids: Uuid[], name?: string): Uuid {
+  const { parentId, ordered } = siblingsFor(ctx, ids, 'group');
+  const parent = ctx.need0(parentId);
+  const { id, topCell } = addContainer(ctx, parentId, ordered, {
+    type: 'group',
+    name: name ?? 'Group',
+    fills: [],
+  });
   for (const c of ordered) {
     const s = ctx.need(c);
     ctx.mod(c, { constraintsH: 'scale', constraintsV: 'scale', ...layoutItemCleanup(s) });
   }
-  const empty = emptyGroupsAfter(ctx, ordered, parentId);
   ctx.emit({ type: 'mov-objects', pageId: ctx.pageId, parentId: id, shapes: ordered } as Change);
   if (isGrid(parent)) {
     replaceInGrid(ctx, parentId, ordered, id, topCell);
   }
-  for (const e of empty)
-    if (ctx.shape(e)) ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: e } as Change);
   regObjects(ctx, [id]);
   return id;
 }
@@ -888,36 +851,15 @@ export function wrapInBoard(
 ): Uuid {
   const { parentId, ordered } = siblingsFor(ctx, ids, 'wrap-in-board');
   const parent = ctx.need0(parentId);
-  const top = ordered[ordered.length - 1]!;
-  const topCell = cellOf(ctx, parentId, top);
-  const g = boxOf(ctx, ordered);
-  const id = ctx.newId();
-  const frameId = (parent.type === 'frame' ? parentId : parent.frameId) as Uuid;
-  const nested = frameId !== ROOT_ID;
+  const nested = (parent.type === 'frame' ? parentId : parent.frameId) !== ROOT_ID;
   const board: Rec = {
-    id,
     type: 'frame',
     name: opts.name ?? 'Board',
-    x: g.x,
-    y: g.y,
-    width: g.width,
-    height: g.height,
-    rotation: 0,
-    selrect: g.selrect,
-    points: g.points,
-    transform: g.transform,
-    transformInverse: g.transformInverse,
-    parentId,
-    frameId,
-    shapes: [],
     fills: nested ? [] : [{ fillColor: '#FFFFFF', fillOpacity: 1 }],
-    strokes: [],
     r1: 0,
     r2: 0,
     r3: 0,
     r4: 0,
-    proportion: 1,
-    proportionLock: false,
     hideFillOnExport: false,
     ...(nested ? { hideInViewer: true, showContent: true } : {}),
   };
@@ -927,20 +869,10 @@ export function wrapInBoard(
     for (const [k, v] of Object.entries(only))
       if (k.startsWith('layoutItem') && v !== undefined) board[k] = structuredClone(v);
   }
-  const index = ctx.children(parentId).indexOf(top) + 1;
-  ctx.emit({
-    type: 'add-obj',
-    pageId: ctx.pageId,
-    id,
-    obj: board,
-    parentId,
-    frameId,
-    index,
-  } as unknown as Change);
+  const { id, g, topCell } = addContainer(ctx, parentId, ordered, board);
   for (const c of ordered) {
     if (ctx.need(c).type === 'frame') ctx.mod(c, { hideInViewer: true });
   }
-  const empty = emptyGroupsAfter(ctx, ordered, parentId);
   ctx.emit({
     type: 'mov-objects',
     pageId: ctx.pageId,
@@ -951,8 +883,6 @@ export function wrapInBoard(
   if (isGrid(parent)) {
     replaceInGrid(ctx, parentId, ordered, id, topCell);
   }
-  for (const e of empty)
-    if (ctx.shape(e)) ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: e } as Change);
   if (opts.layout || opts.props) {
     // Penpot's "add flex layout" on a selection: direction, gap and padding
     // from where the shapes are (the caller's props win), the new board

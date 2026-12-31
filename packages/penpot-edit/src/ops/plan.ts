@@ -43,8 +43,8 @@ import {
   ungroup,
   wrapInBoard,
 } from './structure.ts';
-import { cleanLoops, gridCellProblem, isFlex, isGrid, moveChange } from './tree.ts';
-import type { EditOp, OpResult, PlanEditInput, PlanEditOptions, Target } from './types.ts';
+import { cleanLoops, gridCellProblem, hasLayout, isFlex, isGrid, moveChange } from './tree.ts';
+import type { AlignOp, EditOp, OpResult, PlanEditInput, PlanEditOptions, Target } from './types.ts';
 
 const OP_KINDS = new Set([
   'move-to-page',
@@ -179,10 +179,10 @@ export function planEdit(
   return { ...plan, results, ...extra, ...(landedOn ? { landedOn } : {}) };
 }
 
-/** A page of `file` by id or exact name (`what`: for messages). */
+/** A page of `file` by id or exact name. */
 export function resolvePage(ctx: PlanContext, file: ReplicaFile, ref: unknown): Uuid {
   if (typeof ref !== 'string' || !ref.trim()) ctx.fail('page: expected a page id or name');
-  const r = (ref as string).trim();
+  const r = ref.trim();
   if (file.data.pagesIndex[r as Uuid]) return r as Uuid;
   const named = file.data.pages.filter(
     (p) => String(file.data.pagesIndex[p as Uuid]?.name ?? '') === r,
@@ -226,26 +226,26 @@ function planCopyToFile(ctx: PlanContext, input: PlanEditInput, opts: PlanEditOp
     const target = opts.copyTarget?.file;
     if (!target || target.id !== op.file)
       ctx.fail(`internal: the target file ${String(op.file)} was not given to the planner`);
-    if (target!.id === ctx.original.id)
+    if (target.id === ctx.original.id)
       ctx.fail('that is this file: use copy-to-page (or duplicate) within a file');
     const results: OpResult[] = [];
     const ids = resolveTargets(ctx, op, results);
     const pageId =
-      op.page !== undefined ? resolvePage(ctx, target!, op.page) : (target!.data.pages[0] as Uuid);
-    const dst = new PlanContext(target!, pageId, opts);
+      op.page !== undefined ? resolvePage(ctx, target, op.page) : (target.data.pages[0] as Uuid);
+    const dst = new PlanContext(target, pageId, opts);
     dst.label = ctx.label;
     const out = transfer(ctx, dst, ids, 'copy', transferPlace(ctx, op, results), {
       source: ctx.original,
-      libraries: new Set([target!.id, ...opts.copyTarget!.libraries]),
+      libraries: new Set([target.id, ...opts.copyTarget!.libraries]),
       ...(opts.copyTarget!.fontCatalog ? { fontCatalog: opts.copyTarget!.fontCatalog } : {}),
     });
-    const plan = finalizePlan(target!, dst.changes, [...ctx.warnings, ...dst.warnings], out.roots, {
+    const plan = finalizePlan(target, dst.changes, [...ctx.warnings, ...dst.warnings], out.roots, {
       atomic: input.atomic ?? true,
     });
     return {
       ...plan,
       results: [{ op: 'copy-to-file', targets: ids, created: out.roots, page: pageId }],
-      target: { fileId: target!.id, pageId, media: out.media },
+      target: { fileId: target.id, pageId, media: out.media },
     };
   });
 }
@@ -256,7 +256,7 @@ function resolveRef(ctx: PlanContext, ref: string, results: OpResult[]): Uuid[] 
   const n = Number(m[1]);
   const r = results[n];
   if (!r) ctx.fail(`${ref}: op #${n} has not run yet (references point to earlier ops)`);
-  const list = r!.created.length ? r!.created : r!.targets;
+  const list = r.created.length ? r.created : r.targets;
   if (m[2] === undefined) return list;
   const k = Number(m[2]);
   if (!list[k]) ctx.fail(`${ref}: op #${n} produced only ${list.length} shape(s)`);
@@ -313,7 +313,7 @@ function resolveTargets(
 function num(ctx: PlanContext, v: unknown, what: string): number | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== 'number' || !Number.isFinite(v)) ctx.fail(`${what}: expected a number`);
-  return v as number;
+  return v;
 }
 
 function runOp(
@@ -631,7 +631,7 @@ function alignDelta(w: Box, r: Box, to: AlignTo): { dx: number; dy: number } {
       return { dx: 0, dy: r.y + r.height - w.height - w.y };
   }
 }
-type AlignTo = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom';
+type AlignTo = AlignOp['to'];
 const ALIGN_TO: readonly AlignTo[] = ['left', 'hcenter', 'right', 'top', 'vcenter', 'bottom'];
 
 /**
@@ -639,20 +639,12 @@ const ALIGN_TO: readonly AlignTo[] = ['left', 'hcenter', 'right', 'top', 'vcente
  * its layout puts them back, so align / distribute leave them, warned.
  */
 function laidOut(ctx: PlanContext, ids: readonly Uuid[], what: string): Set<Uuid> {
-  const out = new Set<Uuid>();
-  for (const id of ids) {
-    const parent = ctx.parentOf(id);
-    if (
-      !parent ||
-      !(isFlex(parent) || isGrid(parent)) ||
-      ctx.need(id)['layoutItemAbsolute'] === true
-    )
-      continue;
-    out.add(id);
-  }
+  const out = new Set(
+    ids.filter((id) => hasLayout(ctx.parentOf(id)) && ctx.need(id)['layoutItemAbsolute'] !== true),
+  );
   if (out.size)
     ctx.warn(
-      `${what}: ${[...out].map((id) => ctx.describe(id)).join(', ')} ${out.size === 1 ? 'is' : 'are'} placed by a ${'flex / grid'} layout and stay${out.size === 1 ? 's' : ''} where it puts ${out.size === 1 ? 'it' : 'them'} (Penpot lays the board out again after aligning): its align-items / justify-content / align-self (edit set) or layoutItemAbsolute: true place ${out.size === 1 ? 'it' : 'them'}`,
+      `${what}: ${[...out].map((id) => ctx.describe(id)).join(', ')} ${out.size === 1 ? 'is' : 'are'} placed by a flex / grid layout and stay${out.size === 1 ? 's' : ''} where it puts ${out.size === 1 ? 'it' : 'them'} (Penpot lays the board out again after aligning): its align-items / justify-content / align-self (edit set) or layoutItemAbsolute: true place ${out.size === 1 ? 'it' : 'them'}`,
     );
   return out;
 }

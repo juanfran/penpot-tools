@@ -18,12 +18,13 @@ import { PenpotClient } from '../client/client.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
 import { Journal } from '../journal.ts';
-import { createFileInProject, planPages } from '../pages/pages.ts';
+import { planPages } from '../pages/pages.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
 import { planEdit } from './plan.ts';
 import { frame, rect } from './test-helpers.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -37,14 +38,7 @@ const PNG = Uint8Array.from(
   ),
 );
 
-const raw = (changes: Change[]): WritePlan => ({
-  changes,
-  inverse: [],
-  preconditions: [],
-  diff: [],
-  warnings: [],
-  rootIds: [],
-});
+const raw = barePlan;
 
 function addAll(pageId: Uuid, shapes: Shape[]): Change[] {
   return shapes.map((sh) => {
@@ -80,11 +74,8 @@ describe.skipIf(!CONF.enabled)('move / copy layers between pages and files (real
   beforeAll(async () => {
     client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
     const stamp = new Date().toISOString();
-    fileId = (await createFileInProject(client, CONF.projectId as Uuid, `transfer-conf-${stamp}`))
-      .id;
-    otherId = (
-      await createFileInProject(client, CONF.projectId as Uuid, `transfer-conf-target-${stamp}`)
-    ).id;
+    fileId = (await client.createFile(CONF.projectId as Uuid, `transfer-conf-${stamp}`)).id;
+    otherId = (await client.createFile(CONF.projectId as Uuid, `transfer-conf-target-${stamp}`)).id;
     dir = mkdtempSync(join(tmpdir(), 'penpot-transfer-conf-'));
     journal = new Journal({ dir: join(dir, 'journal') });
     store = new ReplicaStore(client);

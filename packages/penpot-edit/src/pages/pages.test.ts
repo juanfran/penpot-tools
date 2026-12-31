@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planPages, uniqueName, createFileInProject } from './pages.ts';
+import { planPages, uniqueName } from './pages.ts';
 import { frame, makeFile, obj, rect, roundTrip, ROOT_ID, seed, uuid } from '../ops/test-helpers.ts';
 import type { Uuid } from '../types.ts';
 
@@ -103,10 +103,6 @@ describe('planPages', () => {
 
   it('duplicate: variant mains get new ids and new components', () => {
     const s = scene();
-    const objs = s.f.data.pagesIndex[s.p]!.objects as unknown as Record<
-      string,
-      Record<string, unknown>
-    >;
     // valid as Penpot checks it: the set, its main and its component share one name
     const set = frame({
       name: 'Btn / Primary',
@@ -144,7 +140,6 @@ describe('planPages', () => {
       variantId: set.id,
       variantProperties: [{ name: 'Type', value: 'Primary' }],
     };
-    void objs;
     const plan = planPages(s.f, [{ op: 'duplicate', pageId: s.p, name: 'Copy' }]);
     const post = roundTrip(s.f, plan);
     const np = plan.pages[0]!;
@@ -210,15 +205,8 @@ describe('planPages', () => {
     expect(() => planPages(s.f, [{ op: 'nuke' } as never])).toThrow(/unknown page op/);
   });
 
-  it('uniqueName and createFileInProject', async () => {
+  it('uniqueName', () => {
     expect(uniqueName('Page', new Set(['Page 1', 'Page 2']), (n) => ` ${n}`, true)).toBe('Page 3');
     expect(uniqueName('A', new Set(['B']), (n) => ` ${n}`)).toBe('A');
-    const calls: unknown[] = [];
-    const client = {
-      createFile: async (p: Uuid, n: string) => (calls.push([p, n]), { id: 'x' }),
-    } as never;
-    await createFileInProject(client, 'proj' as Uuid, '  My file ');
-    expect(calls).toEqual([['proj', 'My file']]);
-    await expect(createFileInProject(client, 'proj' as Uuid, ' ')).rejects.toThrow(/file name/);
   });
 });

@@ -109,11 +109,11 @@ export function pathDataToString(bytes: Uint8Array): string {
   const f = javaDoubleToString;
   let out = '';
   for (const s of decodePathData(bytes)) {
-    const p = s.params as Record<string, number>;
-    if (s.command === 'move-to') out += `M${f(p.x!)},${f(p.y!)}`;
-    else if (s.command === 'line-to') out += `L${f(p.x!)},${f(p.y!)}`;
+    if (s.command === 'move-to') out += `M${f(s.params.x)},${f(s.params.y)}`;
+    else if (s.command === 'line-to') out += `L${f(s.params.x)},${f(s.params.y)}`;
     else if (s.command === 'curve-to') {
-      out += `C${f(p.c1x!)},${f(p.c1y!)},${f(p.c2x!)},${f(p.c2y!)},${f(p.x!)},${f(p.y!)}`;
+      const p = s.params;
+      out += `C${f(p.c1x)},${f(p.c1y)},${f(p.c2x)},${f(p.c2y)},${f(p.x)},${f(p.y)}`;
     } else out += 'Z';
   }
   return out;

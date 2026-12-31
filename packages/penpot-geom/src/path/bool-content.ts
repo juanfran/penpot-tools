@@ -15,7 +15,8 @@
  * Clojure's, so near-duplicates are found or missed as there.
  */
 import type { BoolType } from '../bool.ts';
-import type { Point } from '../types.ts';
+import { makeSelrect } from '../rect.ts';
+import type { Point, Rect } from '../types.ts';
 import type { PathSegment } from './types.ts';
 
 type BoolKind = BoolType;
@@ -43,13 +44,6 @@ type Line = [Point, Point];
 /** `[start end h1 h2]`, Penpot's bezier order. */
 type Bezier = [Point, Point, Point, Point];
 
-interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 // ---------------------------------------------------------------------------
 // math / geom helpers (common/math.cljc, geom/point.cljc, geom/rect.cljc)
 // ---------------------------------------------------------------------------
@@ -69,11 +63,6 @@ const precision = (v: number, n: number) => {
 };
 const cubicroot = (v: number) => (v > 0 ? v ** (1 / 3) : -((-v) ** (1 / 3)));
 
-/** `grc/make-rect` (sizes clamped to 0.01). */
-function makeRect(x: number, y: number, w: number, h: number): Rect {
-  return { x, y, width: Math.max(w, 0.01), height: Math.max(h, 0.01) };
-}
-
 function pointsToRect(points: readonly Point[]): Rect | null {
   if (points.length === 0) return null;
   let minx = Infinity;
@@ -87,7 +76,7 @@ function pointsToRect(points: readonly Point[]): Rect | null {
     maxy = Math.max(maxy, p.y);
   }
   if (![minx, miny, maxx, maxy].every(Number.isFinite)) return null;
-  return makeRect(minx, miny, maxx - minx, maxy - miny);
+  return makeSelrect(minx, miny, maxx - minx, maxy - miny);
 }
 
 function overlapsRects(a: Rect, b: Rect): boolean {
@@ -456,10 +445,7 @@ function curveCurveIntersect(c1: Bezier, c2: Bezier): [number[], number[]] {
     ];
   };
   // `sort-by` is stable
-  let pending = check(0, 1, 0, 1)
-    .map((h, i) => ({ h, i }))
-    .sort((a, b) => a.h.d - b.h.d || a.i - b.i)
-    .map((x) => x.h);
+  let pending = [...check(0, 1, 0, 1)].sort((a, b) => a.d - b.d);
   const ts1: number[] = [];
   const ts2: number[] = [];
   while (pending.length) {
@@ -717,11 +703,6 @@ function containsSegment(seg: Seg, content: readonly Seg[], sr: Rect, geom: Geom
   return containsPoint(sr, p) && (isPointInGeomData(p, geom) || isPointInBorder(p, content));
 }
 
-function insideSegment(seg: Seg, sr: Rect, geom: GeomData[]): boolean {
-  const p = midpoint(seg);
-  return containsPoint(sr, p) && isPointInGeomData(p, geom);
-}
-
 function overlapSegment(seg: Seg, content: readonly Seg[]): boolean {
   if (seg.command !== 'line-to' && seg.command !== 'curve-to') return false;
   return content.some((o) => {
@@ -873,12 +854,8 @@ function removeDuplicatedSegments(content: readonly Seg[]): Seg[] {
   return out;
 }
 
-function closeContent(content: readonly Seg[]): Seg[] {
-  return getSubpaths(closeSubpaths(content)).flatMap((sp) => sp.data);
-}
-
 function geomData(content: readonly Seg[]): GeomData[] {
-  return closeContent(content)
+  return closeSubpaths(content)
     .filter((seg) => seg.command === 'line-to' || seg.command === 'curve-to')
     .map((seg) => ({
       command: seg.command as 'line-to' | 'curve-to',
@@ -915,7 +892,7 @@ function contentSelrect(content: readonly Seg[]): Rect {
     }
   }
   if (pts.length === 0) for (const sg of content) if (segPoint(sg)) pts.push(segPoint(sg)!);
-  return pointsToRect(pts) ?? makeRect(0, 0, 0.01, 0.01);
+  return pointsToRect(pts) ?? makeSelrect(0, 0, 0.01, 0.01);
 }
 
 function createUnion(a: Seg[], aSplit: Seg[], b: Seg[], bSplit: Seg[], srA: Rect, srB: Rect) {
@@ -925,13 +902,10 @@ function createUnion(a: Seg[], aSplit: Seg[], b: Seg[], bSplit: Seg[], srA: Rect
     ...aSplit.filter((sg) => !containsSegment(sg, b, srB, bGeom)),
     ...bSplit.filter((sg) => !containsSegment(sg, a, srA, aGeom)),
   ];
-  const contentGeom = geomData(content);
-  const contentSr = contentSelrect(fixMoveTo(content));
+  // Penpot also drops the segments inside `content`; its check reads content whose
+  // move-tos are gone, so it never matches
   const border = bSplit.filter(
-    (sg) =>
-      containsSegment(sg, a, srA, aGeom) &&
-      overlapSegment(sg, aSplit) &&
-      !insideSegment(sg, contentSr, contentGeom),
+    (sg) => containsSegment(sg, a, srA, aGeom) && overlapSegment(sg, aSplit),
   );
   return [...content, ...border];
 }

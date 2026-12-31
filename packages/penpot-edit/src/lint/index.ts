@@ -1,5 +1,5 @@
 /**
- * Design lint (plan P2.22): values not bound to tokens, text that does not
+ * Design lint: values not bound to tokens, text that does not
  * fit its box or is clipped, unintended overlaps, low contrast, default
  * layer names, layers outside / clipped by their board. Read-only; see README.md for every rule.
  *
@@ -26,7 +26,6 @@ import { checkUntokenized } from './untokenized.ts';
 import { checkIntegrity, INTEGRITY_NOT_CHECKED } from './integrity.ts';
 import {
   LINT_CHECKS,
-  LINT_CHECK_ALIASES,
   LINT_DEFAULT_CHECKS,
   type LintCheck,
   type LintIssue,
@@ -37,14 +36,11 @@ import {
 export {
   LINT_DEFAULT_CHECKS,
   LINT_CHECKS,
-  LINT_CHECK_ALIASES,
   type LintCheck,
   type LintIssue,
   type LintOptions,
   type LintResult,
 } from './types.ts';
-export { isDefaultName } from './unnamed.ts';
-export { contrastRatio } from './color.ts';
 
 const SEVERITY_ORDER: Record<LintIssue['severity'], number> = { error: 0, warning: 1, info: 2 };
 
@@ -54,9 +50,7 @@ function run(
   measured: Map<string, MeasuredSize>,
 ): LintResult {
   const ctx = new LintContext(file, opts.pageId, opts.rootIds);
-  const checks = new Set<LintCheck>(
-    opts.checks?.length ? opts.checks.map((c) => LINT_CHECK_ALIASES[c] ?? c) : LINT_DEFAULT_CHECKS,
-  );
+  const checks = new Set<LintCheck>(opts.checks?.length ? opts.checks : LINT_DEFAULT_CHECKS);
   for (const c of checks)
     if (!LINT_CHECKS.includes(c))
       throw new Error(`lint: unknown check "${c}" (checks: ${LINT_CHECKS.join(', ')})`);
@@ -74,15 +68,11 @@ function run(
   if (checks.has('integrity')) checkIntegrity(ctx);
   // Stable order: severity, then layer order on the page.
   const order = new Map(ctx.scope.map((s, i) => [String(s['id']), i]));
-  const issues = ctx.issues
-    .map((issue, i) => ({ issue, i }))
-    .sort(
-      (a, b) =>
-        SEVERITY_ORDER[a.issue.severity] - SEVERITY_ORDER[b.issue.severity] ||
-        (order.get(a.issue.shapeId) ?? 0) - (order.get(b.issue.shapeId) ?? 0) ||
-        a.i - b.i,
-    )
-    .map((x) => x.issue);
+  const issues = [...ctx.issues].sort(
+    (a, b) =>
+      SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
+      (order.get(a.shapeId) ?? 0) - (order.get(b.shapeId) ?? 0),
+  );
   return {
     issues,
     checked: ctx.scope.length,
@@ -139,6 +129,5 @@ export async function lintDesignAsync(
       });
     }
   }
-  const { measure: _m, ...rest } = opts;
-  return { ...run(file, rest, measured), measured: measured.size };
+  return { ...run(file, opts, measured), measured: measured.size };
 }

@@ -37,7 +37,7 @@ describe('markup apply', () => {
     seed(file, file.pageId, [card, sw]);
     const h = harness([file], noLayout);
     Object.assign(h.client, {
-      editorRenderer: async () => ({ renderer: 'svg', reason: 'profile' }),
+      editorRenderer: async () => 'svg',
     });
     const got = await h.run('markup', 'get', '--file', file.id, '--shape', card.id);
     expect(got.code, got.err).toBe(0);

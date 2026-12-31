@@ -7,7 +7,6 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
-import { applyChanges } from '../apply/index.ts';
 import {
   planCombineAsVariants,
   planCreateComponent,
@@ -16,18 +15,13 @@ import {
 import { normalizePathName, splitPath } from '../components/model.ts';
 import { planPages } from '../pages/pages.ts';
 import { simulate, validateTree } from '../simulate.ts';
-import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import type { ReplicaFile, Uuid } from '../types.ts';
+import { applied as step } from '../testing/apply-plan.ts';
 import { PlanError } from './context.ts';
 import { planEdit } from './plan.ts';
 import { frame, makeFile, obj, roundTrip, seed } from './test-helpers.ts';
 
 type Rec = Record<string, any>;
-
-function step(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  return post;
-}
 
 /** A main ("Buttons / Primary") with a copy, and a variant set of two. */
 function scene() {

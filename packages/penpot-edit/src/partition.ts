@@ -203,8 +203,7 @@ export function partitionChanges(
   // (made since, typically): kept, with its main
   for (const c of changes) {
     if (c.type !== 'del-component') continue;
-    const removes = c.skipUndelete || (c as unknown as Rec)['skipUndelete?'];
-    if (removes && file.isShared) {
+    if (c.skipUndelete && file.isShared) {
       // other files may hold copies this file cannot see
       blocked.set(
         `component|${c.id}`,
@@ -236,8 +235,6 @@ export function partitionChanges(
         changed = true;
         const own = shapeKey((c as unknown as Rec)['pageId'], (c as unknown as Rec)['id']);
         if (!blocked.has(own)) blocked.set(own, 'its delete was dropped');
-        for (const k of deps[i]!.creates)
-          if (!blocked.has(k)) blocked.set(k, `the ${c.type} that goes with it is not undone`);
         return;
       }
       const hit = deps[i]!.refs.find((r) => blocked.has(r));

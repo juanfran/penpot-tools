@@ -1,7 +1,6 @@
 /**
  * Neutral text model: what a writer (markup parser, edit op, LLM tool) hands
- * to penpot-text, and what `readTextContent` gives back. Plain CSS-like
- * values; no Penpot ids required (fonts are resolved through the catalog).
+ * to penpot-text. Plain CSS-like values; no Penpot ids required (fonts are resolved through the catalog).
  */
 import type { Fill, Gradient, TextContent, Uuid } from '@penpot-tools/converter/types';
 
@@ -18,16 +17,6 @@ export interface TextFill {
   /** 0..1, default 1. */
   opacity?: number;
   gradient?: Gradient;
-  /** Library color reference. */
-  refId?: string;
-  refFile?: string;
-}
-
-export interface TypographyRef {
-  /** Library typography id (`typographyRefId`). */
-  id: string;
-  /** File that owns the typography (`typographyRefFile`). */
-  fileId: string;
 }
 
 export interface TextStyle {
@@ -35,13 +24,6 @@ export interface TextStyle {
   fontFamily?: string;
   fontWeight?: number | string;
   fontStyle?: 'normal' | 'italic';
-  /**
-   * Explicit Penpot font id / variant id. When set they are written as-is
-   * (no catalog lookup) — this is what `readTextContent` returns so an edit
-   * never changes the font of text it did not touch.
-   */
-  fontId?: string;
-  fontVariantId?: string;
   /** px. */
   fontSize?: number;
   /** Unitless multiplier (Penpot has no px line-height). Paragraph-level in Penpot. */
@@ -53,7 +35,6 @@ export interface TextStyle {
   /** Shorthand for a single solid fill. Ignored when `fills` is set. */
   color?: string;
   fills?: TextFill[];
-  typography?: TypographyRef | null;
 }
 
 export interface TextLeafModel {
@@ -70,26 +51,11 @@ export interface TextParagraphModel {
   leaves: TextLeafModel[];
 }
 
-/** Token names applied at shape level (`appliedTokens`), keyed by the neutral attribute. */
-export interface TextTokenRefs {
-  fontFamily?: string;
-  fontSize?: string;
-  fontWeight?: string;
-  lineHeight?: string;
-  letterSpacing?: string;
-  textDecoration?: string;
-  textTransform?: string;
-  typography?: string;
-  fill?: string;
-}
-
 export interface TextModel {
   paragraphs: TextParagraphModel[];
   verticalAlign?: VerticalAlign;
-  growType?: GrowType;
   /** Defaults for every paragraph and leaf. */
   style?: TextStyle;
-  tokens?: TextTokenRefs;
 }
 
 // ---------------------------------------------------------------------------
@@ -116,7 +82,6 @@ export interface PenpotTextAttrs {
 export interface PenpotTextLeaf extends PenpotTextAttrs {
   text: string;
   key?: string;
-  fills: Fill[];
 }
 
 export interface PenpotParagraph extends PenpotTextAttrs {
@@ -125,7 +90,6 @@ export interface PenpotParagraph extends PenpotTextAttrs {
   textAlign: TextAlign;
   textDirection: TextDirection;
   lineHeight: string;
-  fills: Fill[];
   children: [PenpotTextLeaf, ...PenpotTextLeaf[]];
 }
 

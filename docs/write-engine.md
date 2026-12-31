@@ -34,7 +34,7 @@ internals live in each package's README / AGENTS.md; this file is the map.
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `packages/penpot-model`   | Change and shape types, schemas (`validateChanges`), Transit codec and the typed `update-file` wire encoder                                                                 |
 | `packages/penpot-geom`    | Matrices, selrect/points/transform, move/resize/rotate patches, path parse/serialize, SVG → shape specs                                                                     |
-| `packages/penpot-text`    | Text content model, font catalog/resolution, position-data measurement matching Penpot's WASM renderer                                                                      |
+| `packages/penpot-text`    | Text content model, font catalog/resolution, position-data measurement matching Penpot's renderers                                                                          |
 | `packages/chromium`       | The process-wide headless Chromium per set of launch flags (lazy, idle close); every user opens its own contexts                                                            |
 | `packages/html-to-penpot` | HTML+CSS → shapes (sandboxed Chromium measure, layout, visuals, text)                                                                                                       |
 | `packages/markup`         | Editable markup out (`toEditableMarkup`) and patches back in (`planMarkupPatch`, `planMarkupImport`)                                                                        |
@@ -217,8 +217,7 @@ the transport. The only partial write left is the precondition split
 (`partitionChanges`) of a non-atomic plan: every MCP tool sends atomic plans
 (`edit({atomic:false})` opts out), and `planEdit` / component / page / patch
 plans are atomic by default, as are token and library plans that re-sync
-layers. The client's commit-by-commit emulation (`commits`, Penpot < 2.20)
-is not used by `executeWrite`.
+layers.
 
 ## Deliberate deviations
 

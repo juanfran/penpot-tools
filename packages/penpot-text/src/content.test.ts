@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildTextContent,
-  contentToText,
-  normalizeParagraphs,
-  parseCssColor,
-  plainTextModel,
-  readTextContent,
-} from './content.ts';
-import type { PenpotTextContent, TextModel } from './model.ts';
+import { buildTextContent, contentToText, normalizeParagraphs, parseCssColor } from './content.ts';
 
 let n = 0;
 const key = () => `k${n++}`;
@@ -91,7 +83,7 @@ describe('buildTextContent', () => {
     });
   });
 
-  it('resolves Google fonts, decoration, transform, fills and typography refs', () => {
+  it('resolves Google fonts, decoration, transform and fills', () => {
     const { content, warnings } = buildTextContent({
       style: { fontFamily: 'Inter', fontSize: 20, lineHeight: 1.5 },
       paragraphs: [
@@ -107,7 +99,6 @@ describe('buildTextContent', () => {
                 textTransform: 'uppercase',
                 letterSpacing: -0.5,
                 color: '#FF000080',
-                typography: { id: 't-1', fileId: 'f-1' },
               },
             },
           ],
@@ -128,15 +119,14 @@ describe('buildTextContent', () => {
       textDecoration: 'underline',
       textTransform: 'uppercase',
       fills: [{ fillColor: '#ff0000', fillOpacity: 0.502 }],
-      typographyRefId: 't-1',
-      typographyRefFile: 'f-1',
     });
   });
 
   it('splits newlines into paragraphs like Penpot <br>', () => {
-    const { content } = buildTextContent(
-      plainTextModel('one\n\nthree', { fontFamily: 'Inter' }, { align: 'right' }),
-    );
+    const { content } = buildTextContent({
+      style: { fontFamily: 'Inter' },
+      paragraphs: [{ align: 'right', leaves: [{ text: 'one\n\nthree' }] }],
+    });
     const ps = content.children[0].children;
     expect(ps.map((p) => p.children.map((l) => l.text))).toEqual([['one'], [''], ['three']]);
     expect(ps.every((p) => p.textAlign === 'right')).toBe(true);
@@ -169,21 +159,15 @@ describe('buildTextContent', () => {
     expect(warnings.some((w) => /paragraph attribute/.test(w))).toBe(true);
   });
 
-  it('maps token refs to appliedTokens keys', () => {
-    const { appliedTokens } = buildTextContent({
-      paragraphs: [{ leaves: [{ text: 'x' }] }],
-      tokens: {
-        fontSize: 'font.size.m',
-        textTransform: 'case.upper',
-        fill: 'color.text',
-        typography: 'type.body',
-      },
+  it('writes the alignment and direction of the model', () => {
+    const { content } = buildTextContent({
+      verticalAlign: 'center',
+      paragraphs: [{ align: 'justify', direction: 'rtl', leaves: [{ text: 'x' }] }],
     });
-    expect(appliedTokens).toEqual({
-      fontSize: 'font.size.m',
-      textCase: 'case.upper',
-      fill: 'color.text',
-      typography: 'type.body',
+    expect(content.verticalAlign).toBe('center');
+    expect(content.children[0].children[0]).toMatchObject({
+      textAlign: 'justify',
+      textDirection: 'rtl',
     });
   });
 
@@ -206,106 +190,6 @@ describe('buildTextContent', () => {
     expect(content.children[0].children[0].children[0].fills).toEqual([
       { fillColorGradient: gradient, fillOpacity: 1 },
     ]);
-  });
-});
-
-describe('readTextContent', () => {
-  const model: TextModel = {
-    verticalAlign: 'center',
-    paragraphs: [
-      {
-        align: 'justify',
-        direction: 'rtl',
-        style: { lineHeight: 1.4 },
-        leaves: [
-          {
-            text: 'Inter ',
-            style: { fontFamily: 'Inter', fontWeight: 700, fontStyle: 'italic', fontSize: 18 },
-          },
-          {
-            text: 'mixed',
-            style: { fontFamily: 'Roboto', textDecoration: 'line-through', color: '#123456' },
-          },
-        ],
-      },
-      { leaves: [{ text: '' }] },
-    ],
-  };
-
-  it('round-trips build → read → build', () => {
-    const first = buildTextContent(model, { key }).content;
-    const read = readTextContent(first);
-    expect(read.verticalAlign).toBe('center');
-    expect(read.paragraphs[0]).toMatchObject({
-      align: 'justify',
-      direction: 'rtl',
-      style: { lineHeight: 1.4 },
-    });
-    expect(read.paragraphs[0]!.leaves[0]!.style).toMatchObject({
-      fontId: 'gfont-inter',
-      fontVariantId: '700italic',
-      fontWeight: 700,
-      fontStyle: 'italic',
-      fontSize: 18,
-    });
-    const second = buildTextContent(read, { key }).content;
-    expect(stripKeys(second)).toEqual(stripKeys(first));
-  });
-
-  it('keeps unknown font ids and legacy attributes on round-trip', () => {
-    const legacy = {
-      type: 'root',
-      verticalAlign: 'top',
-      children: [
-        {
-          type: 'paragraph-set',
-          children: [
-            {
-              type: 'paragraph',
-              lineHeight: '1.3333333333333333',
-              textAlign: 'left',
-              children: [
-                {
-                  text: 'Figma import',
-                  lineHeight: '1.3333333333333333',
-                  fontId: 'custom-0000',
-                  fontFamily: '"SF Pro"',
-                  fontVariantId: 'normal-400',
-                  fontSize: '12',
-                  fontWeight: '400',
-                  fontStyle: 'normal',
-                  typographyRefId: 'typo',
-                  typographyRefFile: 'file',
-                  fills: [
-                    {
-                      fillColor: '#FFFFFF',
-                      fillOpacity: 1,
-                      fillColorRefId: 'c',
-                      fillColorRefFile: 'file',
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    } as unknown as PenpotTextContent;
-    const read = readTextContent(legacy);
-    const { content, warnings } = buildTextContent(read);
-    expect(warnings).toEqual(['font id "custom-0000" is not in the font catalog; written as-is']);
-    const p = content.children[0].children[0];
-    expect(p.lineHeight).toBe('1.3333333333333333');
-    expect(p.children[0]).toMatchObject({
-      fontId: 'custom-0000',
-      fontFamily: 'SF Pro',
-      fontVariantId: 'normal-400',
-      typographyRefId: 'typo',
-      typographyRefFile: 'file',
-      fills: [
-        { fillColor: '#ffffff', fillOpacity: 1, fillColorRefId: 'c', fillColorRefFile: 'file' },
-      ],
-    });
   });
 });
 

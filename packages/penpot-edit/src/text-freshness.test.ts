@@ -24,6 +24,7 @@ import {
   seed,
 } from './testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from './types.ts';
+import { barePlan } from './testing/fixtures.ts';
 
 type Rec = Record<string, any>;
 const objectsOf = (f: ReplicaFile, p: Uuid) => rawObjects(f, p) as Record<string, Rec>;
@@ -84,14 +85,7 @@ function text(o: Rec): Shape {
   return s as unknown as Shape;
 }
 
-const plan = (changes: Change[]): WritePlan => ({
-  changes,
-  inverse: [],
-  preconditions: [],
-  diff: [],
-  warnings: [],
-  rootIds: [],
-});
+const plan = barePlan;
 
 const set = (pageId: Uuid, id: Uuid, attrs: Rec) =>
   ({

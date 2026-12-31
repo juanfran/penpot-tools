@@ -162,6 +162,8 @@ export function normalize(f: ReplicaFile): unknown {
     strip(comp);
     for (const s of Object.values(comp.objects ?? {}) as any[]) strip(s);
   }
+  // a theme's sets are a set
+  if (c['tokens']) for (const t of c['tokens'].themes) t.sets = [...t.sets].sort();
   return c;
 }
 
@@ -182,26 +184,13 @@ export function roundTrip(
   const post = structuredClone(file);
   const r = applyChanges(post, plan.changes);
   expect(r.skipped).toEqual([]);
-  const v = validateChanges(plan.inverse, {
-    shapeType: (id) => {
-      for (const p of post.data.pages) {
-        const s = (post.data.pagesIndex[p]?.objects as Rec | undefined)?.[id] as Rec | undefined;
-        if (s) return s['type'] as never;
-      }
-      return undefined;
-    },
-  });
-  expect(v).toEqual({ ok: true });
+  expect(validateChanges(plan.inverse, { shapeType: typeIn(post) })).toEqual({ ok: true });
   // executeUndo refuses an inverse that simulate flags as losing data
   if (!opts.inverseHazards) expect(simulate(post, plan.inverse).hazards).toEqual([]);
   const back = structuredClone(post);
   applyChanges(back, plan.inverse);
   expect(normalize(back)).toEqual(normalize(file));
   return post;
-}
-
-export function ids(): () => Uuid {
-  return () => uuid();
 }
 
 export function obj(file: ReplicaFile, pageId: Uuid, id: Uuid): Record<string, any> {

@@ -129,15 +129,15 @@ function length(target: string): Alias {
   };
 }
 
+const alphaOf = (alpha: number) => Math.round(alpha * 1000) / 1000;
+
 export function fill(v: unknown): Rec | string {
   if (v === null || v === 'none' || v === 'transparent') return { fills: [] };
   const c = typeof v === 'string' ? parseCssColor(v) : null;
   if (!c)
     return 'expected a colour (#hex, rgb(), hsl(), a name); a gradient or image goes in fills';
-  return { fills: [{ fillColor: c.hex, fillOpacity: Math.round(c.alpha * 1000) / 1000 }] };
+  return { fills: [{ fillColor: c.hex, fillOpacity: alphaOf(c.alpha) }] };
 }
-
-const alphaOf = (alpha: number) => Math.round(alpha * 1000) / 1000;
 
 /** `list` with each entry read by `one`; an entry it does not know stays for the prop's own check. */
 function entries(target: string, one: (v: unknown) => Rec | undefined): Alias {

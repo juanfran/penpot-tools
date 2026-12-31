@@ -30,15 +30,12 @@ import { planTokens } from './ops.ts';
 import { resolveTokens } from './resolve.ts';
 import { measureTextChanges } from './text-layout.ts';
 import { textShape } from './testing.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 const CONF = conformanceEnv();
 const enabled = CONF.enabled;
 const BASE = CONF.baseUrl;
 const PROJECT = CONF.projectId as Uuid;
-
-function readToken(): string {
-  return CONF.token();
-}
 
 type Rec = Record<string, any>;
 
@@ -88,7 +85,7 @@ describe.skipIf(!enabled)('tokens + library conformance (real Penpot)', () => {
   }
 
   beforeAll(async () => {
-    client = new PenpotClient({ baseUrl: BASE, token: readToken() });
+    client = new PenpotClient({ baseUrl: BASE, token: CONF.token() });
     store = new ReplicaStore(client);
     created = await client.createFile(PROJECT, `pt-tokens-conformance-${Date.now()}`);
     const f = await read();
@@ -102,17 +99,7 @@ describe.skipIf(!enabled)('tokens + library conformance (real Penpot)', () => {
         parentId: s['parentId'],
         obj: s,
       }) as unknown as Change;
-    await write(
-      {
-        changes: [add(board), add(card), add(title)],
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
-      'shapes',
-    );
+    await write(barePlan([add(board), add(card), add(title)]), 'shapes');
   });
 
   afterAll(async () => {
@@ -254,23 +241,16 @@ describe.skipIf(!enabled)('tokens + library conformance (real Penpot)', () => {
       layoutPadding: { p1: 0, p2: 0, p3: 0, p4: 0 },
     });
     await write(
-      {
-        changes: [
-          {
-            type: 'add-obj',
-            id: extra.id,
-            pageId,
-            frameId: board.id,
-            parentId: board.id,
-            obj: extra,
-          } as unknown as Change,
-        ],
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
+      barePlan([
+        {
+          type: 'add-obj',
+          id: extra.id,
+          pageId,
+          frameId: board.id,
+          parentId: board.id,
+          obj: extra,
+        } as unknown as Change,
+      ]),
       'stack',
     );
     const plan = planApplyToken(await read(), [
@@ -331,23 +311,16 @@ describe.skipIf(!enabled)('tokens + library conformance (real Penpot)', () => {
       text: 'Body',
     });
     await write(
-      {
-        changes: [
-          {
-            type: 'add-obj',
-            id: t2.id,
-            pageId,
-            frameId: board.id,
-            parentId: board.id,
-            obj: t2,
-          } as unknown as Change,
-        ],
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
+      barePlan([
+        {
+          type: 'add-obj',
+          id: t2.id,
+          pageId,
+          frameId: board.id,
+          parentId: board.id,
+          obj: t2,
+        } as unknown as Change,
+      ]),
       'body',
     );
     await write(
@@ -450,7 +423,7 @@ describe.skipIf(!enabled)('tokens + library conformance (real Penpot)', () => {
       { op: 'apply-color', color: 'Brand / Accent', pageId, shapeIds: [title.id] },
     ]);
     try {
-      plan = await measureTextChanges(f1, plan, { baseUrl: BASE, token: readToken() });
+      plan = await measureTextChanges(f1, plan, { baseUrl: BASE, token: CONF.token() });
     } catch (e) {
       console.warn(
         `text measurement unavailable (${String(e)}); position data left for Penpot to rebuild`,
@@ -536,14 +509,7 @@ describe.skipIf(!enabled)('tokens + library conformance (real Penpot)', () => {
 
   it('set tree edits: group rename / move and set-order restores match the backend, and undo', async () => {
     const ids = { a: uuid(), gx: uuid(), gy: uuid(), b: uuid(), th: uuid(), tok: uuid() };
-    const raw = (changes: unknown[]): WritePlan => ({
-      changes: changes as Change[],
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    });
+    const raw = (changes: unknown[]): WritePlan => barePlan(changes as Change[]);
     await write(
       raw([
         { type: 'set-token-set', id: ids.a, attrs: { id: ids.a, name: 'OrdA', description: '' } },

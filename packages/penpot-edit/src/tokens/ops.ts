@@ -15,7 +15,7 @@
  *   - after anything that can change resolved values, the values of applied
  *     tokens are written into the shapes again (Penpot's propagation).
  */
-import type { Change } from '@penpot-tools/penpot-model';
+import { didYouMeanNames, type TokenAttrs, type TokenThemeAttrs } from '@penpot-tools/penpot-model';
 import { TOKEN_NAME_RE } from '@penpot-tools/penpot-model';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import {
@@ -50,7 +50,7 @@ import {
   tokensSourceId,
 } from './source.ts';
 import { ALL_NOOP } from '../noop.ts';
-import { didYouMeanNames, tokenHint } from '../suggest.ts';
+import { tokenHint } from '../suggest.ts';
 import {
   baseFontSizeOf,
   findReferences,
@@ -170,7 +170,7 @@ export interface TokenHints {
   /** Turn a theme back on: `activate-theme`. */
   activateTheme: string;
   /** Edit the tokens of library `id` (the tokens source), and use the file's own tokens again. */
-  editSource?: (id: string) => string;
+  editSource: (id: string) => string;
 }
 
 export const MCP_TOKEN_HINTS: TokenHints = {
@@ -182,8 +182,6 @@ export const MCP_TOKEN_HINTS: TokenHints = {
 };
 
 export interface PlanTokensOptions {
-  /** Re-write applied token values into shapes after value / activation changes. Default true. */
-  propagate?: boolean;
   /** Wording of the remedies warnings suggest (default `MCP_TOKEN_HINTS`). */
   hints?: TokenHints;
   catalog?: FontCatalog;
@@ -220,7 +218,7 @@ export function planTokens(
     if (may && !noop) valuesMayChange = true;
   });
   b.label = '';
-  if (valuesMayChange && opts.propagate !== false) {
+  if (valuesMayChange) {
     propagateInto(b, opts.catalog ? { catalog: opts.catalog } : {});
   }
   // a batch's caller (`firstOpIndex`) names its no-ops itself
@@ -271,13 +269,13 @@ const STATUS_OPS = new Set([
  * it can still switch its active themes and sets. A source that cannot be
  * read cannot be switched in either.
  */
-function checkEditable(b: PlanBuilder, op: TokenOp, hints: TokenHints = MCP_TOKEN_HINTS): void {
+function checkEditable(b: PlanBuilder, op: TokenOp, hints: TokenHints): void {
   const sourceId = tokensSourceId(b.work);
   if (!sourceId || op.op === 'set-source') return;
   const where = tokenSourceLabel(b.work);
   if (!STATUS_OPS.has(op.op))
     b.fail(
-      `this file takes its tokens from ${where} (its tokens source): ${(hints.editSource ?? MCP_TOKEN_HINTS.editSource!)(sourceId)}. Here only the active themes and sets can change.`,
+      `this file takes its tokens from ${where} (its tokens source): ${hints.editSource(sourceId)}. Here only the active themes and sets can change.`,
     );
   const problem = tokenSourceProblem(b.work);
   if (problem) b.fail(`the file's tokens cannot be read: ${problem}`);
@@ -358,15 +356,15 @@ function emitStatus(b: PlanBuilder, next: TokensStatusModel): boolean {
     type: 'set-tokens-status',
     themeIds: [...next.activeThemeIds],
     setIds: [...next.activeSetIds],
-  } as unknown as Change);
+  });
   return true;
 }
 
-function tokenAttrs(t: TokenModel): Record<string, unknown> {
+function tokenAttrs(t: TokenModel): TokenAttrs {
   return {
     id: t.id,
     name: t.name,
-    type: t.type,
+    type: t.type as TokenType,
     value: t.value,
     description: t.description ?? '',
   };
@@ -378,7 +376,7 @@ function setToken(b: PlanBuilder, set: TokenSetModel, t: TokenModel | null, toke
     setId: set.id,
     tokenId,
     attrs: t ? tokenAttrs(t) : null,
-  } as unknown as Change);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -443,7 +441,7 @@ function checkValue(
   for (const e of r.errors) {
     if (
       e.startsWith('missing reference') ||
-      (e.startsWith('references {') && !e.includes('circular'))
+      (e.startsWith('references {') && !e.includes('circular reference:'))
     ) {
       b.warn(`token "${name}": ${e}`);
     } else b.fail(`token "${name}": ${e}`);
@@ -458,12 +456,7 @@ function warnIfInactive(b: PlanBuilder, set: TokenSetModel, what: string): void 
 // Op runners. Return true when resolved values may have changed.
 // ---------------------------------------------------------------------------
 
-function runOp(
-  b: PlanBuilder,
-  op: TokenOp,
-  hints: TokenHints,
-  opts: PlanTokensOptions = {},
-): boolean {
+function runOp(b: PlanBuilder, op: TokenOp, hints: TokenHints, opts: PlanTokensOptions): boolean {
   checkEditable(b, op, hints);
   switch (op.op) {
     case 'set-source':
@@ -491,7 +484,7 @@ function runOp(
     case 'delete-set': {
       const s = needSet(b, op.set);
       b.guard('token-set', s.id, s.id, ['name']);
-      b.emit({ type: 'set-token-set', id: s.id, attrs: null } as unknown as Change);
+      b.emit({ type: 'set-token-set', id: s.id, attrs: null });
       return true;
     }
     case 'move-set':
@@ -506,7 +499,7 @@ function runOp(
       if (sets.length === 0) b.fail(`no sets in group "${op.path}"`);
       for (const s of sets) {
         b.guard('token-set', s.id, s.id, ['name']);
-        b.emit({ type: 'set-token-set', id: s.id, attrs: null } as unknown as Change);
+        b.emit({ type: 'set-token-set', id: s.id, attrs: null });
       }
       return true;
     }
@@ -517,7 +510,7 @@ function runOp(
     case 'delete-theme': {
       const t = needTheme(b, op.theme);
       b.guard('token-theme', '' as Uuid, t.id);
-      b.emit({ type: 'set-token-theme', id: t.id, attrs: null } as unknown as Change);
+      b.emit({ type: 'set-token-theme', id: t.id, attrs: null });
       return true;
     }
     case 'activate-theme': {
@@ -635,18 +628,18 @@ function setSource(
   b.missingRemedy = toOwn
     ? 'create the token in this file'
     : `add it to the library (tokens with fileId:"${targetId}")`;
-  b.emit({ type: 'set-tokens-source', fileId: file.id, libraryId: targetId } as unknown as Change);
+  b.emit({ type: 'set-tokens-source', fileId: file.id, libraryId: targetId });
   b.emit({
     type: 'set-tokens-status',
     themeIds: [...status.activeThemeIds],
     setIds: [...status.activeSetIds],
-  } as unknown as Change);
+  });
   if (kept2 !== kept)
     b.emit({
       type: 'set-own-tokens-status',
       themeIds: kept2 ? [...kept2.activeThemeIds] : null,
       setIds: kept2 ? [...kept2.activeSetIds] : null,
-    } as unknown as Change);
+    });
   const label = (id: Uuid | null) => {
     if (id === null) return 'this file';
     const name = linked?.find((l) => l.id === id)?.name ?? file.tokenSources?.[id]?.name;
@@ -819,7 +812,7 @@ function createSet(b: PlanBuilder, op: Extract<TokenOp, { op: 'create-set' }>): 
     type: 'set-token-set',
     id,
     attrs: { id, name, description: op.description ?? '' },
-  } as unknown as Change);
+  });
   if (first) {
     // Penpot `create-token-with-set`: the hidden theme enables it (legacy) and the status activates it.
     const hidden = lib(b).themes.find((t) => t.id === HIDDEN_THEME_ID);
@@ -835,7 +828,7 @@ function createSet(b: PlanBuilder, op: Extract<TokenOp, { op: 'create-set' }>): 
         externalId: hidden?.externalId ?? '',
         sets: [...new Set([...(hidden?.sets ?? []), name])],
       },
-    } as unknown as Change);
+    });
   }
   if (first && op.active !== false) {
     emitStatus(b, { activeThemeIds: [], activeSetIds: [id] });
@@ -851,8 +844,12 @@ function createSet(b: PlanBuilder, op: Extract<TokenOp, { op: 'create-set' }>): 
   return findSet(b, id)!;
 }
 
-/** Path elements of the next sibling of `name` inside its parent group (for `beforePath`). */
-function nextSibling(l: TokensLibModel, name: string): { path: string[]; group: boolean } | null {
+/** Path elements of the next sibling of the set (or group) `name` inside its parent group (for `beforePath`). */
+function nextSibling(
+  l: TokensLibModel,
+  name: string,
+  isGroup = false,
+): { path: string[]; group: boolean } | null {
   const parts = name.split('/');
   const parent = parts.slice(0, -1);
   const prefix = parent.length ? `${parent.join('/')}/` : '';
@@ -864,7 +861,7 @@ function nextSibling(l: TokensLibModel, name: string): { path: string[]; group: 
     const group = rest.length > 1;
     if (!children.some((c) => c.key === key && c.group === group)) children.push({ key, group });
   }
-  const i = children.findIndex((c) => c.key === parts[parts.length - 1] && !c.group);
+  const i = children.findIndex((c) => c.key === parts[parts.length - 1] && c.group === isGroup);
   const next = i >= 0 ? children[i + 1] : undefined;
   return next ? { path: [...parent, next.key], group: next.group } : null;
 }
@@ -885,7 +882,7 @@ function renameSet(b: PlanBuilder, set: TokenSetModel, newName: string): void {
     toPath,
     beforePath: before?.path ?? null,
     beforeGroup: before ? before.group : null,
-  } as unknown as Change);
+  });
 }
 
 function updateSetDescription(b: PlanBuilder, set: TokenSetModel, description: string): void {
@@ -901,7 +898,7 @@ function updateSetDescription(b: PlanBuilder, set: TokenSetModel, description: s
       description,
       tokens: Object.fromEntries(set.tokens.map((t) => [t.name, tokenAttrs(t)])),
     },
-  } as unknown as Change);
+  });
 }
 
 function moveSet(
@@ -931,7 +928,7 @@ function moveSet(
     toPath: path,
     beforePath,
     beforeGroup: isGroup,
-  } as unknown as Change);
+  });
 }
 
 function renameSetGroup(b: PlanBuilder, path: string, newName: string): void {
@@ -945,28 +942,18 @@ function renameSetGroup(b: PlanBuilder, path: string, newName: string): void {
   if (lib(b).sets.some((s) => s.name.startsWith(`${to}/`) || s.name === to))
     b.fail(`"${to}" already exists`);
   // The sibling after the group, so the renamed group keeps its place.
-  const l = lib(b);
-  const prefix = parent.length ? `${parent.join('/')}/` : '';
-  const keys: Array<{ key: string; group: boolean }> = [];
-  for (const s of l.sets) {
-    if (!s.name.startsWith(prefix)) continue;
-    const rest = s.name.slice(prefix.length).split('/');
-    const k = { key: rest[0]!, group: rest.length > 1 };
-    if (!keys.some((x) => x.key === k.key && x.group === k.group)) keys.push(k);
-  }
-  const idx = keys.findIndex((k) => k.key === from.split('/').pop() && k.group);
-  const next = keys[idx + 1];
+  const next = nextSibling(lib(b), from, true);
   sets.forEach((s, i) => {
     b.guard('token-set', s.id, s.id, ['name']);
     const toPath = `${to}${s.name.slice(from.length)}`.split('/');
-    const before = i === 0 && next ? { path: [...parent, next.key], group: next.group } : null;
+    const before = i === 0 ? next : null;
     b.emit({
       type: 'move-token-set',
       fromPath: s.name.split('/'),
       toPath,
       beforePath: before?.path ?? null,
       beforeGroup: before ? before.group : null,
-    } as unknown as Change);
+    });
   });
 }
 
@@ -981,11 +968,11 @@ function themeSets(b: PlanBuilder, refs: SetRef[]): string[] {
  * theme as changed since).
  */
 function newExternalId(b: PlanBuilder): string {
-  return String(b.newId());
+  return b.newId();
 }
 
-function themeAttrs(t: TokenThemeModel): Record<string, unknown> {
-  const a: Record<string, unknown> = {
+function themeAttrs(t: TokenThemeModel): TokenThemeAttrs {
+  const a: TokenThemeAttrs = {
     id: t.id,
     name: t.name,
     group: t.group ?? '',
@@ -993,7 +980,7 @@ function themeAttrs(t: TokenThemeModel): Record<string, unknown> {
     isSource: t.isSource ?? false,
     sets: [...t.sets],
   };
-  if (t.externalId !== undefined) a['externalId'] = t.externalId;
+  if (t.externalId !== undefined) a.externalId = t.externalId;
   return a;
 }
 
@@ -1018,7 +1005,7 @@ function createTheme(b: PlanBuilder, op: Extract<TokenOp, { op: 'create-theme' }
     externalId: newExternalId(b),
     sets: themeSets(b, op.sets ?? []),
   };
-  b.emit({ type: 'set-token-theme', id: t.id, attrs: themeAttrs(t) } as unknown as Change);
+  b.emit({ type: 'set-token-theme', id: t.id, attrs: themeAttrs(t) });
   if (op.active) return emitStatus(b, activateTheme(status(b), lib(b), t.id));
   return false;
 }
@@ -1045,7 +1032,7 @@ function updateTheme(b: PlanBuilder, op: Extract<TokenOp, { op: 'update-theme' }
   const key = (t: TokenThemeModel) =>
     JSON.stringify({ ...themeAttrs(t), sets: [...t.sets].sort() });
   if (key(next) === key(cur)) return false;
-  b.emit({ type: 'set-token-theme', id: cur.id, attrs: themeAttrs(next) } as unknown as Change);
+  b.emit({ type: 'set-token-theme', id: cur.id, attrs: themeAttrs(next) });
   // Penpot `generate-update-token-theme`: re-sync the active sets.
   const st = status(b);
   const synced = syncStatusWithLib(st, lib(b));
@@ -1130,7 +1117,7 @@ function importDtcg(
         type: 'set-token-theme',
         id: theme.id,
         attrs: themeAttrs(theme),
-      } as unknown as Change);
+      });
     }
   }
   const before = status(b);

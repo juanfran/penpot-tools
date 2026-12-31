@@ -53,24 +53,6 @@ export function fontFileFor(
   };
 }
 
-/**
- * The Google Fonts CSS the SVG renderer requests through Penpot's proxy
- * (`internal/gfonts/css?family=<Family>:<v1>,<v2>&display=block`). Its
- * `fonts.gstatic.com/s` URLs must be rewritten to `<base>/internal/gfonts/font`.
- */
-export function googleFontsCssUrl(
-  family: string,
-  variantIds: readonly string[],
-  baseUrl: string,
-): string {
-  return `${trimBase(baseUrl)}/internal/gfonts/css?family=${family}:${variantIds.join(',')}&display=block`;
-}
-
-/** Rewrite gstatic URLs in Google CSS to Penpot's font proxy, like `gstatic->proxy-url`. */
-export function gstaticToProxy(css: string, baseUrl: string): string {
-  return css.replaceAll('https://fonts.gstatic.com/s', `${trimBase(baseUrl)}/internal/gfonts/font`);
-}
-
 const cssString = (s: string) => `"${s.replace(/["\\]/g, '\\$&')}"`;
 
 /** One `@font-face` rule for a variant, under the family name Penpot uses. */

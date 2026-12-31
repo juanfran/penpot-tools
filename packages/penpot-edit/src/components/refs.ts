@@ -3,8 +3,10 @@
  * `data-override`): resolve a component reference to a component id + file
  * id, and map override names to the shape ids of a copy.
  */
+import { suggestNames } from '@penpot-tools/penpot-model';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import {
+  cleanPath,
   childIds,
   ComponentError,
   componentFullName,
@@ -19,7 +21,6 @@ import {
   type ShapeRecord,
 } from './model.ts';
 import { formulaToProperties, propertiesToFormula, variantComponents } from './variants.ts';
-import { suggestNames } from '../suggest.ts';
 
 export interface ComponentRef {
   /** `path / name` (or just the name) of a component or of a variant set; or a component id. */
@@ -42,16 +43,8 @@ export interface ResolvedComponent {
   component: ComponentRecord;
   /** Set when the component is a variant: its properties as a formula. */
   variant?: string;
-  /**
-   * True when the reference named a whole variant set (its name) without a
-   * variant formula, so the set's default variant was taken. A warning says
-   * so. Never set for an exact component id.
-   */
-  defaulted?: boolean;
   warnings: string[];
 }
-
-const norm = (s: string) => splitPath(s).join(' / ');
 
 /**
  * The refusal for a name several variant sets / components share: one entry
@@ -91,6 +84,15 @@ function ambiguous(
   );
 }
 
+/** What the first test that matches anything matches. */
+function firstTier<T>(items: T[], tiers: Array<(x: T) => boolean>): T[] {
+  for (const t of tiers) {
+    const found = items.filter(t);
+    if (found.length) return found;
+  }
+  return [];
+}
+
 /**
  * Find the component a reference names. Looks in the file first, then in
  * the libraries (in the order given). An exact component id always resolves
@@ -100,7 +102,7 @@ function ambiguous(
  * set-level reference: narrowed with `variant`, unlisted properties take the
  * values of the set's default variant (the last one in the container, the
  * one Penpot shows first) and the closest variant wins; without `variant`
- * the default variant itself is returned, flagged `defaulted` with a warning.
+ * the default variant itself is returned with a warning.
  */
 export function resolveComponentRef(
   file: ReplicaFile,
@@ -117,7 +119,7 @@ export function resolveComponentRef(
     for (const c of Object.values(componentsOf(f))) if (!c.deleted) all.push({ file: f, c });
   }
   const byId = all.find((x) => x.c.id === ref.component);
-  const want = norm(ref.component);
+  const want = cleanPath(ref.component);
   const tiers: Array<(x: { c: ComponentRecord }) => boolean> = [
     (x) => componentFullName(x.c) === want,
     (x) => x.c.name === want,
@@ -126,11 +128,8 @@ export function resolveComponentRef(
   ];
   // A variant set's id (its container's, as `edit duplicate` reports a new
   // set) names the set, as its name does.
-  let matches = byId ? [byId] : all.filter((x) => x.c.variantId === ref.component);
-  for (const t of tiers) {
-    if (matches.length) break;
-    matches = all.filter(t);
-  }
+  const byIds = byId ? [byId] : all.filter((x) => x.c.variantId === ref.component);
+  let matches = byIds.length ? byIds : firstTier(all, tiers);
   if (!matches.length) {
     const every = [...new Set(all.flatMap((x) => [componentFullName(x.c), x.c.name]))];
     const close = suggestNames(ref.component, every);
@@ -145,10 +144,7 @@ export function resolveComponentRef(
     );
   }
   // Same name in several files: prefer the local one, else the first library.
-  const fileOrder = files.map((f) => f.id);
-  const firstFile = matches
-    .map((m) => m.file.id)
-    .sort((a, b) => fileOrder.indexOf(a) - fileOrder.indexOf(b))[0]!;
+  const firstFile = matches[0]!.file.id;
   if (new Set(matches.map((m) => m.file.id)).size > 1) {
     warnings.push(
       `"${ref.component}" exists in several files; using the one in ${firstFile === file.id ? 'this file' : `library ${firstFile}`}`,
@@ -219,7 +215,6 @@ export function resolveComponentRef(
     fileId: lib.id,
     component: best,
     variant,
-    ...(defaulted ? { defaulted: true } : {}),
     warnings,
   };
 }
@@ -266,8 +261,8 @@ function layerEntries(file: ReplicaFile, libraries: Libraries, copyRootId: Uuid)
       const ref = findContentRef(libs, objects as Objects, s, true);
       const mainName = String(ref?.shape.name ?? s.name ?? '');
       const ownName = String(s.name ?? '');
-      const p = [...path, norm(mainName)];
-      const o = [...own, norm(ownName)];
+      const p = [...path, cleanPath(mainName)];
+      const o = [...own, cleanPath(ownName)];
       const e: LayerEntry = {
         id: c,
         depth,
@@ -323,15 +318,11 @@ function matchLayer(entries: LayerEntry[], rootName: string, raw: string): Layer
       (e: LayerEntry) => endsWith(e.segs, esc) || endsWith(e.ownSegs, esc),
       (e: LayerEntry) => endsWith(e.segs, esc, true) || endsWith(e.ownSegs, esc, true),
     ];
-    for (const t of tiers) {
-      const found = entries.filter(t);
-      if (found.length) return found;
-    }
-    return [];
+    return firstTier(entries, tiers);
   }
-  const n = norm(raw);
+  const n = cleanPath(raw);
   if (splitPath(raw).length > 1) {
-    const root = norm(rootName);
+    const root = cleanPath(rootName);
     const lit = raw.trim();
     const tiers = [
       (e: LayerEntry) =>
@@ -345,11 +336,7 @@ function matchLayer(entries: LayerEntry[], rootName: string, raw: string): Layer
       (e: LayerEntry) =>
         e.path.toLowerCase() === n.toLowerCase() || e.ownPath.toLowerCase() === n.toLowerCase(),
     ];
-    for (const t of tiers) {
-      const found = entries.filter(t);
-      if (found.length) return found;
-    }
-    return [];
+    return firstTier(entries, tiers);
   }
   const tiers = [
     (e: LayerEntry) => e.mainName === n || e.mainName === raw,
@@ -357,11 +344,7 @@ function matchLayer(entries: LayerEntry[], rootName: string, raw: string): Layer
     (e: LayerEntry) =>
       e.mainName.toLowerCase() === n.toLowerCase() || e.ownName.toLowerCase() === n.toLowerCase(),
   ];
-  for (const t of tiers) {
-    const found = entries.filter(t);
-    if (found.length) return found;
-  }
-  return [];
+  return firstTier(entries, tiers);
 }
 
 /**

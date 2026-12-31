@@ -19,10 +19,10 @@
 import { boxOf, fmt, hasLayout, isBoard, type LintContext, type Rec } from './context.ts';
 import { fillCanRender, strokeDrawn } from './paint.ts';
 
-type Axis = 'h' | 'v';
-const SIZING = { h: 'layoutItemHSizing', v: 'layoutItemVSizing' } as const;
-const MIN = { h: 'layoutItemMinW', v: 'layoutItemMinH' } as const;
-const WORD = { h: 'width', v: 'height' } as const;
+export type Axis = 'h' | 'v';
+export const SIZING = { h: 'layoutItemHSizing', v: 'layoutItemVSizing' } as const;
+export const MIN = { h: 'layoutItemMinW', v: 'layoutItemMinH' } as const;
+export const WORD = { h: 'width', v: 'height' } as const;
 /** Under this a non-board layer counts as collapsed (Penpot's floor is 0.01). */
 const GONE = 0.1;
 const NAMES = 3;

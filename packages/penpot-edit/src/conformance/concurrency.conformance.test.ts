@@ -17,11 +17,12 @@ import { PenpotClient } from '../client/client.ts';
 import { executeWrite } from '../execute.ts';
 import { planEdit } from '../ops/plan.ts';
 import { frame, rect } from '../ops/test-helpers.ts';
-import { createFileInProject } from '../pages/pages.ts';
+import { planPages } from '../pages/pages.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { EditOp } from '../ops/types.ts';
 import type { Shape, Uuid, WritePlan } from '../types.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 const CONF = conformanceEnv();
 type Rec = Record<string, unknown>;
@@ -90,8 +91,7 @@ describe.skipIf(!CONF.enabled)('concurrent edits (real backend)', () => {
   beforeAll(async () => {
     client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
     store = new ReplicaStore(client);
-    const created = await createFileInProject(
-      client,
+    const created = await client.createFile(
       CONF.projectId as Uuid,
       `concurrency-conformance-${new Date().toISOString()}`,
     );
@@ -119,14 +119,7 @@ describe.skipIf(!CONF.enabled)('concurrent edits (real backend)', () => {
       fileId,
       journal: null,
       lock: false,
-      plan: {
-        changes: [board, a, b].map((s) => addObj(pageId, s)),
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
+      plan: barePlan([board, a, b].map((s) => addObj(pageId, s))),
     });
     expect(seeded.status, JSON.stringify(seeded.warnings)).toBe('written');
   }, 60_000);
@@ -238,7 +231,6 @@ describe.skipIf(!CONF.enabled)('concurrent edits (real backend)', () => {
     const readRevn = (await store.get(fileId)).revn;
     await otherSession(scopes.flatMap((s) => [pd(s, 'status', 'B'), pd(s, 'other', 'B')]));
     const file = await store.get(fileId);
-    const { planPages } = await import('../pages/pages.ts');
     const mine = (key: string) => [
       planEdit(file, {
         pageId,

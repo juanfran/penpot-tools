@@ -1181,7 +1181,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
     const built = buildNewTextContent(
       paras,
-      { growType: growType as 'auto-width', verticalAlign: verticalAlignOf(t.style) },
+      { verticalAlign: verticalAlignOf(t.style) },
       textCtx(t.label),
     );
     newTexts.set(t.key, {

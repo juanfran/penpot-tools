@@ -264,9 +264,6 @@ export async function verifyTextRoundTrip(opts: {
         growType: c.growType,
         content: built[i]!.content,
         positionData: m.positionData,
-        ...(Object.keys(built[i]!.appliedTokens).length
-          ? { appliedTokens: built[i]!.appliedTokens }
-          : {}),
       };
     });
 

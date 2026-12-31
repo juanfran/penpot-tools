@@ -39,73 +39,70 @@ function randomTree(seedValue: number) {
   let s = seedValue;
   const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
   const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)]!;
-  const build = () => {
-    const f = makeFile();
-    const shapes: Shape[] = [];
-    const mk = (parent: Shape | null, depth: number): Shape => {
-      const kind = pick(['flex', 'grid']);
-      const o: Rec = {
-        ...base,
-        name: `B${shapes.length}`,
-        x: 2 * depth,
-        y: 2 * depth,
-        width: 40 + Math.floor(rnd() * 200),
-        height: 30 + Math.floor(rnd() * 150),
-        layout: kind,
-        layoutGap: { rowGap: Math.floor(rnd() * 10), columnGap: Math.floor(rnd() * 10) },
-        layoutItemHSizing: parent ? pick(['fill', 'fix', 'auto']) : 'fix',
-        layoutItemVSizing: parent ? pick(['fill', 'fix', 'auto']) : 'fix',
-        ...(parent ? { parentId: parent.id, frameId: parent.id } : {}),
-      };
-      if (kind === 'flex')
-        Object.assign(o, {
-          layoutFlexDir: pick(['row', 'column']),
-          layoutWrapType: pick(['wrap', 'nowrap']),
-        });
-      else
-        Object.assign(o, {
-          layoutGridDir: 'row',
-          layoutGridColumns: [
-            { type: 'flex', value: 1 },
-            { type: pick(['fixed', 'auto', 'flex']), value: pick([1, 60, 120]) },
-          ],
-          layoutGridRows: [
-            { type: pick(['fixed', 'auto', 'flex']), value: pick([1, 50, 90]) },
-            { type: 'auto', value: 1 },
-          ],
-        });
-      const b = frame(o as never);
-      shapes.push(b);
-      const kids: Shape[] = [];
-      for (let i = 0, n = 1 + Math.floor(rnd() * 3); i < n; i++) {
-        if (depth < 3 && rnd() < 0.5) kids.push(mk(b, depth + 1));
-        else {
-          const k = rect({
-            name: `r${shapes.length}`,
-            x: 3,
-            y: 3,
-            width: 10 + Math.floor(rnd() * 90),
-            height: 10 + Math.floor(rnd() * 50),
-            parentId: b.id,
-            frameId: b.id,
-            layoutItemHSizing: pick(['fix', 'fill']),
-            layoutItemVSizing: pick(['fix', 'fill']),
-          } as never);
-          shapes.push(k);
-          kids.push(k);
-        }
-      }
-      if (kind === 'grid')
-        (b as unknown as Rec)['layoutGridCells'] = Object.fromEntries(
-          kids.map((k, i) => [`c${i}`, cell(1 + Math.floor(i / 2), 1 + (i % 2), k.id)]),
-        );
-      return b;
+  const f = makeFile();
+  const shapes: Shape[] = [];
+  const mk = (parent: Shape | null, depth: number): Shape => {
+    const kind = pick(['flex', 'grid']);
+    const o: Rec = {
+      ...base,
+      name: `B${shapes.length}`,
+      x: 2 * depth,
+      y: 2 * depth,
+      width: 40 + Math.floor(rnd() * 200),
+      height: 30 + Math.floor(rnd() * 150),
+      layout: kind,
+      layoutGap: { rowGap: Math.floor(rnd() * 10), columnGap: Math.floor(rnd() * 10) },
+      layoutItemHSizing: parent ? pick(['fill', 'fix', 'auto']) : 'fix',
+      layoutItemVSizing: parent ? pick(['fill', 'fix', 'auto']) : 'fix',
+      ...(parent ? { parentId: parent.id, frameId: parent.id } : {}),
     };
-    const root = mk(null, 0);
-    seed(f, f.pageId, shapes);
-    return { f, root, shapes };
+    if (kind === 'flex')
+      Object.assign(o, {
+        layoutFlexDir: pick(['row', 'column']),
+        layoutWrapType: pick(['wrap', 'nowrap']),
+      });
+    else
+      Object.assign(o, {
+        layoutGridDir: 'row',
+        layoutGridColumns: [
+          { type: 'flex', value: 1 },
+          { type: pick(['fixed', 'auto', 'flex']), value: pick([1, 60, 120]) },
+        ],
+        layoutGridRows: [
+          { type: pick(['fixed', 'auto', 'flex']), value: pick([1, 50, 90]) },
+          { type: 'auto', value: 1 },
+        ],
+      });
+    const b = frame(o as never);
+    shapes.push(b);
+    const kids: Shape[] = [];
+    for (let i = 0, n = 1 + Math.floor(rnd() * 3); i < n; i++) {
+      if (depth < 3 && rnd() < 0.5) kids.push(mk(b, depth + 1));
+      else {
+        const k = rect({
+          name: `r${shapes.length}`,
+          x: 3,
+          y: 3,
+          width: 10 + Math.floor(rnd() * 90),
+          height: 10 + Math.floor(rnd() * 50),
+          parentId: b.id,
+          frameId: b.id,
+          layoutItemHSizing: pick(['fix', 'fill']),
+          layoutItemVSizing: pick(['fix', 'fill']),
+        } as never);
+        shapes.push(k);
+        kids.push(k);
+      }
+    }
+    if (kind === 'grid')
+      (b as unknown as Rec)['layoutGridCells'] = Object.fromEntries(
+        kids.map((k, i) => [`c${i}`, cell(1 + Math.floor(i / 2), 1 + (i % 2), k.id)]),
+      );
+    return b;
   };
-  return build();
+  const root = mk(null, 0);
+  seed(f, f.pageId, shapes);
+  return { f, root, shapes };
 }
 
 const PARTS = 4;

@@ -8,20 +8,14 @@
 import { describe, expect, it } from 'vitest';
 import { catalogWithTeamFonts } from '@penpot-tools/penpot-text';
 import type { Change } from '@penpot-tools/penpot-model';
-import { applyChanges } from '../apply/index.ts';
 import { frame, makeFile, objectsOf, seed } from '../testing/index.ts';
 import { text } from '../ops/test-helpers.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import { applied as apply } from '../testing/apply-plan.ts';
 import { planCreateComponent, planInstantiate, planOverride } from './index.ts';
 import { withComponentSync } from './sync.ts';
 
 type Rec = Record<string, any>;
-
-function apply(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  return post;
-}
 
 /** A Badge component (board + BadgeText) and one copy of it. */
 function badge() {

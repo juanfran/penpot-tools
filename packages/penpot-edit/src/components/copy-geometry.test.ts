@@ -38,6 +38,7 @@ import {
 } from './index.ts';
 import { movedShape } from './geometry.ts';
 import { withComponentSync } from './sync.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 type Rec = Record<string, any>;
 
@@ -56,7 +57,7 @@ const flex = (dir: 'row' | 'column', extra: Rec = {}): Rec => ({
 });
 
 function plan(changes: Change[]): WritePlan {
-  return { changes, inverse: [], preconditions: [], diff: [], warnings: [], rootIds: [] };
+  return barePlan(changes);
 }
 
 const set = (pageId: Uuid, id: Uuid, attrs: Rec): Change =>

@@ -6,15 +6,14 @@
  */
 import { liveObjects, shareFile } from '../clone-file.ts';
 import { randomUUID } from 'node:crypto';
-import { validateChanges, type Change, type ShapeType } from '@penpot-tools/penpot-model';
+import { type Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
 import { getTokensStatus } from '../apply/tokens.ts';
 import { deepEqual, ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
 import { diffOf } from '../diff.ts';
-import { PlanContext, PlanError, runLabelled } from '../ops/context.ts';
+import { PlanContext, PlanError, runLabelled, simulateChecked } from '../ops/context.ts';
 import { GeometryEdit } from '../ops/geometry.ts';
 import { captureEntityPrecondition, tokenIndex, type TokenIndex } from '../preconditions.ts';
-import { simulate } from '../simulate.ts';
 import type { NoopOp } from '../noop.ts';
 import type { Precondition, PreconditionKind, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 
@@ -35,16 +34,21 @@ export interface TokenWritePlan extends WritePlan {
   noopOps?: NoopOp[];
 }
 
-/** Change types that only edit the token library. */
-const LIB_CHANGES = new Set([
+/** Change types that edit the token library or which sets / themes are active. */
+const TOKEN_LIBRARY_CHANGES = new Set<string>([
   'set-token',
   'set-token-set',
   'set-token-theme',
   'set-tokens-status',
-  'move-token-set',
-  'set-tokens-source',
   'set-own-tokens-status',
+  'move-token-set',
+  'rename-token-set-group',
+  'set-tokens-source',
 ]);
+
+export function isTokenLibraryChange(change: Change): boolean {
+  return TOKEN_LIBRARY_CHANGES.has(change.type);
+}
 
 export class PlanBuilder {
   readonly work: ReplicaFile;
@@ -76,21 +80,17 @@ export class PlanBuilder {
     const added = this.changes.slice(from);
     const noop =
       added.length === 0 ||
-      (added.every((c) => LIB_CHANGES.has(c.type)) && same(before, libraryState(this.work)));
+      (added.every(isTokenLibraryChange) && same(before, libraryState(this.work)));
     if (!noop) return false;
     // they left the working copy as it was: nothing to undo there
     this.changes.length = from;
     this.noopOps.push({ index, label });
     return true;
   }
-  readonly newId: () => Uuid;
+  readonly newId = () => randomUUID() as Uuid;
 
-  constructor(
-    readonly original: ReplicaFile,
-    opts: { newId?: () => Uuid } = {},
-  ) {
+  constructor(readonly original: ReplicaFile) {
     this.work = shareFile(original);
-    this.newId = opts.newId ?? (() => randomUUID() as Uuid);
   }
 
   /** New tokens in sets that were inactive when created, checked once more at `finish`. */
@@ -228,26 +228,7 @@ export class PlanBuilder {
   finish(): TokenWritePlan {
     const original = this.original;
     const changes = this.changes;
-    const lookup = (id: string) => {
-      for (const pid of original.data.pages) {
-        const s = (original.data.pagesIndex[pid]?.objects as Objects | undefined)?.[id];
-        if (s) return s;
-      }
-      return undefined;
-    };
-    const v = validateChanges(changes, {
-      shapeType: (id) => lookup(id)?.type as ShapeType | undefined,
-      shapeName: (id) => lookup(id)?.name as string | undefined,
-    });
-    if (!v.ok) throw new PlanError(v.errors.map((e) => `invalid change: ${e}`));
-    const sim = simulate(original, changes);
-    if (sim.hazards.length) throw new PlanError(sim.hazards.map((h) => `would lose data: ${h}`));
-    if (sim.structure.length) {
-      throw new PlanError([
-        'internal: the plan would break the layer tree',
-        ...sim.structure.slice(0, 10),
-      ]);
-    }
+    const sim = simulateChecked(original, changes);
     const preconditions: Precondition[] = [
       ...shapeGuards(original, changes),
       ...this.guards.values(),

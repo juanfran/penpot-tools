@@ -24,6 +24,7 @@ import {
   TOKEN_KEYS_OF,
   warnLost,
   withGaps,
+  VECTOR_TYPES,
 } from '../ops/props.ts';
 import { expandSetAliases } from '../ops/set-aliases.ts';
 import { parseTokenColor } from '../tokens/color.ts';
@@ -32,7 +33,7 @@ import { resolveTokens } from '../tokens/resolve.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanBuilder } from './builder.ts';
 import { resetInto } from './sync.ts';
-import { movedShape, resizeWithConstraints, selrectXY } from './geometry.ts';
+import { moveSubtree, resizeWithConstraints, selrectXY } from './geometry.ts';
 import {
   childIds,
   ComponentError,
@@ -59,19 +60,11 @@ import {
 
 import { setSwapRef } from './swap-position.ts';
 
-export { UPDATABLE_ATTRS, attrEqual } from './sync.ts';
-
 // ---------------------------------------------------------------------------
 // planOverride
 // ---------------------------------------------------------------------------
 
 export interface OverrideOptions {
-  /**
-   * Text position data for a changed text (from penpot-text's measurer).
-   * Without it the stale one is cleared and Penpot lays the text out again
-   * when the file is opened.
-   */
-  positionData?: unknown[];
   /**
    * Fonts `fontFamily` may name (Penpot's and the team's uploaded ones,
    * `catalogWithTeamFonts`); Penpot's own catalog without it.
@@ -103,12 +96,6 @@ export function replaceTextKeepingStyle(content: unknown, text: string): Rec {
   return root;
 }
 
-/**
- * Layers `color` recolours: Penpot's plain shapes (an icon's paths, dots,
- * bools). Hidden ones too (they match once shown, as CSS `currentColor`).
- */
-export const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
-
 export interface Recolor {
   hex: string;
   /** < 1 replaces each paint's opacity; 1 keeps it (a 50 % duotone path stays 50 %). */
@@ -120,10 +107,6 @@ export interface Recolor {
    */
   token: string | null;
 }
-
-/** link-matching's wording for a translucent paint it leaves unlinked (`LinkReport` `translucent`). */
-const TRANSLUCENT =
-  "translucent, not linked (a colour token would set the paint's opacity to 100%; a token with that alpha links)";
 
 /**
  * `color` as CSS `currentColor` on an icon: every visible stroke and solid
@@ -198,7 +181,7 @@ export function recolorVectorsInto(
   }
   if (translucent)
     b.warn(
-      `${label}: {${c.token}} not linked to ${translucent} layer(s) with translucent paint: ${TRANSLUCENT}; the colour was used`,
+      `${label}: {${c.token}} not linked to ${translucent} layer(s) with translucent paint (a colour token would set its opacity to 100%; a token with that alpha links); the colour was used`,
     );
   if (unlinked)
     b.warn(
@@ -291,14 +274,12 @@ export function planOverride(
     }
   }
   if ('content' in rest && shape.type === 'text' && !deepEqual(rest['content'], shape['content'])) {
-    // measured for the old style when a text style follows: cleared then
-    if (opts.positionData && !styled) rest['positionData'] = opts.positionData;
-    else if (shape['positionData'] !== undefined) {
+    if (shape['positionData'] !== undefined) {
       rest['positionData'] = null;
       // a text style that moves glyphs says it below
       if (!styled)
         b.warn(
-          `text "${String(shape.name)}": position data cleared; Penpot lays the text out again when the file is opened (pass positionData from penpot-text to avoid it)`,
+          `text "${String(shape.name)}": position data cleared; Penpot lays the text out again when the file is opened`,
         );
     }
   }
@@ -390,17 +371,7 @@ export function planOverride(
     const at = selrectXY(cur);
     const dx = Number(geo['x'] ?? at.x) - at.x;
     const dy = Number(geo['y'] ?? at.y) - at.y;
-    const objects = b.objects(pageId);
-    for (const id of [copyShapeId, ...getChildrenIds(objects, copyShapeId)]) {
-      const s = b.shape(pageId, id)!;
-      const m = movedShape(s, dx, dy);
-      const patch: Rec = {};
-      for (const k of ['selrect', 'points', 'x', 'y', 'content', 'positionData']) {
-        if (m[k] !== undefined && (k !== 'content' || s.type === 'path' || s.type === 'bool'))
-          patch[k] = m[k];
-      }
-      b.setAttrs(pageId, id, patch);
-    }
+    moveSubtree(b, pageId, copyShapeId, dx, dy);
   }
   if (b.changes.length === 0) b.warn('nothing to change: the copy already has those values');
   b.rootIds.push(copyShapeId);
@@ -544,22 +515,16 @@ export function planResetOverrides(
 // Detach
 // ---------------------------------------------------------------------------
 
-const DETACH_ATTRS = [
-  'componentId',
-  'componentFile',
-  'componentRoot',
-  'mainInstance',
-  'remoteSynced',
-  'shapeRef',
-  'touched',
-];
-
-function detachShapeAttrs(b: PlanBuilder, pageId: Uuid, id: Uuid): void {
-  const s = b.shape(pageId, id)!;
-  const patch: Rec = {};
-  for (const k of DETACH_ATTRS) if (s[k] !== undefined && s[k] !== null) patch[k] = null;
-  b.setAttrs(pageId, id, patch);
-}
+/** What a detached layer loses. */
+const DETACH = {
+  componentId: null,
+  componentFile: null,
+  componentRoot: null,
+  mainInstance: null,
+  remoteSynced: null,
+  shapeRef: null,
+  touched: null,
+};
 
 /** Penpot `generate-advance-nesting-level`: nested copy now references one level deeper. */
 function advanceNestingLevel(
@@ -594,7 +559,7 @@ function advanceNestingLevel(
     if (!ref) {
       for (const d of [id, ...getChildrenIds(b.objects(pageId), id)]) {
         detached.add(d);
-        detachShapeAttrs(b, pageId, d);
+        b.setAttrs(pageId, d, DETACH);
       }
       continue;
     }
@@ -605,16 +570,7 @@ function advanceNestingLevel(
     const refSlot = getSwapSlot(ref.shape);
     if (refSlot && !getSwapSlot(s) && id !== headId) touched.add(`${SWAP_SLOT_PREFIX}${refSlot}`);
     // Penpot assocs the union (an empty set when there is nothing), so `touched` is always written.
-    const t = [...touched];
-    const prev = touchedOf(s);
-    if (
-      s.touched === undefined ||
-      s.touched === null ||
-      t.length !== prev.length ||
-      t.some((g) => !prev.includes(g))
-    ) {
-      patch['touched'] = t;
-    }
+    patch['touched'] = [...touched];
     b.setAttrs(pageId, id, patch);
   }
 }
@@ -637,7 +593,7 @@ function detachRec(
       if (main) setSwapRef(b, pageId, id, main.shape.id as Uuid, false);
       else
         for (const d of [id, ...getChildrenIds(b.objects(pageId), id)])
-          detachShapeAttrs(b, pageId, d);
+          b.setAttrs(pageId, d, DETACH);
     } else if (getSwapSlot(s)) {
       b.setAttrs(pageId, id, {
         touched: touchedOf(s).filter((t) => !t.startsWith(SWAP_SLOT_PREFIX)),
@@ -648,7 +604,7 @@ function detachRec(
     return;
   }
   const kids = childIds(s);
-  detachShapeAttrs(b, pageId, id);
+  b.setAttrs(pageId, id, DETACH);
   for (const k of kids) detachRec(b, libs, pageId, k, false, componentRoot, pre);
 }
 

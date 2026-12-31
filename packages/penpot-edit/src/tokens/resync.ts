@@ -14,19 +14,7 @@ import { simulate } from '../simulate.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { propagateInto } from './apply.ts';
 import { tokensSourceId } from './source.ts';
-import { PlanBuilder, shapeGuards } from './plan.ts';
-
-/** Change types that edit the token library or which sets / themes are active. */
-const TOKEN_LIBRARY_CHANGES = new Set<string>([
-  'set-token',
-  'set-token-set',
-  'set-token-theme',
-  'set-tokens-status',
-  'set-own-tokens-status',
-  'move-token-set',
-  'rename-token-set-group',
-  'set-tokens-source',
-]);
+import { isTokenLibraryChange, PlanBuilder, shapeGuards } from './plan.ts';
 
 /** The fields of a `mod-component` that only stamps a component as modified. */
 const COMPONENT_TOUCH = new Set([
@@ -37,10 +25,6 @@ const COMPONENT_TOUCH = new Set([
   'variantId',
   'variantProperties',
 ]);
-
-export function isTokenLibraryChange(change: Change): boolean {
-  return TOKEN_LIBRARY_CHANGES.has(change.type);
-}
 
 export function changesTokenLibrary(changes: readonly Change[]): boolean {
   return changes.some(isTokenLibraryChange);

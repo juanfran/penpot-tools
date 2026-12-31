@@ -106,4 +106,4 @@ export {
 } from './dtcg.ts';
 export { PlanBuilder, PlanError, type TokenWritePlan, type TextToMeasure } from './plan.ts';
 export { writeTokenValue, withStrokeColor, withStrokeWidths, toShadows } from './write.ts';
-export { measureTextChanges, type MeasureTextChangesOptions } from './text-layout.ts';
+export { measureTextChanges } from './text-layout.ts';

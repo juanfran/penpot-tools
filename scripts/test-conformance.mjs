@@ -26,14 +26,12 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   readConformanceEnv,
   frontendInfo,
 } from '../packages/penpot-edit/src/testing/conformance-env.ts';
 import { SUITES } from './lib/conformance-suites.mjs';
-
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { REPO, rpc } from './lib/penpot-instance.mjs';
 
 function parseArgs(argv) {
   const out = {
@@ -62,32 +60,15 @@ function parseArgs(argv) {
 }
 
 async function preflight(cfg) {
-  const res = await fetch(`${cfg.baseUrl}/api/rpc/command/get-profile`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Token ${cfg.token()}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      'x-client': 'penpot-tools/conformance',
-    },
-    body: '{}',
-  });
+  const auth = { token: cfg.token(), raw: true };
+  const res = await rpc(cfg.baseUrl, 'get-profile', {}, auth);
   const body = await res.json().catch(() => ({}));
   if (!res.ok || !body.email) {
     throw new Error(
       `the token is not accepted by ${cfg.baseUrl} (get-profile → HTTP ${res.status})`,
     );
   }
-  const proj = await fetch(`${cfg.baseUrl}/api/rpc/command/get-project`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Token ${cfg.token()}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      'x-client': 'penpot-tools/conformance',
-    },
-    body: JSON.stringify({ id: cfg.projectId }),
-  });
+  const proj = await rpc(cfg.baseUrl, 'get-project', { id: cfg.projectId }, auth);
   if (!proj.ok) {
     throw new Error(
       `project ${cfg.projectId} is not reachable with this token (HTTP ${proj.status})`,

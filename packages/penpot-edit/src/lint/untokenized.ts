@@ -15,6 +15,7 @@
  * under every theme switch; a match in the active theme only is reported
  * without `fix`, naming the themes where it differs.
  */
+import { familyKey } from '@penpot-tools/penpot-text';
 import { parseTokenColor } from '../tokens/color.ts';
 import {
   baseFontSizeOf,
@@ -36,18 +37,11 @@ import { hasLayout, type LintContext, type Rec } from './context.ts';
 import { fillCanRender, strokeDrawn, strokeSideWidths } from './paint.ts';
 import { textLeaves } from './text.ts';
 import { effectiveTokensLib } from '../tokens/source.ts';
+import { STROKE_WIDTH_KEYS } from '../tokens/attributes.ts';
 
 type Index = Map<string, string[]>;
 
-export type Kind =
-  | 'color'
-  | 'radius'
-  | 'spacing'
-  | 'strokeWidth'
-  | 'fontSize'
-  | 'fontFamily'
-  | 'fontWeight'
-  | 'typography';
+export type Kind = 'color' | 'radius' | 'spacing' | 'strokeWidth' | 'fontSize' | 'typography';
 
 /** value key → token names, per kind. */
 type TokenIndex = Record<Kind, Index>;
@@ -72,11 +66,6 @@ export interface TokenIndexes {
 const num = (n: number) => String(Math.round(n * 1000) / 1000);
 const colorKey = (hex: string, opacity: number) =>
   `${hex.toLowerCase()}|${Math.round(opacity * 1000) / 1000}`;
-const familyKey = (f: string) =>
-  f
-    .replace(/^['"]|['"]$/g, '')
-    .trim()
-    .toLowerCase();
 const weightKey = (w: unknown) => String(parseInt(String(w), 10));
 const typoKey = (size: number, family: string, weight: unknown) =>
   `${num(size)}|${familyKey(family)}|${weightKey(weight)}`;
@@ -97,8 +86,6 @@ const KINDS: readonly Kind[] = [
   'spacing',
   'strokeWidth',
   'fontSize',
-  'fontFamily',
-  'fontWeight',
   'typography',
 ];
 
@@ -164,16 +151,6 @@ function indexOf(resolved: Map<string, ResolvedToken>, label: string): ThemeInde
         break;
       case 'font-size':
         if (typeof v === 'number') add('fontSize', num(v), t.name, `${num(v)}px`);
-        break;
-      case 'font-family': {
-        const first = Array.isArray(v) ? v[0] : typeof v === 'string' ? v.split(',')[0] : undefined;
-        if (typeof first !== 'string') break;
-        add('fontFamily', familyKey(first), t.name, first);
-        break;
-      }
-      case 'font-weight':
-        if (typeof v === 'string' || typeof v === 'number')
-          add('fontWeight', weightKey(v), t.name, String(v));
         break;
       case 'typography': {
         const ty = v as ResolvedTypography;
@@ -355,15 +332,13 @@ export function themedHint(themed: readonly string[]): string {
 }
 
 /** `link-matching` `kinds` value for a lint kind (null: it does not link that kind). */
-export const LINK_KIND: Record<Kind, string | null> = {
+export const LINK_KIND: Record<Kind, string> = {
   color: 'color',
   radius: 'radius',
   spacing: 'spacing',
   strokeWidth: 'stroke-width',
   typography: 'typography',
   fontSize: 'font-size',
-  fontFamily: null,
-  fontWeight: null,
 };
 
 /** Report one value. */
@@ -388,7 +363,7 @@ function report(ctx: LintContext, idx: TokenIndexes, site: ValueSite): void {
       {
         attr,
         fix: first,
-        ...(site.whole && pick && LINK_KIND[kind] ? { link: [LINK_KIND[kind]!] } : {}),
+        ...(site.whole && pick ? { link: [LINK_KIND[kind]] } : {}),
       },
     );
     return;
@@ -443,7 +418,7 @@ function solid(paint: Rec | undefined, colorKeyName: string, opacityKey: string)
 const showColor = (c: { hex: string; opacity: number }) =>
   c.opacity >= 1 ? c.hex : `${c.hex} @ ${Math.round(c.opacity * 100)}%`;
 
-export { colorKey, showColor, familyKey, weightKey, num as numKey };
+export { colorKey, showColor, weightKey, num as numKey };
 
 export function checkUntokenized(ctx: LintContext): void {
   if (!hasTokens(ctx)) return;
@@ -576,7 +551,6 @@ function reportArtwork(
   );
 }
 
-const STROKE_SIDES = ['strokeWidthTop', 'strokeWidthRight', 'strokeWidthBottom', 'strokeWidthLeft'];
 const SIDE_NAME: Record<string, string> = {
   strokeWidthTop: 'top',
   strokeWidthRight: 'right',
@@ -672,13 +646,13 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
       // take a token, so linking never adds the borders it does not have
       const sides = strokeSideWidths(stroke);
       const widthOf = (k: string) => sides[k]!;
-      const drawn = STROKE_SIDES.filter((k) => widthOf(k) > 0);
-      const widthToken = ['strokeWidth', ...STROKE_SIDES].some((k) => tokenOf(s, k));
+      const drawn = STROKE_WIDTH_KEYS.filter((k) => widthOf(k) > 0);
+      const widthToken = ['strokeWidth', ...STROKE_WIDTH_KEYS].some((k) => tokenOf(s, k));
       const chromeWidth =
-        chrome && STROKE_SIDES.every((k) => widthOf(k) === VARIANT_STROKE.strokeWidth);
+        chrome && STROKE_WIDTH_KEYS.every((k) => widthOf(k) === VARIANT_STROKE.strokeWidth);
       if (drawn.length && !widthToken && !chromeWidth) {
         const values = [...new Set(drawn.map((k) => num(widthOf(k))))];
-        const all = drawn.length === STROKE_SIDES.length;
+        const all = drawn.length === STROKE_WIDTH_KEYS.length;
         const on = all ? '' : ` on ${drawn.map((k) => SIDE_NAME[k]).join(' + ')}`;
         site({
           attr: 'strokeWidth',

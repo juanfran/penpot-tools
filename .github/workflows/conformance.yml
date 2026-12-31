@@ -2,20 +2,9 @@
 # oldest release we support and the newest one. Too slow for every PR, so only
 # on demand: `gh workflow run conformance.yml --ref <branch>`.
 #
-# Instance: the verify-penpot-design compose file
-# (.claude/skills/verify-penpot-design/scripts/compose.yaml), started and
-# seeded by scripts/penpot-docker.mjs (bot user, access token, test project;
-# exported to the job as PENPOT_BASE_URL / PENPOT_TOKEN (masked) /
-# PENPOT_TEST_PROJECT_ID). Suites: `pnpm test:conformance`.
-#
-# The `components` and `layout` suites compare against Penpot's own editor,
-# driven through the namespaces only a development frontend build exposes.
-# `penpot:docker dev-frontend` compiles one for the image's exact frontend
-# version (shadow-cljs `compile`, ~1 min cold; cached per version) and copies
-# it over the image's JS; `--require-oracle` fails those suites if it is missing.
-# The editor lays out with render-wasm (`?wasm=true`) everywhere but in the
-# `layout, SVG` job: the SVG renderer's CLJS layout (the default for a
-# profile), the engine following it (docs/development.md).
+# How the instance is started and seeded, the development frontend build and
+# the two renderers: docs/development.md and the headers of
+# scripts/penpot-docker.mjs and scripts/test-conformance.mjs.
 #
 # Each version runs in parallel jobs, one Penpot each (~12 min, not 45). A new
 # suite runs in the first one.

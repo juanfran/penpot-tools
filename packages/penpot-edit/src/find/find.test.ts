@@ -414,10 +414,8 @@ describe('findShapes', () => {
     expect(() => findShapes(f, { pageId: uuid() as Uuid, selector: {} })).toThrow(/not found/);
   });
 
-  it('limit: top level only, a positive whole number, capping every page together', () => {
+  it('limit: top level only, a positive whole number', () => {
     const { f, p } = fixture();
-    // across all pages (no pageId) it caps the whole result
-    expect(findShapes(f, { selector: { type: 'text', limit: 2 } }).matches).toHaveLength(2);
     expect(findShapes(f, { pageId: p, selector: { type: 'text', limit: 2 } }).matches).toHaveLength(
       2,
     );

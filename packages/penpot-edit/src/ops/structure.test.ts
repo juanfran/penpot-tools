@@ -150,20 +150,18 @@ describe('reparent', () => {
 
   it('into a flex board: becomes a flex item (the layout pass places it); out of it: layout item data removed', () => {
     const s = scene();
-    const objs = s.f.data.pagesIndex[s.p]!.objects as unknown as Record<
-      string,
-      Record<string, unknown>
-    >;
-    objs[s.b.id]!['layout'] = 'flex';
-    objs[s.inner.id]!['layoutItemHSizing'] = 'fill';
-    objs[s.inner.id]!['layoutItemMargin'] = { m1: 4, m2: 4, m3: 4, m4: 4 };
-    objs[s.inner.id]!['appliedTokens'] = { m1: 'space.s', fill: 'color.bg' };
+    obj(s.f, s.p, s.b.id)['layout'] = 'flex';
+    obj(s.f, s.p, s.inner.id)['layoutItemHSizing'] = 'fill';
+    obj(s.f, s.p, s.inner.id)['layoutItemMargin'] = { m1: 4, m2: 4, m3: 4, m4: 4 };
+    obj(s.f, s.p, s.inner.id)['appliedTokens'] = { m1: 'space.s', fill: 'color.bg' };
     const into = planEdit(s.f, {
       pageId: s.p,
       ops: [{ op: 'reparent', ids: s.r1.id, parent: s.b.id }],
     });
-    roundTrip(s.f, into);
-    expect(into.warnings.join('\n')).not.toMatch(/re-lays/);
+    expect(obj(roundTrip(s.f, into), s.p, s.r1.id)).toMatchObject({
+      parentId: s.b.id,
+      frameId: s.b.id,
+    });
     const out = roundTrip(
       s.f,
       planEdit(s.f, { pageId: s.p, ops: [{ op: 'reparent', ids: s.inner.id, parent: s.a.id }] }),
@@ -240,11 +238,7 @@ describe('delete', () => {
   it('refuses main component instances unless force (then soft-deletes the component)', () => {
     const s = scene();
     const comp = uuid();
-    const objs = s.f.data.pagesIndex[s.p]!.objects as unknown as Record<
-      string,
-      Record<string, unknown>
-    >;
-    Object.assign(objs[s.inner.id]!, {
+    Object.assign(obj(s.f, s.p, s.inner.id), {
       componentId: comp,
       componentFile: s.f.id,
       componentRoot: true,
@@ -273,18 +267,14 @@ describe('delete', () => {
 
   it('inside a copy: hides instead of deleting; interactions to deleted boards are dropped', () => {
     const s = scene();
-    const objs = s.f.data.pagesIndex[s.p]!.objects as unknown as Record<
-      string,
-      Record<string, unknown>
-    >;
-    Object.assign(objs[s.inner.id]!, {
+    Object.assign(obj(s.f, s.p, s.inner.id), {
       componentId: uuid(),
       componentFile: s.f.id,
       componentRoot: true,
       shapeRef: uuid(),
     });
-    Object.assign(objs[s.deep.id]!, { shapeRef: uuid() });
-    objs[s.r1.id]!['interactions'] = [
+    Object.assign(obj(s.f, s.p, s.deep.id), { shapeRef: uuid() });
+    obj(s.f, s.p, s.r1.id)['interactions'] = [
       {
         eventType: 'click',
         actionType: 'navigate',
@@ -373,11 +363,7 @@ describe('duplicate', () => {
   it('a main instance duplicates as a copy of it; a copy keeps its shapeRef', () => {
     const s = scene();
     const comp = uuid();
-    const objs = s.f.data.pagesIndex[s.p]!.objects as unknown as Record<
-      string,
-      Record<string, unknown>
-    >;
-    Object.assign(objs[s.inner.id]!, {
+    Object.assign(obj(s.f, s.p, s.inner.id), {
       componentId: comp,
       componentFile: s.f.id,
       componentRoot: true,
@@ -449,12 +435,8 @@ describe('group / ungroup / wrap-in-board', () => {
 
   it('ungroup a board with flex layout drops the children layout data', () => {
     const s = scene();
-    const objs = s.f.data.pagesIndex[s.p]!.objects as unknown as Record<
-      string,
-      Record<string, unknown>
-    >;
-    objs[s.inner.id]!['layout'] = 'flex';
-    objs[s.deep.id]!['layoutItemHSizing'] = 'fill';
+    obj(s.f, s.p, s.inner.id)['layout'] = 'flex';
+    obj(s.f, s.p, s.deep.id)['layoutItemHSizing'] = 'fill';
     const post = roundTrip(
       s.f,
       planEdit(s.f, { pageId: s.p, ops: [{ op: 'ungroup', ids: s.inner.id }] }),
