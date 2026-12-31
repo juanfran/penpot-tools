@@ -1,3 +1,5 @@
+import { SPECIFICITY_SOURCE } from './specificity';
+
 /**
  * Tags whose content must not become Penpot shapes. Most are `display:none`
  * by user-agent default (`<style>`, `<script>`, `<head>`, ...), but the walker
@@ -267,24 +269,7 @@ export const WALKER_SOURCE = `
   // do the nodes carry their matched rules for the token linker.
   const customProp = /(^|;)\\s*--[^:;]+:[^;]*/g;
   const varRules = rules.some((r) => !notTokenRules.has(r) && (r.style.cssText || '').replace(customProp, '').indexOf('var(') >= 0);
-  function specificity(sel) {
-    const s = sel.replace(/::?[a-zA-Z-]+\\(/g, '(');
-    const ids = (s.match(/#[\\w-]+/g) || []).length;
-    const cls = (s.match(/(\\.[\\w-]+|\\[[^\\]]*\\]|:[\\w-]+)/g) || []).length;
-    const tags = (s.replace(/#[\\w-]+|\\.[\\w-]+|\\[[^\\]]*\\]|:[\\w-]+/g, ' ').match(/[a-zA-Z][\\w-]*/g) || []).length;
-    return ids * 10000 + cls * 100 + tags;
-  }
-  function splitSelectors(text) {
-    const out = []; let depth = 0; let cur = '';
-    for (const ch of text) {
-      if (ch === '(' || ch === '[') depth++;
-      if (ch === ')' || ch === ']') depth--;
-      if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
-      cur += ch;
-    }
-    if (cur.trim()) out.push(cur.trim());
-    return out;
-  }
+  ${SPECIFICITY_SOURCE}
   // The rules matching an element, with their specificity and source order.
   const matchCache = new Map();
   function matchedRules(el) {
