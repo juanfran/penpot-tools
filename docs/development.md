@@ -144,10 +144,24 @@ run).
 The engine's contract with Penpot is pinned by suites that write to a real
 instance and read back what it stored (client, Transit wire, applier, ops,
 concurrency, tokens, legacy attributes, components, text, html-to-penpot,
-markup, Penpot render, geometry).
+markup, Penpot render, geometry, the CLI and the MCP end to end).
 They skip unless `PENPOT_CONFORMANCE=1`; `pnpm test:conformance` sets it,
 runs them one after the other and prints a summary (`--list`, `--only a,b`,
-`--skip a,b`, `--bail`, `--json out.json`).
+`--skip a,b`, `--bail`, `--json out.json`, `--jobs <n>` to run n at a time:
+most start a Chromium, so mind the memory).
+
+The list is [`conformance-suites.mjs`](../scripts/lib/conformance-suites.mjs);
+a unit test fails when a live test file is missing from it. Two suites are
+quick enough for every write change (no editor, about 25 s together):
+
+```bash
+pnpm test:conformance --only api,set-keys
+```
+
+`api` sends the commands nothing else covers (versions, files, projects, teams,
+comments, library links, team fonts) through the MCP's tools, in a team it
+creates and deletes. `set-keys` sends every property of `set` once and undoes
+it; a new key needs a sample there.
 
 All suites read one configuration
 ([`conformance-env.ts`](../packages/penpot-edit/src/testing/conformance-env.ts),
@@ -197,14 +211,37 @@ and version range in
 [`known-diffs.ts`](../packages/penpot-edit/src/testing/known-diffs.ts) with a
 one-line reason: covered diff lines are reported as `known diff` in the
 summary instead of failing, and a listed difference that no longer shows fails
-the run, so the list cannot rot; so does an entry whose case never ran its
-comparison (a renamed case).
+the run, so the list cannot rot (unless it is marked `intermittent`); so does
+an entry whose case never ran its comparison (a renamed case).
 
 They are slow (about 8 min locally), so no PR or push runs them. On demand,
-GitHub runs the whole set, with the development build and `--require-oracle`,
-against Penpot `2.19.5` and `latest`, then the `layout` suite again with
-`PENPOT_ORACLE_RENDERER=svg` (`.github/workflows/conformance.yml`):
+GitHub runs the whole set in parallel jobs, with the development build and
+`--require-oracle`, against Penpot `2.19.5` and the highest released version on
+Docker Hub (named in the run's summary; the run fails if both are the same
+minor), the `layout` suite also with `PENPOT_ORACLE_RENDERER=svg`
+(`.github/workflows/conformance.yml`):
 
 ```bash
 gh workflow run conformance.yml --ref <branch>
 ```
+
+## Daily check of Penpot's source
+
+`.github/workflows/penpot-contract.yml` compares, every day and without running
+Penpot, the parts of its source we depend on (`develop` and the newest tag)
+with [`penpot-contract.snapshot.json`](../scripts/penpot-contract.snapshot.json):
+the commands we call and their parameters, change types, shape schemas,
+validation codes, touched groups, migrations, and the layout, text and render
+files. A difference opens one GitHub issue, or updates the open one. It is a
+hint to look, not a failure of ours: check what changed, run the suites it
+touches, then accept it. An accepted value can carry its reason in the snapshot
+(`{values, why}`): each run prints it, and `--update` keeps it while the value
+is the same.
+
+```bash
+node scripts/penpot-contract.mjs                       # against the snapshot
+node scripts/penpot-contract.mjs 2.20.2 2.21.0-RC1     # between two refs
+node scripts/penpot-contract.mjs --update              # accept today's Penpot
+```
+
+`--repo <dir>` reads a local clone instead of downloading.

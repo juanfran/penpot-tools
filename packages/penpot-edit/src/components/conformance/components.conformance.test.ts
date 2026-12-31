@@ -51,13 +51,8 @@ import {
 import type { Objects, Rec } from '../model.ts';
 import { planEdit } from '../../ops/plan.ts';
 import { PenpotOracle } from './oracle.ts';
-import { failGoneKnownDiffs, unknownDiffs } from './known.ts';
+import { componentKnownDiffs } from './known.ts';
 import { compareComponents, compareTrees, IdMap } from './twins.ts';
-// Main → copy sync cases (same suite: `pnpm test:conformance --only components`).
-import './sync.conformance.ts';
-import './library-sync.conformance.ts';
-import './placement.conformance.ts';
-import './new-ops.conformance.ts';
 import { sweepStale, trackFiles } from './cleanup.ts';
 
 const CONF = conformanceEnv();
@@ -78,6 +73,8 @@ if (enabled && !devBuild) {
     `[components conformance] skipped: ${BASE} serves a release frontend build; the editor oracle needs a development build (devenv).`,
   );
 }
+
+const { failGoneKnownDiffs, unknownDiffs } = componentKnownDiffs('components');
 
 const id = () => randomUUID() as Uuid;
 const u = (x: string) => `P.uuid('${x}')`;
@@ -240,23 +237,10 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
   async function editor(fileId: Uuid, pageId: Uuid, ...events: string[]): Promise<void> {
     const before = await client.getFile(fileId);
     await oracle.open(fileId, pageId);
-    if (fileId === F) {
-      // linked libraries load after workspace-ready
-      for (let i = 0; i < 60; i++) {
-        const ok = await oracle.eval<boolean>(
-          `return P.c.contains_QMARK_(P.c.get(P.state(), P.kw('files')), ${u(L)});`,
-        );
-        if (ok) break;
-        await new Promise((r) => setTimeout(r, 250));
-      }
-    }
     // Opening must not rewrite what we wrote (at most it lays out texts).
     const opened = await client.getFile(fileId);
     expect(changedShapes(before, opened), 'the editor changed shapes on open').toEqual([]);
-    for (const e of events) {
-      await oracle.emit(e);
-      await oracle.waitIdle(600);
-    }
+    for (const e of events) await oracle.emit(e);
     expect(oracle.errors).toEqual([]);
   }
 
@@ -672,7 +656,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       page,
       `${VAR}.combine_as_variants(P.c.vector(${u(ids.get(K['primary']!)!)}, ${u(ids.get(K['secondary']!)!)}), P.map({ trigger: 'test' }))`,
     );
-    await oracle.waitIdle(1500);
     r = await objs(F, page);
     const theirVariant = r.o[ids.get(K['primary']!) as Uuid]!.parentId as Uuid;
     ids.set(K['variant'], theirVariant);
@@ -698,7 +681,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       `${VAR}.update_property_value(${u(ids.get(K['primaryComp']!)!)}, 1, 'Hover')`,
       `${VAR}.add_new_variant(${u(ids.get(K['secondary']!)!)})`,
     );
-    await oracle.waitIdle(1500);
     r = await objs(F, page);
     const ourNew = compOf(r.file, (r.o[K['variant']]!['shapes'] as Uuid[])[0]!)!;
     const theirNew = compOf(r.file, (r.o[theirVariant]!['shapes'] as Uuid[])[0]!)!;
@@ -740,7 +722,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       `${SH}.update_shapes(P.c.vector(${u(tlb!)}), (s) => { const js = P.c.clj__GT_js(P.c.get(s, P.kw('content'))); js.children[0].children[0].children[0].text = 'Buy'; return P.c.assoc(s, P.kw('content'), P.c.js__GT_clj(js, P.kw('keywordize-keys'), true)); })`,
       `${VAR}.variants_switch(P.map({ shapes: P.c.vector(P.c.get(P.objects(), ${u(theirCopy)})), pos: 0, val: 'Secondary' }))`,
     );
-    await oracle.waitIdle(1500);
     r = await objs(F, page);
     const leaf = (
       (r.o[(r.o[p.copyId]!['shapes'] as Uuid[])[1]!]!['content'] as Rec)['children'] as Rec[]
@@ -762,7 +743,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       `${VAR}.rename_variant(${u(ids.get(K['variant']!)!)}, 'Controls / Btn')`,
       `${VAR}.transform_in_variant(${u(ids.get(K['tag']!)!)})`,
     );
-    await oracle.waitIdle(1500);
     const r = await objs(F, page);
     expectSame(r.file, r.o, K['variant']!, ids.get(K['variant']!) as Uuid);
     expectSame(r.file, r.o, K['vcopy']!, ids.get(K['vcopy']!) as Uuid);
@@ -792,7 +772,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       page,
       `${SEL}.duplicate_shapes(P.set([${u(theirSet)}]), P.kw('move-delta?'), true)`,
     );
-    await oracle.waitIdle(1500);
     const r = await objs(F, page);
     const theirDup = Object.values(r.o).find(
       (s) => s['isVariantContainer'] && !known.has(s.id) && s.id !== ourDup,
@@ -839,13 +818,11 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       page,
       `${SEL}.duplicate_shapes(P.set([${u(theirSet)}]), P.kw('move-delta?'), true)`,
     );
-    await oracle.waitIdle(1500);
     const dupd = await objs(F, page);
     const theirDup = Object.values(dupd.o).find(
       (s) => s['isVariantContainer'] && !known.has(s.id) && s.id !== ourDup,
     )!.id as Uuid;
     await editor(F, page, `${VAR}.rename_variant(${u(theirDup)}, ${JSON.stringify(name)})`);
-    await oracle.waitIdle(1500);
     const r = await objs(F, page);
     expect(r.o[ourDup]!['name']).toBe(name);
     expect(r.o[theirDup]!['name']).toBe(name);
