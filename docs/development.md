@@ -234,7 +234,9 @@ the commands we call and their parameters, change types, shape schemas,
 validation codes, touched groups, migrations, and the layout, text and render
 files. A difference opens one GitHub issue, or updates the open one. It is a
 hint to look, not a failure of ours: check what changed, run the suites it
-touches, then accept it.
+touches, then accept it. An accepted value can carry its reason in the snapshot
+(`{values, why}`): each run prints it, and `--update` keeps it while the value
+is the same.
 
 ```bash
 node scripts/penpot-contract.mjs                       # against the snapshot

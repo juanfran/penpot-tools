@@ -1,5 +1,6 @@
 // Reads what penpot-tools depends on from Penpot's Clojure source, and
 // compares two of those readings. Used by scripts/penpot-contract.mjs.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -148,10 +149,15 @@ export function readContract({ files, read }) {
     for (const file of paths)
       if (watched.some((w) => file === w || file.startsWith(`${w}/`) || file === `${w}.rs`))
         out[`file (${topic}) ${file}`] = files.get(file);
+  if (!Object.keys(out).some((key) => key.startsWith('command ')))
+    throw new Error(`no commands found in ${COMMANDS}: did Penpot move them?`);
   return out;
 }
 
-/** The Penpot commands our code names: every literal that is the name of one. */
+/**
+ * The Penpot commands our code names: every literal that is the name of one in
+ * any of `contracts`. Give the snapshot's too, or one gone from Penpot is missed.
+ */
 export function usedCommands(repo, contracts) {
   const known = new Set(
     contracts
@@ -197,12 +203,15 @@ export function wordDiff(before, after) {
   return { removed: removed.join(' '), added: added.join(' ') };
 }
 
-/** What a contract has that is not `accepted` (name → texts, null = absent). */
+/** The texts of a snapshot entry: a list, or `{values, why}` when it is known on purpose. */
+export const acceptedValues = (entry) => (Array.isArray(entry) ? entry : (entry?.values ?? [null]));
+
+/** What a contract has that is not `accepted` (name → snapshot entry, null = absent). */
 export function diffContracts(accepted, contract, used) {
   const out = [];
   for (const key of [...new Set([...Object.keys(accepted), ...Object.keys(contract)])].sort()) {
     if (key.startsWith('command ') && !used.has(key.slice(8))) continue;
-    const before = accepted[key] ?? [null];
+    const before = acceptedValues(accepted[key]);
     const after = contract[key] ?? null;
     if (!before.includes(after)) out.push({ key, before: before[0], after });
   }
@@ -212,8 +221,13 @@ export function diffContracts(accepted, contract, used) {
 const MAX_WORDS = 400;
 
 function describe({ key, before, after }) {
-  const code = (text) =>
-    `\`${text.replaceAll('`', "'").slice(0, MAX_WORDS)}${text.length > MAX_WORDS ? '…' : ''}\``;
+  const code = (text) => {
+    const shown = `\`${text.replaceAll('`', "'").slice(0, MAX_WORDS)}\``;
+    if (text.length <= MAX_WORDS) return shown;
+    // the hash makes a further change of the part left out show
+    const hash = createHash('sha1').update(text).digest('hex').slice(0, 8);
+    return `${shown}… (${text.length} characters, ${hash})`;
+  };
   if (after === null) return `- **${key}**: gone`;
   if (before === null) return `- **${key}**: new`;
   if (key.startsWith('file ')) return `- ${key.slice(5)}`;
@@ -253,14 +267,23 @@ export function renderReport(diffs, { since }) {
     .slice(0, 60_000);
 }
 
-/** One issue at a time: what to do with the `last` one given today's report. */
+/** Each `- **name**` line of a report with the lines under it. */
+const entries = (body) => body.match(/^- \*\*.*(?:\n {2}- .*)*/gm) ?? [];
+
+/**
+ * One issue at a time: what to do with the `last` one given today's report.
+ * `closedByBot`: this check closed it, so the same differences are back; a
+ * person who closes it has seen them.
+ */
 export function issueAction(last, body) {
   const open = last?.state === 'OPEN';
   if (!body) return { type: open ? 'close' : 'nothing' };
-  if (last?.body.replaceAll('\r\n', '\n').trim() === body.trim()) return { type: 'nothing' };
+  const before = last?.body.replaceAll('\r\n', '\n').trim();
+  if (before === body.trim() && !last.closedByBot) return { type: 'nothing' };
   if (!open) return { type: 'create' };
   // Editing an issue notifies nobody: say what is new, except files that change every week.
-  const news = body.split('\n').filter((l) => l.startsWith('- **') && !last.body.includes(l));
+  const known = new Set(entries(before));
+  const news = entries(body).filter((entry) => !known.has(entry));
   return { type: 'update', comment: news.length ? `New:\n\n${news.join('\n')}` : undefined };
 }
 

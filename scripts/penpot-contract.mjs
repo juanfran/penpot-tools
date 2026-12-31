@@ -14,8 +14,9 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import {
+  acceptedValues,
   diffContracts,
   issueAction,
   newestTag,
@@ -92,6 +93,9 @@ function reportIssue(body) {
       'number,state,body',
     ),
   );
+  if (last?.state === 'CLOSED')
+    last.closedByBot =
+      JSON.parse(gh('api', `repos/{owner}/{repo}/issues/${last.number}`)).closed_by?.type === 'Bot';
   const action = issueAction(last, body);
   console.log(`issue: ${action.type}${last ? ` (#${last.number})` : ''}`);
   if (action.type === 'create')
@@ -123,10 +127,16 @@ try {
   const refName = (ref) => (args.repo && ref === 'develop' ? 'origin/develop' : ref);
   const contracts = refs.map((ref) => readContract(source(dir, refName(ref))));
 
+  const snapshot = JSON.parse(fs.readFileSync(SNAPSHOT, 'utf8'));
+
   if (args.update) {
     const accepted = {};
-    for (const key of [...new Set(contracts.flatMap(Object.keys))].sort())
-      accepted[key] = [...new Set(contracts.map((c) => c[key] ?? null))];
+    for (const key of [...new Set(contracts.flatMap(Object.keys))].sort()) {
+      const values = [...new Set(contracts.map((c) => c[key] ?? null))];
+      const last = snapshot.accepted[key];
+      const same = last?.why && isDeepStrictEqual(acceptedValues(last), values);
+      accepted[key] = same ? last : values;
+    }
     const commit = git(dir, 'rev-parse', refName('develop')).trim();
     fs.writeFileSync(
       SNAPSHOT,
@@ -134,7 +144,7 @@ try {
     );
     console.log(`snapshot: develop ${commit.slice(0, 10)} and ${refs[1]}`);
   } else {
-    const used = usedCommands(REPO, contracts);
+    const used = usedCommands(REPO, [...contracts, snapshot.accepted]);
     let report;
     if (positionals.length) {
       const accepted = Object.fromEntries(
@@ -144,7 +154,8 @@ try {
         since: refs[0],
       });
     } else {
-      const snapshot = JSON.parse(fs.readFileSync(SNAPSHOT, 'utf8'));
+      for (const [key, { why }] of Object.entries(snapshot.accepted))
+        if (why) console.log(`known on purpose: ${key}: ${why}`);
       report = renderReport(
         refs.map((ref, i) => [ref, diffContracts(snapshot.accepted, contracts[i], used)]),
         { since: snapshot.develop },

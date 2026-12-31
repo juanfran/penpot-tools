@@ -9,6 +9,7 @@ import {
   usedCommands,
 } from './lib/penpot-contract.mjs';
 
+const REPO = path.resolve(import.meta.dirname, '..');
 const COMMON = 'common/src/app/common/';
 const UPDATE = 'backend/src/app/rpc/commands/files_update.clj';
 
@@ -68,12 +69,30 @@ describe('penpot contract', () => {
     expect(renderReport([['develop', []]], { since: '1.0.0' })).toBe('');
   });
 
+  it('reports a command we call that is gone from every ref, known from the snapshot', () => {
+    const { 'command update-file': _, ...gone } = penpot(V1);
+    const used = usedCommands(REPO, [gone, accepted]);
+    const diff = diffContracts(accepted, gone, used);
+    expect(renderReport([['develop', diff]], { since: '1.0.0' })).toContain(
+      '- **command update-file**: gone',
+    );
+  });
+
+  it('refuses a ref in which it finds no commands', () => {
+    expect(() => penpot({ ...V1, [UPDATE]: '' })).toThrow('no commands found');
+  });
+
+  it('accepts a value known on purpose, and only that one', () => {
+    const known = { 'command update-file': { values: ['no parameters'], why: 'retired' } };
+    const used = new Set(['update-file']);
+    const diff = (value) => diffContracts(known, { 'command update-file': value }, used);
+    expect(diff('no parameters')).toEqual([]);
+    expect(diff('[:map]')).toMatchObject([{ before: 'no parameters', after: '[:map]' }]);
+  });
+
   it('finds the commands our code calls', () => {
     const contract = { 'command update-file': '', 'command get-teams': '', 'command no-such': '' };
-    expect([...usedCommands(path.resolve(import.meta.dirname, '..'), [contract])].sort()).toEqual([
-      'get-teams',
-      'update-file',
-    ]);
+    expect([...usedCommands(REPO, [contract])].sort()).toEqual(['get-teams', 'update-file']);
   });
 
   it('keeps one issue', () => {
@@ -86,8 +105,23 @@ describe('penpot contract', () => {
       type: 'update',
       comment: 'New:\n\n- **b**: gone',
     });
+    const closed = { ...open, state: 'CLOSED', closedByBot: true };
+    expect(issueAction(closed, '- **a**: gone')).toEqual({ type: 'create' });
     expect(issueAction(open, '')).toEqual({ type: 'close' });
     expect(issueAction(undefined, '')).toEqual({ type: 'nothing' });
+  });
+
+  it('comments a further change of something already listed', () => {
+    const report = (after) =>
+      renderReport([['develop', [{ key: 'schema x', before: ':a', after }]]], { since: '1.0.0' });
+    const last = { state: 'OPEN', body: report(':a :b').replaceAll('\n', '\r\n') };
+    expect(issueAction(last, report(':a :b :c')).comment).toBe(
+      'New:\n\n- **schema x**\n  - added `:b :c`',
+    );
+    const long = ':b '.repeat(200);
+    expect(
+      issueAction({ ...last, body: report(`:a ${long}:c`) }, report(`:a ${long}:d`)).comment,
+    ).toContain('**schema x**');
   });
 
   it('takes the highest version, not the last one tagged', () => {

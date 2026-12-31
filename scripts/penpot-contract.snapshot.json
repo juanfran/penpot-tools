@@ -441,9 +441,12 @@
   "command update-comment-thread-status": [
    "[:map {:title \"update-comment-thread-status\"} [:id ::sm/uuid] [:share-id {:optional true} [:maybe ::sm/uuid]]]"
   ],
-  "command update-file": [
-   "no parameters"
-  ],
+  "command update-file": {
+   "values": [
+    "no parameters"
+   ],
+   "why": "Penpot 2.21 retired it and refuses every call; penpot-edit sends update-file-v2 there (PR #17) and this one only to older versions"
+  },
   "command update-file-library-sync-status": [
    "[:map {:title \"update-file-library-sync-status\"} [:file-id ::sm/uuid] [:library-id ::sm/uuid]]"
   ],
