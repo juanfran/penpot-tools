@@ -7,7 +7,8 @@
  *   missing (counted on the whole plan, however they go: a delete, a group
  *   then a delete of it, a reparent into a deleted board, flatten, ungroup,
  *   a swap) needs `confirm: true` on one of its ops. A copy's content that a
- *   swap / switch-variant replaces is not counted (the copy stays). A dry
+ *   swap / switch-variant replaces is not counted (the copy stays), nor a drawing
+ *   of up to that many layers that `replace` puts a copy in place of. A dry
  *   run says what it would need instead.
  */
 import { ROOT_ID, type DiffEntry } from '@penpot-tools/penpot-edit';
@@ -102,6 +103,7 @@ export function removalCheck(
         'flatten',
         'ungroup',
         'swap',
+        'replace',
         'switch-variant',
         'detach',
         'reparent',

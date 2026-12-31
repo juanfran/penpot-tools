@@ -60,6 +60,7 @@ import {
   inAnyComponent,
   inCopy,
   isInstanceHead,
+  isMainInstance,
   isSwapMark,
   isSwapped,
   libraryMap,
@@ -121,7 +122,9 @@ export function swapInto(
 ): Uuid {
   const { pageId, objects: pre, shape } = locateShape(b.scratch, copyHeadId);
   if (!inCopy(shape) || !isInstanceHead(shape)) {
-    throw new ComponentError(`"${String(shape.name)}" is not the root of a component copy`);
+    throw new ComponentError(
+      `"${String(shape.name)}" is not the root of a component copy${inCopy(shape) || isMainInstance(shape) ? '' : ' (a drawn layer: use replace)'}`,
+    );
   }
   const libId = opts.libraryFileId ?? (shape.componentFile as Uuid);
   const lib = libs.get(libId);

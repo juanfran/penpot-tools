@@ -38,6 +38,11 @@ export {
   type OverrideOptions,
 } from './overrides.ts';
 export { planSwap, type SwapOptions } from './swap.ts';
+export {
+  planReplaceWithCopy,
+  type ReplaceWithCopyOptions,
+  type ReplaceWithCopyPlan,
+} from './replace.ts';
 export { UPDATABLE_ATTRS } from './sync.ts';
 export { planUpdateLibraryMain, planUpdateMain, type UpdateLibraryMainPlan } from './sync.ts';
 export {

@@ -205,6 +205,7 @@ const COMPONENTS = {
   'update-main': { fields: shapes, target: SHAPES },
   detach: { fields: { ...shapes, layer: str }, target: SHAPES },
   swap: { fields: { ...shapes, layer: str, ...component, keepOverrides: bool }, target: SHAPES },
+  replace: { fields: { ...shapes, ...component, keepSize: bool }, target: SHAPES },
   'switch-variant': {
     fields: { ...shapes, layer: str, ...propRef, value: req(str) },
     target: SHAPES,

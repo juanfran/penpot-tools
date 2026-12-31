@@ -250,9 +250,9 @@ export function registerFilesTool(server: McpServer): void {
         compare: z
           .string()
           .optional()
-          .describe('versionsOf file id or link required. Version id or exact label vs now'),
-        with: z.string().optional().describe('Target version id or exact label'),
-        pageId: z.string().optional().describe('Compare one page'),
+          .describe('With versionsOf: version (id or label) against now or `with`'),
+        with: z.string().optional(),
+        pageId: z.string().optional(),
         trashOf: z.string().optional(),
       },
       annotations: READ_ANNOTATIONS,
