@@ -191,21 +191,13 @@ function relativeMinMax(
 export function layoutItemFromComputed(
   parentStyle: PickedComputedStyle,
   childStyle: PickedComputedStyle,
-  child?: Pick<MeasuredNode, 'authored' | 'inlineStyle'>,
+  child?: Pick<MeasuredNode, 'authored'>,
   opts: LayoutItemOptions = {},
 ): LayoutItemFields {
   const out: LayoutItemFields = {};
   const authored = child?.authored ?? {};
-  const inlineW = /(?:^|;)\s*width\s*:/i.test(child?.inlineStyle ?? '');
-  const inlineH = /(?:^|;)\s*height\s*:/i.test(child?.inlineStyle ?? '');
-  // Fixtures without `authored`: fall back to the computed px value (the old rule).
-  const hasAuthored = child?.authored !== undefined;
-  const fixedW = hasAuthored
-    ? isFixedLength(authored['width'])
-    : inlineW || parsePx(childStyle.width) !== null;
-  const fixedH = hasAuthored
-    ? isFixedLength(authored['height'])
-    : inlineH || parsePx(childStyle.height) !== null;
+  const fixedW = isFixedLength(authored['width']);
+  const fixedH = isFixedLength(authored['height']);
 
   const kind = opts.childKind ?? 'frame';
   const leaf = kind === 'leaf';
@@ -213,7 +205,7 @@ export function layoutItemFromComputed(
     childStyle.alignSelf && childStyle.alignSelf !== 'auto' ? childStyle.alignSelf : '';
   const crossAlign = alignSelf || parentStyle.alignItems || 'normal';
   // CSS stretches only a box whose cross size is `auto` (not `fit-content`…).
-  const content = (k: string) => hasAuthored && isContentLength(authored[k]);
+  const content = (k: string) => isContentLength(authored[k]);
   const crossStretch = crossAlign === 'stretch' || crossAlign === 'normal';
 
   let h: LayoutItemSizing;
@@ -231,7 +223,7 @@ export function layoutItemFromComputed(
     v = vStretch ? 'fill' : fixedH || leaf ? 'fix' : 'auto';
   } else {
     const grow = parseNumber(childStyle.flexGrow) ?? 0;
-    const basisFixed = hasAuthored ? isFixedLength(authored['flex-basis']) : false;
+    const basisFixed = isFixedLength(authored['flex-basis']);
     const row = isRow(parentStyle);
     const mainFixed = (row ? fixedW : fixedH) || basisFixed;
     const crossFixed = row ? fixedH : fixedW;
@@ -248,12 +240,10 @@ export function layoutItemFromComputed(
     v = row ? cross : main;
   }
   // `%` / `stretch` lengths (computed to px, so `fixedW`/`fixedH` miss them).
-  if (hasAuthored) {
-    const rel = (k: string, cur: LayoutItemSizing): LayoutItemSizing =>
-      relativeLength(authored[k]) === null || cur === 'fill' ? cur : lengthSizing(authored[k])!;
-    h = rel('width', h);
-    v = rel('height', v);
-  }
+  const rel = (k: string, cur: LayoutItemSizing): LayoutItemSizing =>
+    relativeLength(authored[k]) === null || cur === 'fill' ? cur : lengthSizing(authored[k])!;
+  h = rel('width', h);
+  v = rel('height', v);
   if (childStyle.position === 'absolute' || childStyle.position === 'fixed') {
     // Out of the flow: nothing stretches or grows it.
     h = 'fix';
@@ -270,7 +260,7 @@ export function layoutItemFromComputed(
     if (v === 'auto') v = 'fix';
   }
   const lim = (prop: string, computed: string | undefined): number | undefined => {
-    if (hasAuthored && !isFixedLength(authored[prop])) return undefined;
+    if (!isFixedLength(authored[prop])) return undefined;
     const n = parsePx(computed ?? '');
     return n !== null && n > 0 ? n : undefined;
   };
@@ -293,13 +283,11 @@ export function layoutItemFromComputed(
   if (maxW !== undefined) out.layoutItemMaxW = maxW;
   if (minH !== undefined) out.layoutItemMinH = minH;
   if (maxH !== undefined) out.layoutItemMaxH = maxH;
-  if (hasAuthored) {
-    const row = isRow(parentStyle);
-    relativeMinMax(out, authored, childStyle, opts, {
-      h: !!opts.grid || !row,
-      v: !!opts.grid || row,
-    });
-  }
+  const parentRow = isRow(parentStyle);
+  relativeMinMax(out, authored, childStyle, opts, {
+    h: !!opts.grid || !parentRow,
+    v: !!opts.grid || parentRow,
+  });
 
   const extra = opts.extraMargin ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const m = {

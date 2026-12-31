@@ -51,11 +51,8 @@ function firstFamilyFromValue(value: string): string | null {
 
 /**
  * Extract the first non-generic family from every `font-family` declaration
- * found in inline `style="..."` (or `'...'`) attributes. Iterating
- * style-attribute by style-attribute keeps the parser robust against
- * arbitrary HTML — the previous shape-of-regex tripped over quoted family
- * names because the quote characters were also used as the attribute
- * delimiter.
+ * found in inline `style="..."` (or `'...'`) attributes. One attribute at a
+ * time: quoted family names use the quotes that delimit attributes.
  */
 export function detectFontFamilies(html: string): string[] {
   const seen = new Set<string>();
@@ -104,19 +101,15 @@ export function buildGoogleFontsUrl(families: readonly string[]): string {
 }
 
 /**
- * Default UA — Google Fonts serves a stub CSS without `@font-face` if the
+ * UA — Google Fonts serves a stub CSS without `@font-face` if the
  * caller's UA looks too old; pretending to be a recent Chrome unlocks the
  * woff2 URLs every browser actually wants.
  */
-const DEFAULT_UA =
+const USER_AGENT =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
 export interface FetchOptions {
   fetch?: typeof globalThis.fetch;
-  /** Abort the fetch after this many ms. Default 5000. */
-  timeoutMs?: number;
-  /** Override the User-Agent header (test hook). */
-  userAgent?: string;
 }
 
 export async function fetchGoogleFontsCss(
@@ -125,22 +118,16 @@ export async function fetchGoogleFontsCss(
 ): Promise<string> {
   if (families.length === 0) return '';
   const fetchFn = opts.fetch ?? globalThis.fetch;
-  const timeoutMs = opts.timeoutMs ?? 5000;
-  const ua = opts.userAgent ?? DEFAULT_UA;
   const url = buildGoogleFontsUrl(families);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetchFn(url, {
-      headers: { 'User-Agent': ua },
-      signal: controller.signal,
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return '';
     return await res.text();
   } catch {
     return '';
-  } finally {
-    clearTimeout(timer);
   }
 }
 

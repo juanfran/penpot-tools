@@ -111,7 +111,7 @@ export function typographyRefsInHtml(html: string): string[] {
   return attrValuesInHtml(html, 'data-typography');
 }
 
-const cssString = (s: string) =>
+export const cssString = (s: string) =>
   `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\a ')}"`;
 
 const finite = (v: unknown): number | null => {

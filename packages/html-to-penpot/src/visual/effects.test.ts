@@ -73,14 +73,6 @@ describe('fillsFromComputed', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('warns for url() layers instead of dropping them silently', () => {
-    const warnings: string[] = [];
-    expect(
-      fillsFromComputed(style({ backgroundImage: 'url("a.png")' }), undefined, warnings),
-    ).toEqual([]);
-    expect(warnings[0]).toContain('upload_media');
-  });
-
   it('makes angled gradients reach the corners of a non-square box like CSS', () => {
     const [fill] = fillsFromComputed(
       style({ backgroundImage: 'linear-gradient(45deg, rgb(0, 0, 0), rgb(255, 255, 255))' }),

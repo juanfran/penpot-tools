@@ -7,7 +7,7 @@ import { applyChanges, planEdit, type Change } from '@penpot-tools/penpot-edit';
 import { MarkupError, planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
-import { cardFile, sameSizeText } from './helpers.ts';
+import { cardFile, patchPage, sameSizeText } from './helpers.ts';
 
 type Add = Change & { id: string; obj: Record<string, unknown>; parentId: string };
 
@@ -19,13 +19,7 @@ async function withIcon() {
   const { file, ids } = cardFile();
   const base = await toEditableMarkup(file, [], { pageId: file.pageId });
   const anchor = new RegExp(`(<div data-id="${ids.c}"[^\\n]*)`);
-  const plan = await planMarkupPatch({
-    file,
-    pageId: file.pageId,
-    target: 'page',
-    markup: base.replace(anchor, `$1\n${SVG}`),
-    measureText: sameSizeText,
-  });
+  const plan = await patchPage(file, base.replace(anchor, `$1\n${SVG}`));
   applyChanges(file, plan.changes);
   const icon = (plan.changes.find(
     (c) => c.type === 'add-obj' && (c as Add).obj['name'] === 'Bell icon',
@@ -53,13 +47,7 @@ describe('markup read before a write of its own', () => {
     // the old markup, with one real edit (a colour), is accepted: only the colour is written
     const edited = read.replace(/background-color:#ff0000/, 'background-color:#00ff00');
     expect(edited).not.toBe(read);
-    const plan = await planMarkupPatch({
-      file,
-      pageId: file.pageId,
-      target: 'page',
-      markup: edited,
-      measureText: sameSizeText,
-    });
+    const plan = await patchPage(file, edited);
     // the icon's board and its path follow the card back like every layer
     // (the stale markup's position), but the drawing is not an edit: no paint written
     const opsOf = (id: string) =>
@@ -80,13 +68,7 @@ describe('markup read before a write of its own', () => {
     const read = await toEditableMarkup(file, [], { pageId: file.pageId });
     const edited = read.replace(/stroke="#00aa00"/, 'stroke="#ff0000"');
     expect(edited).not.toBe(read);
-    const plan = await planMarkupPatch({
-      file,
-      pageId: file.pageId,
-      target: 'page',
-      markup: edited,
-      measureText: sameSizeText,
-    });
+    const plan = await patchPage(file, edited);
     expect(plan.changes.map((c) => [c.type, (c as Add).id])).toEqual([['mod-obj', glyph]]);
   });
 
@@ -127,13 +109,7 @@ describe('new layout boards', () => {
     const read = await toEditableMarkup(file, [], { pageId: file.pageId });
     const anchor = new RegExp(`(<div data-id="${ids.c}"[^\\n]*)`);
     const row = '<div data-name="Actions" style="display:flex;flex-direction:row;gap:8px"></div>';
-    const plan = await planMarkupPatch({
-      file,
-      pageId: file.pageId,
-      target: 'page',
-      markup: read.replace(anchor, `$1\n${row}`),
-      measureText: sameSizeText,
-    });
+    const plan = await patchPage(file, read.replace(anchor, `$1\n${row}`));
     const add = plan.changes.find(
       (c) => c.type === 'add-obj' && (c as Add).obj['name'] === 'Actions',
     ) as Add;
@@ -151,16 +127,13 @@ describe('new layout boards', () => {
     applyChanges(file, plan.changes);
     const again = await toEditableMarkup(file, [], { pageId: file.pageId });
     const tag = new RegExp(`(<div data-id="${add.id}"[^>]*>)`);
-    const plan2 = await planMarkupPatch({
+    const plan2 = await patchPage(
       file,
-      pageId: file.pageId,
-      target: 'page',
-      markup: again.replace(
+      again.replace(
         tag,
         '$1<div data-name="Dot" style="width:10px;height:10px;background-color:#000000"></div>',
       ),
-      measureText: sameSizeText,
-    });
+    );
     const dot = plan2.changes.find(
       (c) => c.type === 'add-obj' && (c as Add).obj['name'] === 'Dot',
     ) as Add;
@@ -172,16 +145,13 @@ describe('new layout boards', () => {
     const { file, ids } = cardFile();
     const read = await toEditableMarkup(file, [], { pageId: file.pageId });
     const anchor = new RegExp(`(<div data-id="${ids.c}"[^\\n]*)`);
-    const err = await planMarkupPatch({
+    const err = await patchPage(
       file,
-      pageId: file.pageId,
-      target: 'page',
-      markup: read.replace(
+      read.replace(
         anchor,
         '$1\n<div data-name="Cells" style="display:grid;width:100px;height:40px"></div>',
       ),
-      measureText: sameSizeText,
-    }).catch((e: unknown) => e);
+    ).catch((e: unknown) => e);
     const issues = (err as MarkupError).issues.join('\n');
     expect(issues).toMatch(/"Cells" \(frame, new\)/);
     expect(issues).not.toMatch(/only boards/);
@@ -193,16 +163,13 @@ describe('new flex children', () => {
     const { file, ids } = cardFile();
     const read = await toEditableMarkup(file, [], { pageId: file.pageId });
     const anchor = new RegExp(`(<div data-id="${ids.c}"[^\\n]*)`);
-    const plan = await planMarkupPatch({
+    const plan = await patchPage(
       file,
-      pageId: file.pageId,
-      target: 'page',
-      markup: read.replace(
+      read.replace(
         anchor,
         '$1\n<div data-name="Bar" style="height:6px;align-self:stretch;background-color:#000000"></div>',
       ),
-      measureText: sameSizeText,
-    });
+    );
     const add = plan.changes.find(
       (c) => c.type === 'add-obj' && (c as Add).obj['name'] === 'Bar',
     ) as Add;

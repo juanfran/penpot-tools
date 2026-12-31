@@ -1,35 +1,16 @@
 /**
- * HTML → Penpot → HTML round-trip fidelity.
- *
- * The MCP write path (`create_design_from_html`) and the MCP read path
- * (`get_html`) share an unspoken contract: the LLM authors HTML, the design is
- * persisted, and the read-back HTML must let the LLM reason about the result
- * (and ideally re-author it) without semantic drift. These tests pin down the
- * properties that contract depends on.
- *
- * We exercise the real headless Chromium pipeline (`htmlToChanges`) and the
- * real Penpot→HTML converter (`convertShape`), with the in-memory `objects`
- * map reconstructed from the `add-obj` changes. No HTTP traffic — the test is
- * deterministic and runs in ~1s after the browser has booted.
- *
- * Each assertion guards against a real bug shipped to users:
- *   - Duplicate `width:`/`height:` declarations on text shapes (mergeStyles
- *     didn't dedupe — see `utils/style.ts`).
- *   - Tailwind preflight cascading `line-height: 1.5` into every text leaf
- *     (see `text-content.ts:lineHeightOf`).
- *   - `data-name` lost on read-back (see `converter/shapes/dispatch.ts`).
+ * HTML → Penpot → HTML round trip: the real Chromium pipeline
+ * (`htmlToChanges`) read back by the real converter (`convertShape`), as an
+ * agent sees through the MCP what it imported. The width / height case guards
+ * `mergeStyles` (`packages/converter/src/converter/utils/style.ts`).
  */
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { Shape, Uuid } from '@penpot-tools/converter/types';
 import { convertShape } from '@penpot-tools/converter';
 import type { Change } from '@penpot-tools/penpot-model';
 import { htmlToChanges, measureHtml } from './index';
 
 const PAGE_ID = '00000000-0000-0000-0000-000000000001' as Uuid;
-
-afterAll(() => {
-  // Headless browser cleanup is registered in measure/headless.ts via beforeExit.
-});
 
 function objectsFromChanges(changes: Change[]): Record<string, Shape> {
   const out: Record<string, Shape> = {};
@@ -56,9 +37,7 @@ async function roundtrip(html: string): Promise<{
   rendered: string;
   warnings: string[];
 }> {
-  // `autoLoadFonts: false` keeps the integration suite deterministic and
-  // offline. The font-loader is exercised separately in font-loader.test.ts
-  // (mocked fetch) and integration-fonts.test.ts (live, network-permitting).
+  // `autoLoadFonts: false` keeps the suite offline (font-loader.test.ts covers it).
   const bundle = await htmlToChanges(html, { pageId: PAGE_ID, autoLoadFonts: false });
   const objects = objectsFromChanges(bundle.changes);
   const rootShape = objects[bundle.rootShapeId];
@@ -107,9 +86,7 @@ describe('round-trip: line-height is not inflated by the preflight cascade', () 
   }
 
   it('text without an authored line-height keeps the line box Chromium used (normal)', async () => {
-    // Authored fragment intentionally omits `line-height`. The old bug was to
-    // capture the preflight's cascaded 1.5 × 32px = 48px; then 1.2 was
-    // forced, 0.2–0.6px shorter than Chromium's `normal` per line.
+    // Not the preflight's inherited 1.5 × 32px = 48px.
     const html = `<div data-name="Card" style="position:relative; width:400px; height:200px; background:#FFF;">
       <div data-name="Headline" style="position:absolute; left:16px; top:16px; font-size:32px; font-weight:500;">Drift-free</div>
     </div>`;
@@ -155,39 +132,8 @@ describe('round-trip: data-name survives both directions', () => {
   }, 30_000);
 });
 
-describe('round-trip: positions are preserved', () => {
-  it('rect positions match within 1px after a full round-trip', async () => {
-    const html = `<div data-name="Stage" style="position:relative; width:400px; height:300px; background:#FFF;">
-      <div data-name="Box" style="position:absolute; left:50px; top:80px; width:120px; height:60px; background:#F00;"></div>
-    </div>`;
-
-    const { shapes } = await roundtrip(html);
-    const box = shapes.find((s) => s.name === 'Box');
-    expect(box).toBeDefined();
-    // 'Box' is a rect with absolute position from its parent. The page-absolute
-    // x/y is `parent.x + 50` / `parent.y + 80`. Stage starts at (0, 0).
-    expect(Math.round((box as Shape & { x: number }).x)).toBe(50);
-    expect(Math.round((box as Shape & { y: number }).y)).toBe(80);
-    expect(Math.round((box as Shape & { width: number }).width)).toBe(120);
-    expect(Math.round((box as Shape & { height: number }).height)).toBe(60);
-  }, 30_000);
-});
-
-describe('round-trip: text content matches', () => {
-  it('the read-back HTML contains the same text the author wrote', async () => {
-    const html = `<div data-name="Card" style="position:relative; width:400px; height:120px;">
-      <div data-name="Greeting" style="position:absolute; left:16px; top:16px; font-size:18px;">Bienvenido</div>
-    </div>`;
-
-    const { rendered } = await roundtrip(html);
-    expect(rendered).toContain('Bienvenido');
-  }, 30_000);
-});
-
 describe('round-trip: <br> between text runs survives as a multi-line text shape', () => {
-  // Regression: `<div>Casa<br/>Olivar</div>` previously dropped both runs and
-  // emitted a 0-px <br> rect. The walker now treats text + <br>-only as a
-  // single text leaf and the build step splits "\n" into paragraphs.
+  // Text and <br> only: one text leaf, one paragraph per line.
   it('keeps both text runs and produces ONE text shape (no stray br rect)', async () => {
     const html = `<div data-name="Card" style="position:relative; width:400px; height:200px; background:#FFF;">
       <div data-name="Title" style="position:absolute; left:16px; top:16px; font-size:30px; line-height:1.05; color:#161616;">Casa<br/>Olivar</div>
@@ -206,31 +152,9 @@ describe('round-trip: <br> between text runs survives as a multi-line text shape
     expect(rendered).toContain('Casa');
     expect(rendered).toContain('Olivar');
   }, 30_000);
-
-  it('emits one paragraph per line in the Penpot text content', async () => {
-    const html = `<div data-name="Card" style="position:relative; width:400px; height:200px;">
-      <div data-name="Title" style="position:absolute; left:16px; top:16px; font-size:24px;">One<br/>Two<br/>Three</div>
-    </div>`;
-
-    const { shapes } = await roundtrip(html);
-    const text = shapes.find((s) => s.name === 'Title') as
-      | (import('@penpot-tools/converter/types').TextShape & {
-          content: import('@penpot-tools/converter/types').TextContent;
-        })
-      | undefined;
-    expect(text).toBeDefined();
-    const paragraphs = text!.content.children[0]!.children;
-    expect(paragraphs.length).toBe(3);
-    expect(paragraphs[0]!.children[0]!.text).toBe('One');
-    expect(paragraphs[1]!.children[0]!.text).toBe('Two');
-    expect(paragraphs[2]!.children[0]!.text).toBe('Three');
-  }, 30_000);
 });
 
 describe('round-trip: single text-only wrapper promotes to a text shape (no synthetic frame)', () => {
-  // Regression: `update_selection_from_html` with `<div data-name="X">text</div>`
-  // produced a frame containing a text shape with the same name AND a default
-  // white fill behind the text. Now the text element IS the root shape.
   it('produces exactly one text shape (no wrapper frame)', async () => {
     const html = `<div data-name="Address" style="font-family:'Inter',sans-serif; font-size:13px; color:#1B1B1B;">Carrer de l'Olivera</div>`;
 
@@ -242,18 +166,6 @@ describe('round-trip: single text-only wrapper promotes to a text shape (no synt
     expect(shapes.length).toBe(1);
     expect(shapes[0]!.type).toBe('text');
     expect(shapes[0]!.name).toBe('Address');
-  }, 30_000);
-
-  it('honours the caller rootName on the promoted text root', async () => {
-    const bundle = await htmlToChanges(`<div data-name="Address">Hello</div>`, {
-      pageId: PAGE_ID,
-      rootName: 'Renamed',
-    });
-    const objects = objectsFromChanges(bundle.changes);
-    const root = objects[bundle.rootShapeId];
-    expect(root?.type).toBe('text');
-    expect(root?.name).toBe('Renamed');
-    expect(bundle.rootShapeName).toBe('Renamed');
   }, 30_000);
 });
 

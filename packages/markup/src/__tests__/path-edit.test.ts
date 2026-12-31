@@ -5,6 +5,7 @@ import {
   planEdit,
   planTokens,
   type Change,
+  type ReplicaFile,
   type Uuid,
 } from '@penpot-tools/penpot-edit';
 import { objectsOf } from '@penpot-tools/penpot-edit/testing';
@@ -52,6 +53,19 @@ const patch = (file: Awaited<ReturnType<typeof scene>>['file'], markup: string) 
   });
 const svgOf = (markup: string, id: string) =>
   new RegExp(`<svg data-id="${id}"[^]*?</svg>`).exec(markup)![0];
+
+/** `color.ink` in the active theme. */
+const INK: ReplicaFile['tokens'] = {
+  sets: [
+    {
+      id: 'set' as Uuid,
+      name: 'core',
+      tokens: [{ id: 't1' as Uuid, name: 'color.ink', type: 'color', value: '#075e78' }],
+    },
+  ],
+  themes: [{ id: 'th' as Uuid, name: 'light', group: 'mode', sets: ['core'] }],
+  activeThemes: ['mode/light'],
+};
 
 describe('path layers in editable markup', () => {
   it('every path of an svg board has its own data-id, real fill and stroke, gradients in <defs>', async () => {
@@ -169,17 +183,7 @@ describe('path layers in editable markup', () => {
 
   it('a var() stroke takes the token value and binds it; an unknown one uses its fallback', async () => {
     const { file, objects, area, line } = await scene();
-    file.tokens = {
-      sets: [
-        {
-          id: 'set' as Uuid,
-          name: 'core',
-          tokens: [{ id: 't1' as Uuid, name: 'color.ink', type: 'color', value: '#075e78' }],
-        },
-      ],
-      themes: [{ id: 'th' as Uuid, name: 'light', group: 'mode', sets: ['core'] }],
-      activeThemes: ['mode/light'],
-    };
+    file.tokens = structuredClone(INK);
     const m = await read(file);
     const p = await patch(
       file,
@@ -211,17 +215,7 @@ describe('path layers in editable markup', () => {
 
   it('a new <svg> with a var() stroke links the token', async () => {
     const { file, ids } = cardFile();
-    file.tokens = {
-      sets: [
-        {
-          id: 'set' as Uuid,
-          name: 'core',
-          tokens: [{ id: 't1' as Uuid, name: 'color.ink', type: 'color', value: '#075e78' }],
-        },
-      ],
-      themes: [{ id: 'th' as Uuid, name: 'light', group: 'mode', sets: ['core'] }],
-      activeThemes: ['mode/light'],
-    };
+    file.tokens = structuredClone(INK);
     const base = await toEditableMarkup(file, [], { pageId: file.pageId });
     const anchor = new RegExp(`(<div data-id="${ids.dot}"[^\\n]*)`);
     const icon =

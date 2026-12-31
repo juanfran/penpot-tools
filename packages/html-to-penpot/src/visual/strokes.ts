@@ -1,20 +1,13 @@
 import type { Stroke, StrokeStyle } from '@penpot-tools/converter/types';
 import type { PickedComputedStyle } from '../types';
-import { parseColor, parsePx } from '../build/css';
+import { parseColor, parsePx, splitTopLevel } from '../build/css';
+import { parseSingleBoxShadow } from './shadows';
 
 const STROKE_STYLE: Record<string, StrokeStyle> = {
   solid: 'solid',
   dashed: 'dashed',
   dotted: 'dotted',
 };
-
-/**
- * Match the lengths-only portion of an outer-stroke `box-shadow`: `0 0 0 Npx`.
- * Chrome's computed `box-shadow` serializes the color at the START of the
- * entry (e.g. `rgb(...) 0px 0px 0px 3px`), so we extract the color separately
- * before testing this pattern.
- */
-const OUTER_STROKE_LENGTHS_RE = /^\s*0(?:px)?\s+0(?:px)?\s+0(?:px)?\s+(-?\d+(?:\.\d+)?)px\s*$/;
 
 export interface StrokeExtraction {
   strokes: Stroke[];
@@ -27,22 +20,7 @@ export interface StrokeExtraction {
  * the parens of `rgb(...)` / `rgba(...)`.
  */
 export function splitBoxShadowList(value: string): string[] {
-  if (!value || value === 'none') return [];
-  const parts: string[] = [];
-  let depth = 0;
-  let current = '';
-  for (const ch of value) {
-    if (ch === '(') depth++;
-    if (ch === ')') depth--;
-    if (ch === ',' && depth === 0) {
-      parts.push(current.trim());
-      current = '';
-      continue;
-    }
-    current += ch;
-  }
-  if (current.trim()) parts.push(current.trim());
-  return parts;
+  return !value || value === 'none' ? [] : splitTopLevel(value);
 }
 
 const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const;
@@ -56,12 +34,11 @@ const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const;
  * side's colour and warn.
  */
 function borderStroke(style: PickedComputedStyle, warnings?: string[]): Stroke | null {
-  const css = style as unknown as Record<string, string | undefined>;
   const sides = SIDES.map((side) => {
-    const st = (css[`border${side}Style`] ?? style.borderTopStyle ?? 'solid').toLowerCase();
+    const st = (style[`border${side}Style`] ?? style.borderTopStyle ?? 'solid').toLowerCase();
     const width =
-      st === 'none' || st === 'hidden' ? 0 : (parsePx(css[`border${side}Width`] ?? '') ?? 0);
-    return { width, style: st, color: css[`border${side}Color`] ?? style.borderTopColor };
+      st === 'none' || st === 'hidden' ? 0 : (parsePx(style[`border${side}Width`]) ?? 0);
+    return { width, style: st, color: style[`border${side}Color`] ?? style.borderTopColor };
   });
   const visible = sides.filter((s) => s.width > 0);
   if (visible.length === 0) return null;
@@ -140,43 +117,18 @@ export function strokesFromComputed(
   if (outline) strokes.push(outline);
 
   const shadows = splitBoxShadowList(style.boxShadow);
-  for (let i = 0; i < shadows.length; i++) {
-    let entry = shadows[i]!.trim();
-    let inset = false;
-    if (/(^|\s)inset(\s|$)/.test(entry)) {
-      inset = true;
-      entry = entry.replace(/(^|\s)inset(\s|$)/, ' ').trim();
-    }
-    // Pull the color off (it can be at the start OR end depending on browser).
-    // Chrome computed style puts it first; authored CSS often puts it last.
-    let lengthsPart: string | null = null;
-    let colorStr: string | null = null;
-    let m = entry.match(/^(rgba?\([^)]*\)|#[0-9a-fA-F]{3,8})\s+(.+)$/);
-    if (m) {
-      colorStr = m[1]!;
-      lengthsPart = m[2]!;
-    } else {
-      m = entry.match(/^(.+?)\s+(rgba?\([^)]*\)|#[0-9a-fA-F]{3,8})\s*$/);
-      if (m) {
-        lengthsPart = m[1]!;
-        colorStr = m[2]!;
-      }
-    }
-    if (!colorStr || !lengthsPart) continue;
-    const lm = lengthsPart.match(OUTER_STROKE_LENGTHS_RE);
-    if (!lm) continue;
-    const width = Number(lm[1]);
-    const color = parseColor(colorStr);
-    if (!color || width <= 0) continue;
+  shadows.forEach((entry, i) => {
+    const ring = parseSingleBoxShadow(entry);
+    if (!ring || ring.offsetX || ring.offsetY || ring.blur || ring.spread <= 0) return;
     strokes.push({
-      strokeColor: color.hex,
-      strokeOpacity: color.opacity,
+      strokeColor: ring.color.color!,
+      strokeOpacity: ring.color.opacity!,
       strokeStyle: 'solid',
-      strokeWidth: width,
-      strokeAlignment: inset ? 'inner' : 'outer',
+      strokeWidth: ring.spread,
+      strokeAlignment: ring.style === 'inner-shadow' ? 'inner' : 'outer',
     });
     consumed.add(i);
-  }
+  });
 
   return { strokes, consumedShadowIndices: consumed };
 }

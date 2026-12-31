@@ -1,59 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { style as neutral } from '../__fixtures__/style';
 import type { PickedComputedStyle } from '../types';
 import { splitBoxShadowList, strokesFromComputed } from './strokes';
 
-function style(overrides: Partial<PickedComputedStyle>): PickedComputedStyle {
-  return {
-    display: 'block',
-    position: 'static',
-    transform: 'none',
-    opacity: '1',
-    mixBlendMode: 'normal',
-    filter: 'none',
-    backgroundColor: 'rgba(0, 0, 0, 0)',
-    backgroundImage: 'none',
-    borderTopWidth: '0px',
-    borderRightWidth: '0px',
-    borderBottomWidth: '0px',
-    borderLeftWidth: '0px',
-    borderTopColor: 'rgb(0, 0, 0)',
-    borderTopStyle: 'solid',
-    borderTopLeftRadius: '0px',
-    borderTopRightRadius: '0px',
-    borderBottomRightRadius: '0px',
-    borderBottomLeftRadius: '0px',
-    boxShadow: 'none',
-    flexDirection: 'row',
-    justifyContent: 'normal',
-    alignItems: 'normal',
-    rowGap: '0px',
-    columnGap: '0px',
-    paddingTop: '0px',
-    paddingRight: '0px',
-    paddingBottom: '0px',
-    paddingLeft: '0px',
-    gridTemplateColumns: 'none',
-    gridTemplateRows: 'none',
-    gridRowStart: 'auto',
-    gridColumnStart: 'auto',
-    gridAutoFlow: 'row',
-    fontFamily: 'sans-serif',
-    fontSize: '14px',
-    fontWeight: '400',
-    fontStyle: 'normal',
-    lineHeight: 'normal',
-    letterSpacing: 'normal',
-    color: 'rgb(0, 0, 0)',
-    textAlign: 'left',
-    textTransform: 'none',
-    flexGrow: '0',
-    flexShrink: '1',
-    flexBasis: 'auto',
-    width: 'auto',
-    height: 'auto',
-    ...overrides,
-  };
-}
+const style = (overrides: Partial<PickedComputedStyle> = {}) =>
+  neutral({ borderTopStyle: 'solid', ...overrides });
 
 describe('strokesFromComputed', () => {
   it('returns no strokes when there is no border or box-shadow', () => {

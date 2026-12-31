@@ -1,6 +1,6 @@
 import type { MeasuredNode, PickedComputedStyle } from '../types';
-import { borderWidths } from '../layout/flex';
-import { parseCssTransform } from './transform';
+import { borderWidths, contentBox } from '../layout/flex';
+import { BARE_BOX } from './css';
 
 /**
  * "Chip pattern" detection + split.
@@ -101,87 +101,22 @@ function flexCentering(cs: PickedComputedStyle): {
 
 function synthesizeTextChild(parent: MeasuredNode, childIndex: number): MeasuredNode {
   const cs = parent.computedStyle;
-  // Content box: inside the padding AND the border.
-  const [bt, br, bb, bl] = borderWidths(cs);
-  const padTop = parsePxOr0(cs.paddingTop) + bt;
-  const padRight = parsePxOr0(cs.paddingRight) + br;
-  const padBottom = parsePxOr0(cs.paddingBottom) + bb;
-  const padLeft = parsePxOr0(cs.paddingLeft) + bl;
-
-  // When the parent has a CSS rotation, `parent.rect` is the rotated bbox.
-  // The synthesized text child must be positioned in the parent's UNROTATED
-  // coordinate space — because the read-mode converter renders the parent
-  // frame with `transform: rotate(...)`, which then visually rotates every
-  // descendant. If we used the rotated bbox here the child would be rotated
-  // twice (once by the parent's CSS transform, once by its own coords).
-  const parsedTransform = parseCssTransform(cs.transform);
-  const hasRotation = parsedTransform !== null && parsedTransform.rotationDeg !== 0;
-  const unrotatedW = hasRotation ? parent.offsetWidth : parent.rect.width;
-  const unrotatedH = hasRotation ? parent.offsetHeight : parent.rect.height;
-  const unrotatedX = hasRotation
-    ? parent.rect.x + parent.rect.width / 2 - unrotatedW / 2
-    : parent.rect.x;
-  const unrotatedY = hasRotation
-    ? parent.rect.y + parent.rect.height / 2 - unrotatedH / 2
-    : parent.rect.y;
-
-  const innerW = Math.max(0, unrotatedW - padLeft - padRight);
-  const innerH = Math.max(0, unrotatedH - padTop - padBottom);
-
-  const innerRect = {
-    x: unrotatedX + padLeft,
-    y: unrotatedY + padTop,
-    width: innerW,
-    height: innerH,
-  };
-
   const centering = flexCentering(cs);
 
   // Inherit typography (font, color, line-height, letter-spacing, ...) but
   // strip every property that the parent frame is now responsible for.
   const childStyle: PickedComputedStyle = {
     ...cs,
-    backgroundColor: 'rgba(0, 0, 0, 0)',
-    backgroundImage: 'none',
-    borderTopWidth: '0px',
-    borderRightWidth: '0px',
-    borderBottomWidth: '0px',
-    borderLeftWidth: '0px',
-    borderTopLeftRadius: '0px',
-    borderTopRightRadius: '0px',
-    borderBottomRightRadius: '0px',
-    borderBottomLeftRadius: '0px',
-    boxShadow: 'none',
-    paddingTop: '0px',
-    paddingRight: '0px',
-    paddingBottom: '0px',
-    paddingLeft: '0px',
-    transform: 'none',
     // What belongs to the board, not to its text (else applied twice).
-    opacity: '1',
-    filter: 'none',
-    mixBlendMode: 'normal',
-    backdropFilter: 'none',
+    ...BARE_BOX,
     clipPath: 'none',
     maskImage: 'none',
-    outlineWidth: '0px',
-    outlineStyle: 'none',
-    position: 'static',
-    zIndex: 'auto',
     alignSelf: 'auto',
     flexGrow: '0',
-    flexShrink: '1',
-    flexBasis: 'auto',
-    marginTop: '0px',
-    marginRight: '0px',
-    marginBottom: '0px',
-    marginLeft: '0px',
     minWidth: '0px',
     maxWidth: 'none',
     minHeight: '0px',
     maxHeight: 'none',
-    overflowX: 'visible',
-    overflowY: 'visible',
     visibility: cs.visibility === 'hidden' ? 'visible' : cs.visibility,
     // Override text-align only when the parent's flex centring requested it.
     // Otherwise honour the inherited value (e.g. an explicit `text-align: left`).
@@ -196,9 +131,7 @@ function synthesizeTextChild(parent: MeasuredNode, childIndex: number): Measured
     parentIndex: parent.index,
     childIndices: [],
     semanticTag: 'span',
-    rect: innerRect,
-    offsetWidth: innerW,
-    offsetHeight: innerH,
+    rect: contentBox(parent),
     computedStyle: childStyle,
     dataAttrs,
     // Nothing authored on the anonymous text: its size comes from the text.
@@ -218,10 +151,4 @@ function synthesizeTextChild(parent: MeasuredNode, childIndex: number): Measured
     ...(centering.verticalAlign ? { textVerticalAlign: centering.verticalAlign } : {}),
     _chipSplitChild: true,
   };
-}
-
-function parsePxOr0(value: string | undefined): number {
-  if (!value) return 0;
-  const n = parseFloat(value);
-  return Number.isFinite(n) ? n : 0;
 }

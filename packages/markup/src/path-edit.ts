@@ -13,8 +13,7 @@ import type { Box } from './measure.ts';
 import type { Rec, ShapeRec } from './shapes.ts';
 
 /** Elements a path layer's `<svg>` may hold: one shape, its paint servers. */
-const RESOURCE_TAGS =
-  /^(defs|lineargradient|radialgradient|stop|marker|pattern|image|title|desc)$/i;
+const RESOURCE_TAGS = /^(g|lineargradient|radialgradient|stop|image|title|desc)$/;
 
 /** Problems with the inside of a path layer's `<svg>` (empty = editable in place). */
 export function checkPathSvg(el: MElement): string[] {
@@ -22,9 +21,7 @@ export function checkPathSvg(el: MElement): string[] {
   walkElements(el.children, (c) => {
     const tag = c.tag.toLowerCase();
     if (tag === 'defs' || tag === 'marker' || tag === 'pattern') return false;
-    if (RESOURCE_TAGS.test(tag)) return;
-    if (tag === 'g') return;
-    drawn.push(tag);
+    if (!RESOURCE_TAGS.test(tag)) drawn.push(tag);
   });
   if (drawn.length === 1 && drawn[0] === 'path') return [];
   return [
@@ -110,12 +107,9 @@ export function planPathEdit(args: {
       );
     const tok = (shape['appliedTokens'] as Record<string, string> | undefined) ?? {};
     const oldSr = shape['selrect'] as Box | undefined;
-    for (const [slot, dim] of [
-      ['width', 'width'],
-      ['height', 'height'],
-    ] as const) {
-      if (tok[slot] && oldSr && Math.abs(next.geometry.selrect[dim] - oldSr[dim]) > 0.01)
-        out.unbind.push(slot);
+    for (const dim of ['width', 'height'] as const) {
+      if (tok[dim] && oldSr && Math.abs(next.geometry.selrect[dim] - oldSr[dim]) > 0.01)
+        out.unbind.push(dim);
     }
   }
 

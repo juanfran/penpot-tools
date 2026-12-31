@@ -228,6 +228,7 @@ describe('F5: a new text with a span background', () => {
     );
     expect(r.warnings).not.toContain('created as a board');
     expect(r.warnings).toContain('a background on an inline span');
+    expect(byName(r.after, r.pageId, 'PNew')['type']).toBe('text');
   });
 
   it('a plain <p> with such a span is a text too', async () => {
@@ -242,5 +243,6 @@ describe('F5: a new text with a span background', () => {
       'svg',
     );
     expect(r.warnings).not.toContain('created as a board');
+    expect(byName(r.after, r.pageId, 'PNew2')['type']).toBe('text');
   });
 });

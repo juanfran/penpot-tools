@@ -1,9 +1,9 @@
 /** Stored-geometry edits for the planner, through penpot-geom. */
 import {
   applyToVector,
-  around,
   computeShapeGeometry,
   decomposeTransform,
+  IDENTITY,
   invert,
   moveShape,
   multiply,
@@ -104,14 +104,6 @@ export function deltaPatch(shape: ShapeRec, d: Delta, rotation?: number): Rec | 
   return changedGeometry(shape, work);
 }
 
-/** Apply a page-space affine map (unmeasured descendants). */
-export function matrixPatch(shape: ShapeRec, m: Matrix): Rec | null {
-  const before = storedGeometry(shape) as unknown as Rec;
-  const work: Rec = { ...before };
-  merge(work, transformShape(work as unknown as StoredGeometry, m));
-  return changedGeometry(shape, work);
-}
-
 function changedGeometry(shape: ShapeRec, work: Rec): Rec | null {
   const out: Rec = {};
   for (const k of GEOM_KEYS) {
@@ -148,10 +140,6 @@ export function boxMap(from: Box, to: Box): Matrix {
   return multiply(translate(to.x, to.y), scale(sx, sy), translate(-from.x, -from.y));
 }
 
-export function translationMap(dx: number, dy: number): Matrix {
-  return translate(dx, dy);
-}
-
 export function newGeometry(box: Box, rotation = 0): Rec {
   return computeShapeGeometry({ ...box, rotation }) as unknown as Rec;
 }
@@ -171,28 +159,11 @@ function isIdentityRec(m: unknown): boolean {
 // CSS transforms of the editable markup (rotation and flips)
 // ---------------------------------------------------------------------------
 
-const IDENTITY: Matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
-
 /** The linear part of a stored `transform` (identity when missing). */
 export function linearOf(m: unknown): Matrix {
   const r = m as Partial<Matrix> | null | undefined;
   if (!r || typeof r.a !== 'number') return IDENTITY;
   return { a: r.a, b: r.b ?? 0, c: r.c ?? 0, d: r.d ?? 1, e: 0, f: 0 };
-}
-
-export function isIdentityLinear(m: Matrix, eps = 1e-4): boolean {
-  return (
-    Math.abs(m.a - 1) < eps && Math.abs(m.b) < eps && Math.abs(m.c) < eps && Math.abs(m.d - 1) < eps
-  );
-}
-
-export function sameLinear(a: Matrix, b: Matrix, eps = 1e-3): boolean {
-  return (
-    Math.abs(a.a - b.a) < eps &&
-    Math.abs(a.b - b.b) < eps &&
-    Math.abs(a.c - b.c) < eps &&
-    Math.abs(a.d - b.d) < eps
-  );
 }
 
 function num(s: string): number {
@@ -286,11 +257,6 @@ export function mapVector(m: Matrix, x: number, y: number): { x: number; y: numb
   return applyToVector(m, { x, y });
 }
 
-/** `m` applied around `c` (page space). */
-export function aroundPoint(m: Matrix, c: { x: number; y: number }): Matrix {
-  return around(m, c);
-}
-
 /**
  * Apply page-space `m` to a shape whose geometry may already carry earlier
  * edits (`edited`); returns every geometry attribute that differs from the
@@ -301,10 +267,4 @@ export function affinePatch(shape: ShapeRec, edited: Rec | undefined, m: Matrix)
   const work: Rec = { ...base, ...edited };
   merge(work, transformShape(work as unknown as StoredGeometry, m));
   return changedGeometry(shape, work);
-}
-
-/** Geometry for a new layer: its box, then rotation and flips (Penpot's order). */
-export function newGeometryWith(box: Box, m: Matrix): Rec {
-  const r = rotationOf(m);
-  return computeShapeGeometry({ ...box, ...r }) as unknown as Rec;
 }

@@ -307,28 +307,21 @@ describe('builder integration — SVG, grid, layout items, visuals', () => {
 });
 
 describe('builder integration — patch-mode API', () => {
-  it('buildShapesFromHtml keeps data-id, maps walker nodes to shapes and builds no changes', async () => {
-    const A = 'aaaaaaaa-0000-4000-8000-000000000001';
-    const B = 'aaaaaaaa-0000-4000-8000-000000000002';
+  it('buildShapesFromHtml maps walker nodes to shapes and builds no changes', async () => {
     const built = await buildShapesFromHtml(
-      `<div data-id="${A}" data-name="Card" style="display:flex; padding:8px; background:#fff"><div data-id="${B}" data-type="text" data-name="Title">Hello</div><div data-name="New"></div></div>`,
-      {
-        pageId: PAGE_ID,
-        preserveIds: true,
-        wrap: 'never',
-        autoLoadFonts: false,
-        rootPosition: { x: 0, y: 0 },
-      },
+      `<div data-name="Card" style="display:flex; padding:8px; background:#fff"><div data-type="text" data-name="Title">Hello</div><div data-name="New"></div></div>`,
+      { pageId: PAGE_ID, wrap: 'never', autoLoadFonts: false, rootPosition: { x: 0, y: 0 } },
     );
-    expect(built.rootIds).toEqual([A]);
-    const card = built.measured.find((n) => n.dataAttrs['data-id'] === A)!;
-    const title = built.measured.find((n) => n.dataAttrs['data-id'] === B)!;
-    expect(built.nodeToShape.get(card.index)).toBe(A);
-    expect(built.nodeToShape.get(title.index)).toBe(B);
-    expect(built.shapeToNode.get(B as Uuid)).toBe(title.index);
-    expect(built.shapes.find((s) => s.id === B)!.type).toBe('text');
-    const fresh = built.measured.find((n) => n.dataAttrs['data-name'] === 'New')!;
-    expect(built.nodeToShape.get(fresh.index)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(built).not.toHaveProperty('changes');
+    const indexOf = (name: string) =>
+      built.measured.find((n) => n.dataAttrs['data-name'] === name)!.index;
+    const shapeOf = (name: string) => built.shapes.find((s) => s.name === name)!;
+    expect(built.rootIds).toEqual([shapeOf('Card').id]);
+    for (const name of ['Card', 'Title', 'New']) {
+      expect(built.nodeToShape.get(indexOf(name))).toBe(shapeOf(name).id);
+    }
+    expect(built.shapeToNode.get(shapeOf('Title').id)).toBe(indexOf('Title'));
+    expect(shapeOf('Title').type).toBe('text');
   }, 20_000);
 
   it('every bundle of the bigger fixtures validates', async () => {

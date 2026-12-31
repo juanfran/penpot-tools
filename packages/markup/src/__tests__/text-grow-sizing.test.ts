@@ -9,7 +9,7 @@ import type { Change, Uuid } from '@penpot-tools/penpot-edit';
 import { makeFile, seed } from '@penpot-tools/penpot-edit/testing';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
-import { frame, rect, sameSizeText, text, uuid } from './helpers.ts';
+import { frame, rect, sameSizeText, tagOf, text, uuid } from './helpers.ts';
 
 type Add = Change & { obj: Record<string, unknown> };
 
@@ -102,7 +102,7 @@ describe('text grow type follows its layout sizing (patch)', () => {
   it('an existing auto-width text made fill becomes auto-height', async () => {
     const { file, ids } = row();
     const m = await toEditableMarkup(file, [ids.row], { pageId: file.pageId });
-    const tag = new RegExp(`<div data-id="${ids.label}"[^>]*>`).exec(m)![0];
+    const tag = tagOf(m, ids.label);
     const edited = tag.includes('data-sizing=')
       ? tag.replace(/data-sizing="[^"]*"/, 'data-sizing="fill auto"')
       : tag.replace(`data-id="${ids.label}"`, `data-id="${ids.label}" data-sizing="fill auto"`);

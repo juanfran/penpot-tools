@@ -1,9 +1,9 @@
 import type { GridCell, GridTrack, Uuid } from '@penpot-tools/converter/types';
 import { randomUUID } from 'node:crypto';
 import type { MeasuredNode, PickedComputedStyle } from '../types';
-import { parsePx } from '../build/css';
+import { parsePx, splitTopLevel } from '../build/css';
 import { ALIGN_ITEMS, commonLayoutFields, isGrid, type FrameLayoutFields } from './flex';
-import { lineNamesOf, placeGridItems } from './grid-placement';
+import { lineNamesOf, placeGridItems, splitTokens } from './grid-placement';
 
 export interface GridLayoutFields extends FrameLayoutFields {
   layout: 'grid';
@@ -14,42 +14,8 @@ export interface GridLayoutFields extends FrameLayoutFields {
   layoutGridCells: Record<string, GridCell>;
 }
 
-/** Split on top-level whitespace (parens and `[line names]` kept together). */
-function tokens(value: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let current = '';
-  for (const ch of value) {
-    if (ch === '(' || ch === '[') depth++;
-    if (ch === ')' || ch === ']') depth--;
-    if (depth === 0 && /\s/.test(ch)) {
-      if (current) out.push(current);
-      current = '';
-      continue;
-    }
-    current += ch;
-  }
-  if (current) out.push(current);
-  return out.filter((t) => !t.startsWith('['));
-}
-
-function splitArgs(inner: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let cur = '';
-  for (const ch of inner) {
-    if (ch === '(') depth++;
-    if (ch === ')') depth--;
-    if (ch === ',' && depth === 0) {
-      out.push(cur.trim());
-      cur = '';
-      continue;
-    }
-    cur += ch;
-  }
-  if (cur.trim()) out.push(cur.trim());
-  return out;
-}
+/** Track tokens, without the `[line names]`. */
+const tokens = (value: string) => splitTokens(value).filter((t) => !t.startsWith('['));
 
 /** One track size token → Penpot track (`resolvedPx` covers rem/em/calc…). */
 function trackOf(tok: string, resolvedPx: number | undefined, warnings?: string[]): GridTrack {
@@ -64,7 +30,7 @@ function trackOf(tok: string, resolvedPx: number | undefined, warnings?: string[
     return { type: 'auto' };
   m = t.match(/^minmax\((.*)\)$/);
   if (m) {
-    const [, max] = splitArgs(m[1]!);
+    const [, max] = splitTopLevel(m[1]!);
     const tr = trackOf(max ?? 'auto', resolvedPx, warnings);
     warnings?.push(
       `grid track ${t} approximated as ${tr.type}${tr.value !== undefined ? ` ${tr.value}` : ''}`,
@@ -88,7 +54,7 @@ export function parseTracks(value: string, resolved?: number[], warnings?: strin
     for (const tok of toks) {
       const rep = tok.match(/^repeat\((.*)\)$/);
       if (rep) {
-        const [countStr, ...rest] = splitArgs(rep[1]!);
+        const [countStr, ...rest] = splitTopLevel(rep[1]!);
         const inner = tokens(rest.join(', '));
         let count = Number(countStr);
         if (!Number.isFinite(count)) {
@@ -113,16 +79,16 @@ function resolvedPx(value: string): number[] {
     .filter((n): n is number => n !== null);
 }
 
+type AreaBox = { r1: number; r2: number; c1: number; c2: number };
+
 /** `grid-template-areas` → name → 1-based [rowStart, rowEnd) × [colStart, colEnd). */
-export function parseAreas(
-  value: string | undefined,
-): Map<string, { r1: number; r2: number; c1: number; c2: number }> {
-  const out = new Map<string, { r1: number; r2: number; c1: number; c2: number }>();
+function parseAreas(value: string | undefined): Map<string, AreaBox> {
+  const out = new Map<string, AreaBox>();
   if (!value || value === 'none') return out;
   const rows = [...value.matchAll(/"([^"]*)"/g)].map((m) => m[1]!.trim().split(/\s+/));
   rows.forEach((cols, r) =>
     cols.forEach((name, c) => {
-      if (name === '.' || /^\.+$/.test(name)) return;
+      if (/^\.+$/.test(name)) return;
       const a = out.get(name);
       if (!a) out.set(name, { r1: r + 1, r2: r + 2, c1: c + 1, c2: c + 2 });
       else {
@@ -135,8 +101,6 @@ export function parseAreas(
   );
   return out;
 }
-
-type AreaBox = { r1: number; r2: number; c1: number; c2: number };
 
 /**
  * Line names of one axis: the template's `[name]`s (an auto-repeat counted
@@ -351,6 +315,8 @@ export function gridLayoutFromComputed(
     autoCols,
   );
   const who = (e: Entry) => `"${e.node.dataAttrs['data-name'] ?? e.node.semanticTag}"`;
+  const listed = (list: Entry[]) =>
+    list.slice(0, 5).map(who).join(', ') + (list.length > 5 ? ` and ${list.length - 5} more` : '');
   // implicit tracks the explicit grid does not have: written as the browser
   // lays them out, said (the agent may have meant fewer)
   const explicitAxis = (
@@ -360,32 +326,23 @@ export function gridLayoutFromComputed(
     total: number,
     auto: GridTrack[],
   ) => {
-    const word = axis === 'row' ? 'row' : 'column';
-    const plural = (n: number) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const plural = (n: number) => `${n} ${axis}${n === 1 ? '' : 's'}`;
     const trail = total - lead - authoredCount;
     const autoCss = auto.length ? auto.map(trackCss).join(' ') : 'auto';
     if (lead > 0) {
-      const names = entries.filter((e) => (axis === 'row' ? e.r : e.c) <= lead).map(who);
-      const by =
-        names.length > 5
-          ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more`
-          : names.join(', ');
+      const by = listed(entries.filter((e) => (axis === 'row' ? e.r : e.c) <= lead));
       warnings.push(
-        `grid: ${by} start${by.includes(',') ? '' : 's'} before line 1 of the grid (negative or named lines past its start): ${plural(lead)} (grid-auto-${word}s: ${autoCss}) added in front, as the browser does; Penpot numbers them from 1`,
+        `grid: ${by} start${by.includes(',') ? '' : 's'} before line 1 of the grid (negative or named lines past its start): ${plural(lead)} (grid-auto-${axis}s: ${autoCss}) added in front, as the browser does; Penpot numbers them from 1`,
       );
     }
     if (authoredCount > 0 && trail > 0) {
-      const names = entries
-        .filter(
+      const by = listed(
+        entries.filter(
           (e) => (axis === 'row' ? e.r + e.rowSpan : e.c + e.colSpan) - 1 > lead + authoredCount,
-        )
-        .map(who);
-      const by =
-        names.length > 5
-          ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more`
-          : names.join(', ');
+        ),
+      );
       warnings.push(
-        `grid: grid-template-${word}s has ${plural(authoredCount)}, the items need ${authoredCount + trail}: ${plural(trail)} (grid-auto-${word}s: ${autoCss}) added after them, as the browser does (${by})`,
+        `grid: grid-template-${axis}s has ${plural(authoredCount)}, the items need ${authoredCount + trail}: ${plural(trail)} (grid-auto-${axis}s: ${autoCss}) added after them, as the browser does (${by})`,
       );
     }
   };
@@ -426,7 +383,7 @@ export function gridLayoutFromComputed(
       for (let j = e.c; j < e.c + e.colSpan && !overlap; j++) overlap = cellAt.get(key(i, j));
     if (overlap) {
       warnings.push(
-        `grid items overlap at row ${e.r}, column ${e.c}; Penpot cells cannot overlap, "${e.node.dataAttrs['data-name'] ?? e.node.semanticTag}" was put in the existing cell`,
+        `grid items overlap at row ${e.r}, column ${e.c}; Penpot cells cannot overlap, ${who(e)} was put in the existing cell`,
       );
       overlap.shapes.push(e.shapeId);
       continue;
@@ -444,7 +401,7 @@ export function gridLayoutFromComputed(
       justifySelf: CELL_ALIGN[cs.justifySelf ?? ''] ?? 'auto',
       shapes: [e.shapeId],
       ...(area ? { areaName: area } : {}),
-    } as GridCell;
+    };
     layoutGridCells[cell.id] = cell;
     for (let i = e.r; i < e.r + e.rowSpan; i++)
       for (let j = e.c; j < e.c + e.colSpan; j++) cellAt.set(key(i, j), cell);
@@ -452,7 +409,7 @@ export function gridLayoutFromComputed(
   for (let r = 1; r <= totalRows; r++) {
     for (let c = 1; c <= totalCols; c++) {
       if (cellAt.has(key(r, c))) continue;
-      const cell = {
+      const cell: GridCell = {
         id: randomUUID() as Uuid,
         row: r,
         rowSpan: 1,
@@ -462,7 +419,7 @@ export function gridLayoutFromComputed(
         alignSelf: 'auto',
         justifySelf: 'auto',
         shapes: [],
-      } as unknown as GridCell;
+      };
       layoutGridCells[cell.id] = cell;
       cellAt.set(key(r, c), cell);
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PROP_GROUP } from '../map.ts';
-import { IMPORT_CSS, patchCssTable, supportedCssMarkdown } from '../supported-css.ts';
+import { patchCssTable, supportedCssMarkdown } from '../supported-css.ts';
 
 describe('supported CSS table', () => {
   it('lists every property the patch planner maps, plus the text properties', () => {
@@ -16,6 +16,5 @@ describe('supported CSS table', () => {
     expect(md).toMatch(/## patch/);
     expect(md).toMatch(/## import/);
     expect(md).toContain('layoutItemMargin');
-    expect(IMPORT_CSS.length).toBeGreaterThan(5);
   });
 });

@@ -91,8 +91,6 @@ const SVG_ATTR_CAMEL = new Map(
     'textLength',
     'lengthAdjust',
     'spreadMethod',
-    'fx',
-    'fy',
   ].map((t) => [t.toLowerCase(), t]),
 );
 
@@ -294,22 +292,16 @@ export function parseHtml(input: string): ParseResult {
   return { nodes: root.children, errors };
 }
 
-export interface SerializeOptions {
-  /** Attributes to drop when serializing. */
-  omitAttrs?: ReadonlySet<string>;
-}
-
-export function serializeNodes(nodes: readonly MNode[], opts: SerializeOptions = {}): string {
+export function serializeNodes(nodes: readonly MNode[]): string {
   let out = '';
-  for (const node of nodes) out += serializeNode(node, opts);
+  for (const node of nodes) out += serializeNode(node);
   return out;
 }
 
-export function serializeNode(node: MNode, opts: SerializeOptions = {}): string {
+export function serializeNode(node: MNode): string {
   if (node.type === 'text') return escapeText(node.text);
   let attrs = '';
   for (const [k, v] of node.attrs) {
-    if (opts.omitAttrs?.has(k)) continue;
     attrs +=
       v === '' && !k.startsWith('data-') && k !== 'style' ? ` ${k}` : ` ${k}="${escapeAttr(v)}"`;
   }
@@ -320,7 +312,7 @@ export function serializeNode(node: MNode, opts: SerializeOptions = {}): string 
     const body = node.children.map((c) => (c.type === 'text' ? c.text : '')).join('');
     return `<${node.tag}${attrs}>${body}</${node.tag}>`;
   }
-  return `<${node.tag}${attrs}>${serializeNodes(node.children, opts)}</${node.tag}>`;
+  return `<${node.tag}${attrs}>${serializeNodes(node.children)}</${node.tag}>`;
 }
 
 const SVG_LEAVES = new Set([
@@ -343,10 +335,6 @@ function isSvgLeaf(tag: string): boolean {
 /** Element children only. */
 export function elementChildren(el: MElement): MElement[] {
   return el.children.filter((c): c is MElement => c.type === 'element');
-}
-
-export function isElement(n: MNode | undefined): n is MElement {
-  return !!n && n.type === 'element';
 }
 
 /** Concatenated text of a subtree. */

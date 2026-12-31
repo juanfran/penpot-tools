@@ -48,7 +48,7 @@ describe('buildSvgShapes', () => {
     expect(path).toMatchObject({ type: 'path', x: null });
     expect((path!['strokes'] as { strokeColor: string }[])[0]!.strokeColor).toBe('#4f46e5');
     expect(path!['selrect']).toMatchObject({ x: 124, y: 62, width: 8, height: 16 });
-    for (const s of res.shapes) expect(validateShape(s as never).ok ?? true).toBeTruthy();
+    for (const s of res.shapes) expect(validateShape(s as never)).toMatchObject({ ok: true });
   });
 
   it('clips like the svg and keeps the legacy group for data-type="group"', () => {

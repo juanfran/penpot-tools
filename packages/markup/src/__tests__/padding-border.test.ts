@@ -11,7 +11,7 @@ import { planMarkupImport } from '../import.ts';
 import { planMarkupPatch } from '../patch.ts';
 import { pageObjects } from '../shapes.ts';
 import { toEditableMarkup } from '../serialize.ts';
-import { sameSizeText } from './helpers.ts';
+import { sameSizeText, tagOf } from './helpers.ts';
 
 const HTML = `<div data-name="Screen" style="width:400px;display:flex;flex-direction:column;padding:20px;font-family:Inter">
   <div data-name="Actions" style="display:flex;gap:12px;align-items:center;padding-top:16px;border-top:1px solid #e4e5ea">
@@ -43,7 +43,6 @@ describe('padding and border', () => {
       "padding stored as written on 1 board with a border: Penpot's inner stroke takes no room, so the content sits up to 1px closer to the edge than in the browser (a hugging board is that much smaller per side).",
     ]);
     const read = () => toEditableMarkup(file, [root], { pageId: file.pageId, legend: false });
-    const tagOf = (m: string) => new RegExp(`<div data-id="${actions}"[^>]*>`).exec(m)![0];
     const plan = (m: string) =>
       planMarkupPatch({
         file,
@@ -53,7 +52,7 @@ describe('padding and border', () => {
         measureText: sameSizeText,
       });
     const m1 = await read();
-    expect(tagOf(m1)).toMatch(/padding:16px 0px 0px;border-top:1px solid #e4e5ea/);
+    expect(tagOf(m1, actions)).toMatch(/padding:16px 0px 0px;border-top:1px solid #e4e5ea/);
     expect((await plan(m1)).changes).toEqual([]);
     // the gap only: padding untouched
     applyChanges(file, (await plan(m1.replace('gap:12px', 'gap:8px'))).changes);
@@ -65,12 +64,12 @@ describe('padding and border', () => {
       (await plan(m2.replace('padding:16px 0px 0px', 'padding:20px 0px 0px'))).changes,
     );
     expect(pad()).toMatchObject({ p1: 20 });
-    expect(tagOf(await read())).toContain('padding:20px 0px 0px');
+    expect(tagOf(await read(), actions)).toContain('padding:20px 0px 0px');
     // a wider border leaves the padding alone
     const m3 = await read();
     applyChanges(file, (await plan(m3.replace('border-top:1px', 'border-top:3px'))).changes);
     expect(pad()).toMatchObject({ p1: 20 });
-    expect(tagOf(await read())).toContain('padding:20px 0px 0px');
+    expect(tagOf(await read(), actions)).toContain('padding:20px 0px 0px');
     // a colour change leaves the padding alone
     const m4 = await read();
     applyChanges(file, (await plan(m4.replace('#e4e5ea', '#000000'))).changes);

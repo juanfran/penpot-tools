@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { makeFile, seed } from '@penpot-tools/penpot-edit/testing';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
-import { frame, rect, sameSizeText, uuid } from './helpers.ts';
+import { frame, rect, sameSizeText, tagOf, uuid } from './helpers.ts';
 
 const NOTE = 'a negative margin does not widen a fill layer in Penpot';
 
@@ -45,7 +45,6 @@ function column(sizing: 'fix' | 'fill') {
   return { file, ids };
 }
 
-const tagOf = (m: string, id: string) => new RegExp(`<div data-id="${id}"[^>]*>`).exec(m)![0];
 const withSizing = (tag: string, id: string, s: string) =>
   tag.includes('data-sizing=')
     ? tag.replace(/data-sizing="[^"]*"/, `data-sizing="${s}"`)
@@ -53,52 +52,42 @@ const withSizing = (tag: string, id: string, s: string) =>
 const withStyle = (tag: string, decl: string) =>
   tag.replace(/style="([^"]*)"/, `style="$1;${decl}"`);
 
+/** Warnings of a patch that replaces A's opening tag. */
+async function warningsAfter(sizing: 'fix' | 'fill', edit: (tag: string, id: string) => string) {
+  const { file, ids } = column(sizing);
+  const m = await toEditableMarkup(file, [ids.col], { pageId: file.pageId });
+  const tag = tagOf(m, ids.a);
+  const plan = await planMarkupPatch({
+    file,
+    pageId: file.pageId,
+    target: ids.col,
+    markup: m.replace(tag, edit(tag, ids.a)),
+    measureText: sameSizeText,
+  });
+  return plan.warnings.join('\n');
+}
+
 describe('negative cross margin on a fill item (patch)', () => {
   it('warns when the patch makes the layer fill', async () => {
-    const { file, ids } = column('fix');
-    const m = await toEditableMarkup(file, [ids.col], { pageId: file.pageId });
-    const tag = tagOf(m, ids.a);
-    const edited = m.replace(tag, withStyle(withSizing(tag, ids.a, 'fill fix'), 'margin:0 -16px'));
-    const plan = await planMarkupPatch({
-      file,
-      pageId: file.pageId,
-      target: ids.col,
-      markup: edited,
-      measureText: sameSizeText,
-    });
-    expect(plan.warnings.join('\n')).toContain(NOTE);
+    const warnings = await warningsAfter('fix', (tag, id) =>
+      withStyle(withSizing(tag, id, 'fill fix'), 'margin:0 -16px'),
+    );
+    expect(warnings).toContain(NOTE);
   });
 
   it('does not warn when the patch makes it fixed', async () => {
-    const { file, ids } = column('fill');
-    const m = await toEditableMarkup(file, [ids.col], { pageId: file.pageId });
-    const tag = tagOf(m, ids.a);
-    const edited = m.replace(tag, withStyle(withSizing(tag, ids.a, 'fix fix'), 'margin:0 -16px'));
-    const plan = await planMarkupPatch({
-      file,
-      pageId: file.pageId,
-      target: ids.col,
-      markup: edited,
-      measureText: sameSizeText,
-    });
-    expect(plan.warnings.join('\n')).not.toContain(NOTE);
+    const warnings = await warningsAfter('fill', (tag, id) =>
+      withStyle(withSizing(tag, id, 'fix fix'), 'margin:0 -16px'),
+    );
+    expect(warnings).not.toContain(NOTE);
   });
 
   it('warns on a new fill layer', async () => {
-    const { file, ids } = column('fix');
-    const m = await toEditableMarkup(file, [ids.col], { pageId: file.pageId });
-    const tag = tagOf(m, ids.a);
-    const edited = m.replace(
-      tag,
-      `<div data-name="Bleed" data-sizing="fill fix" style="height:10px;margin:0 -16px;background:#ff0000"></div>${tag}`,
+    const warnings = await warningsAfter(
+      'fix',
+      (tag) =>
+        `<div data-name="Bleed" data-sizing="fill fix" style="height:10px;margin:0 -16px;background:#ff0000"></div>${tag}`,
     );
-    const plan = await planMarkupPatch({
-      file,
-      pageId: file.pageId,
-      target: ids.col,
-      markup: edited,
-      measureText: sameSizeText,
-    });
-    expect(plan.warnings.join('\n')).toContain(`"Bleed" (rect, new): ${NOTE}`);
+    expect(warnings).toContain(`"Bleed" (rect, new): ${NOTE}`);
   });
 });

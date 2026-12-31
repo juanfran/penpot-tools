@@ -7,10 +7,9 @@
 import { describe, expect, it } from 'vitest';
 import { applyChanges, type Uuid } from '@penpot-tools/penpot-edit';
 import { frame, makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
-import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
-import { sameSizeText } from './helpers.ts';
+import { patchPage } from './helpers.ts';
 
 const IMAGE = '0b5c7b4a-0000-4000-8000-00000000000a';
 
@@ -37,9 +36,6 @@ function scene(keepAspectRatio: boolean) {
   return { file, photo: photo.id as Uuid };
 }
 
-const plan = (file: ReturnType<typeof makeFile>, markup: string) =>
-  planMarkupPatch({ file, pageId: file.pageId, target: 'page', markup, measureText: sameSizeText });
-
 const keepOf = (file: ReturnType<typeof makeFile>, id: Uuid) =>
   (
     (pageObjects(file, file.pageId)[id] as Record<string, unknown>)['fills'] as Array<{
@@ -57,14 +53,14 @@ describe('image fill size in patch mode', () => {
       const { file } = scene(keep);
       const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
       expect(markup).toContain(`background-size:${size}`);
-      expect((await plan(file, markup)).changes).toEqual([]);
+      expect((await patchPage(file, markup)).changes).toEqual([]);
     },
   );
 
   it('switching 100% 100% → cover sets keepAspectRatio, and back', async () => {
     const { file, photo } = scene(false);
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
-    const p = await plan(
+    const p = await patchPage(
       file,
       markup.replace('background-size:100% 100%', 'background-size:cover'),
     );
@@ -73,7 +69,7 @@ describe('image fill size in patch mode', () => {
     expect(keepOf(file, photo)).toBe(true);
 
     const again = await toEditableMarkup(file, [], { pageId: file.pageId });
-    const back = await plan(
+    const back = await patchPage(
       file,
       again.replace('background-size:cover', 'background-size:100% 100%'),
     );
@@ -84,7 +80,10 @@ describe('image fill size in patch mode', () => {
   it('another size is warned and leaves the fill as it is', async () => {
     const { file } = scene(true);
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
-    const p = await plan(file, markup.replace('background-size:cover', 'background-size:contain'));
+    const p = await patchPage(
+      file,
+      markup.replace('background-size:cover', 'background-size:contain'),
+    );
     expect(p.changes).toEqual([]);
     expect(p.warnings.join('\n')).toContain('background-size ignored');
   });

@@ -7,7 +7,6 @@ import type { MeasuredNode } from '../types';
 import { buildTree, ROOT_ID } from './tree';
 
 const PAGE = '00000000-0000-0000-0000-000000000001' as Uuid;
-const ID = (n: number) => `0a0a0a0a-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 type S = Record<string, unknown>;
 const byName = (shapes: unknown[], name: string) =>
@@ -30,7 +29,7 @@ function flexCard(): MeasuredNode[] {
         parentIndex: null,
         childIndices: [1, 2, 3],
         rect: { x: 0, y: 0, width: 300, height: 60 },
-        dataAttrs: { 'data-id': ID(1), 'data-name': 'Card' },
+        dataAttrs: { 'data-name': 'Card' },
       },
       { display: 'flex', flexDirection: 'row', backgroundColor: 'rgb(255, 255, 255)' },
     ),
@@ -39,7 +38,7 @@ function flexCard(): MeasuredNode[] {
         index: 1,
         parentIndex: 0,
         rect: { x: 0, y: 0, width: 100, height: 60 },
-        dataAttrs: { 'data-id': ID(2), 'data-name': 'A', 'data-sizing': 'fill fix' },
+        dataAttrs: { 'data-name': 'A', 'data-sizing': 'fill fix' },
       },
       { backgroundColor: 'rgb(255, 0, 0)' },
     ),
@@ -48,7 +47,6 @@ function flexCard(): MeasuredNode[] {
       parentIndex: 0,
       rect: { x: 100, y: 0, width: 100, height: 60 },
       dataAttrs: {
-        'data-id': ID(3),
         'data-name': 'B',
         'data-hidden': 'true',
         'data-locked': 'true',
@@ -58,37 +56,29 @@ function flexCard(): MeasuredNode[] {
       index: 3,
       parentIndex: 0,
       rect: { x: 200, y: 0, width: 100, height: 60 },
-      dataAttrs: { 'data-id': ID(4), 'data-name': 'C', 'data-type': 'circle' },
+      dataAttrs: { 'data-name': 'C', 'data-type': 'circle' },
     }),
   ];
 }
 
 describe('buildTree — patch-mode API', () => {
-  it('keeps data-id with preserveIds and maps node index ↔ shape id', () => {
+  it('maps node index ↔ shape id', () => {
     const r = buildTree({
       nodes: flexCard(),
-      pageId: PAGE,
       rootOffset: { x: 10, y: 20 },
-      preserveIds: true,
     });
-    expect(r.rootIds).toEqual([ID(1)]);
-    expect(r.rootShapeId).toBe(ID(1));
-    expect([...r.nodeToShape.entries()]).toEqual([
-      [0, ID(1)],
-      [1, ID(2)],
-      [2, ID(3)],
-      [3, ID(4)],
-    ]);
-    expect(r.shapeToNode.get(ID(3) as Uuid)).toBe(2);
+    const ids = ['Card', 'A', 'B', 'C'].map((n) => byName(r.shapes, n)['id'] as Uuid);
+    expect(r.rootIds).toEqual([ids[0]]);
+    expect(r.rootShapeId).toBe(ids[0]);
+    expect([...r.nodeToShape.entries()]).toEqual(ids.map((id, i) => [i, id]));
+    expect(r.shapeToNode.get(ids[2]!)).toBe(2);
     expect(validBundle(r)).toEqual({ ok: true });
   });
 
   it('honours data-type, data-sizing, data-hidden and data-locked', () => {
     const r = buildTree({
       nodes: flexCard(),
-      pageId: PAGE,
       rootOffset: { x: 0, y: 0 },
-      preserveIds: true,
     });
     expect(byName(r.shapes, 'A')).toMatchObject({
       type: 'rect',
@@ -103,11 +93,11 @@ describe('buildTree — patch-mode API', () => {
   it('stores flex children in reverse DOM order (Penpot lays the last of `shapes` first)', () => {
     const r = buildTree({
       nodes: flexCard(),
-      pageId: PAGE,
       rootOffset: { x: 0, y: 0 },
-      preserveIds: true,
     });
-    expect(byName(r.shapes, 'Card')['shapes']).toEqual([ID(4), ID(3), ID(2)]);
+    expect(byName(r.shapes, 'Card')['shapes']).toEqual(
+      ['C', 'B', 'A'].map((n) => byName(r.shapes, n)['id']),
+    );
     expect(byName(r.shapes, 'Card')).toMatchObject({ layout: 'flex', layoutFlexDir: 'row' });
   });
 
@@ -133,7 +123,7 @@ describe('buildTree — patch-mode API', () => {
       ),
       mnode({ index: 3, parentIndex: 0, dataAttrs: { 'data-name': 'Mid2' } }),
     ];
-    const r = buildTree({ nodes, pageId: PAGE, rootOffset: { x: 0, y: 0 } });
+    const r = buildTree({ nodes, rootOffset: { x: 0, y: 0 } });
     const names = (byName(r.shapes, 'Stage')['shapes'] as Uuid[]).map(
       (id) => (r.shapes as unknown as S[]).find((s) => s['id'] === id)!['name'],
     );
@@ -172,7 +162,7 @@ describe('buildTree — patch-mode API', () => {
         dataAttrs: { 'data-name': 'g2' },
       }),
     ];
-    const r = buildTree({ nodes, pageId: PAGE, rootOffset: { x: 0, y: 0 } });
+    const r = buildTree({ nodes, rootOffset: { x: 0, y: 0 } });
     const board = byName(r.shapes, 'Board');
     const g = byName(r.shapes, 'G');
     expect(g).toMatchObject({ type: 'group', fills: [], x: 10, y: 10, width: 70, height: 40 });
@@ -198,7 +188,6 @@ describe('buildTree — patch-mode API', () => {
     const parent = '0b0b0b0b-0000-4000-8000-000000000001' as Uuid;
     const r = buildTree({
       nodes,
-      pageId: PAGE,
       rootOffset: { x: 0, y: 0 },
       wrap: 'never',
       parentBoardId: parent,
@@ -207,7 +196,7 @@ describe('buildTree — patch-mode API', () => {
     expect(r.rootIds).toEqual(r.shapes.map((s) => s.id));
     expect(r.shapes.every((s) => s.parentId === parent && s.frameId === parent)).toBe(true);
     // Default: a synthetic board groups them.
-    const auto = buildTree({ nodes, pageId: PAGE, rootOffset: { x: 0, y: 0 } });
+    const auto = buildTree({ nodes, rootOffset: { x: 0, y: 0 } });
     expect(auto.shapes).toHaveLength(3);
     expect(auto.rootIds).toHaveLength(1);
     expect(auto.shapes[0]!.parentId).toBe(ROOT_ID);
@@ -231,7 +220,7 @@ describe('buildTree — patch-mode API', () => {
         dataAttrs: { 'data-name': 'Mirror' },
       }),
     ];
-    const r = buildTree({ nodes, pageId: PAGE, rootOffset: { x: 0, y: 0 } });
+    const r = buildTree({ nodes, rootOffset: { x: 0, y: 0 } });
     expect(byName(r.shapes, 'Mirror')).toMatchObject({
       x: 50,
       y: 50,

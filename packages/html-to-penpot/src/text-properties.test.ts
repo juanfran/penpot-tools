@@ -1,9 +1,4 @@
-/**
- * Verifies that text typography survives the headless measurement: in the
- * property-card session I observed `letter-spacing` and `text-transform`
- * apparently dropped on the page. We pin the actual converter behaviour here
- * so future regressions are caught before reaching the LLM loop.
- */
+/** `letter-spacing` and `text-transform` survive the headless measurement. */
 import { describe, expect, it } from 'vitest';
 import type { Uuid } from '@penpot-tools/converter/types';
 import { htmlToChanges } from './index';

@@ -14,26 +14,25 @@ Engine rules and map: [`docs/write-engine.md`](../../docs/write-engine.md).
 ```ts
 buildShapesFromHtml(html, ctx): Promise<BuiltShapes>
   // { shapes, rootIds, rootShapeId, rootShapeName, nodeToShape, shapeToNode,
-  //   warnings, measured, referencedTokens, groupIds }   — no changes
+  //   warnings, measured, groupIds }   — no changes
 htmlToChanges(html, ctx): Promise<ChangeBundle>
   // add-obj per shape + reg-objects(roots, groups); also returns `shapes`, `rootIds`
-buildTree(input) / measureTextJobs(shapes, jobs, opts)   // the sync + async halves
-placeFreeSpot(objects, w, h, { parentId?, gap? })        // right of the page content
+buildTree(input)                                         // the sync half (no text measurement)
+placeFreeSpot(objects, { parentId?, gap? })              // right of the page content
 shapesToAddChanges(shapes, pageId, { rootIds, index? }) / regObjectsChange
 penpotFontsCss(html, baseUrl) / PREFLIGHT_CSS             // render HTML like the measurer
 ```
 
 `BuildContext` (all optional but `pageId`): `parentId`, `frameId` (defaults
-to `parentId`; pass it when the parent is a group), `index` (root slot;
-omitted = appended = on top), `rootName`, `rootPosition` (else placed right
+to `parentId`; pass it when the parent is a group), `rootName`, `rootPosition` (else placed right
 of `existingObjects`, else 0,0), `existingObjects` (page objects), `wrap`
-(`auto` | `never`), `preserveIds`, `penpotBaseUrl` + `penpotToken` +
+(`auto` | `never`), `penpotBaseUrl` + `penpotToken` +
 `fontCatalog` + `textRenderer` (fonts and text measurement from the
 instance), `renderer` (what angled linear gradients are stored for;
 default `textRenderer`, else `wasm`: see Visuals), `tokens` (the file's
 tokens: see Tokens), `typographies`
 (the file's library typographies, `{ fileId, typographies }`), `tokensCss`,
-`fontsCss`, `autoLoadFonts`, `background`, `maxWidth/Height` (the measuring
+`autoLoadFonts`, `maxWidth` (the measuring
 viewport), `cssParent` (page box of the plain board the top-level elements
 go into: positioned ones keep their CSS coordinates in it, see Root),
 `topLevel` (`page` | `hug`: how the top-level elements are laid out, see Root).
@@ -114,8 +113,7 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    first pass's grow types and the texts measured again.
 4. `changes/builder.ts`: one `add-obj` per shape. Children need no `index`
    (Penpot's `add-shape` keeps a parent `shapes` list that already names
-   them). Roots get one only with `ctx.index`; otherwise they are appended,
-   i.e. painted on top (Penpot `(conj shapes id)`, same in penpot-edit's
+   them); roots are appended, i.e. painted on top (Penpot `(conj shapes id)`, same in penpot-edit's
    applier). `reg-objects` names the roots and groups.
 
 ## Element → shape
@@ -138,7 +136,6 @@ own unless loose text surrounds them; `data-type="text"` forces one text.
 content — whitespace collapsed, at most 280 characters like Penpot's
 `generate-shape-name` — and other layers after their `id`, `aria-label`,
 first class, else the tag; `Image` for pictures; `build/names.ts`),
-`data-id` (with `preserveIds`; malformed/duplicate → new id + warning),
 `data-type`, `data-sizing="<h> <v>"` (fix | auto | fill), `data-hidden`,
 `data-locked` / `data-penpot-blocked` → `blocked`, `data-penpot-locked` →
 `locked`, `data-grow-type`, `data-typography` (below).
@@ -418,30 +415,14 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   authored, the width when CSS shrink-wraps them (inline-block/-flex,
   absolute, `fit-content`, a top-level element measured hugging: `topLevel`)
   without an authored width; else they keep their size.
-- **`fill` in a hugging board** (`layout/fill-in-hug.ts`): Penpot sizes an
-  `auto` board without its `fill` children (they count with their min,
-  0.01), so a sibling's edit would squeeze them. CSS sizes the line from
-  every child's content (max-content) and then stretches. The import keeps
-  that behaviour:
-  - main axis: no free space to grow into → content sizing;
-  - a stretched **text** (cross axis) is imported at its content size
-    (auto-width; a wrapped one keeps its width as auto-height/fix), placed by
-    its `text-align` (`align-self: center | end`) — it looks the same and a
-    sibling's edit cannot wrap it;
-  - a stretched **board without a box** (no fill, stroke, shadow) whose
-    content starts at the start → content sizing;
-  - anything else (cards with a background: equal heights are the point):
-    what a designer does in Penpot. Per line (wrapped lines: same cross
-    start), when no non-fill item already holds the line's size, the `fill`
-    item whose content is the line's size (the tallest card) gets content
-    sizing (hugs, so it holds the line and grows with its content); the
-    others keep `fill` and stretch to it. No `layoutItemMinW/H` is derived:
-    a min frozen at the measured stretch made a card overflow as soon as a
-    row was added to it. An authored min stays.
-  - a grid's `auto` track (implicit rows) is sized the same way: per track
-    no non-fill item holds, the item with the largest content hugs (or keeps
-    its size) and the others stretch to it, so a row of stretched cards
-    keeps its height instead of collapsing to 0.01.
+- **`fill` in a hugging board** (`layout/fill-in-hug.ts`, cases in its
+  header): Penpot sizes an `auto` board without its `fill` children, CSS from
+  every child's content. Main axis → content sizing; a stretched text → its
+  content size, placed by its `text-align`; a stretched board without a box →
+  content sizing; cards with one: the item whose content is the line's size
+  hugs and holds the line, the others keep `fill`. A grid's `auto` track the
+  same way, per track. No `layoutItemMinW/H` is derived; an authored min
+  stays.
 - **Stretched boards never hug** (`resolveStretchedHug`, after
   `fill-in-hug`, parents first): a flex board left `auto` on an axis where
   Chromium drew it larger than its content (hugging children counted by
@@ -458,33 +439,18 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   The markup import adds the editor's own rule on top (`hugAxesToFix`):
   a created board that ends up hugging around `fill` children (copies sized
   after the build) is fixed at its measured size, one note.
-- **Fill shares** (`layout/fill-shares.ts`, after the sizings are final):
-  Penpot grows main-axis `fill` items by equal shares from their min size
-  (both layouts), CSS from their flex-basis by flex-grow, freezing the ones a
-  min / max clamps. Per flex board that does not hug its main axis, the
-  browser's sizes are compared with Penpot's sharing (on the browser's
-  content box): when they differ, the `fill` items held at their min that
-  Penpot would draw larger become `fix` at the measured size (kept only when
-  it makes nothing worse; a `flex:1` sidebar with `min-width:300px` beside a
-  `flex:1` main: 200 / 300, not 100 / 400), warned per board: they no
-  longer stretch when the board grows (CSS grows them again past the min),
-  with the size `fill` would give. An item held at its max is never fixed
-  (a fixed max does not shrink with the board and starved its fill siblings
-  to 0.01 on a later resize: verifier B5 F1); an item Penpot already sizes
-  as the browser stays `fill`. What still differs (unequal flex-grow, a
-  basis, an inactive min, a held max) keeps `fill` and is warned per board
-  with both sizes.
-  A wrapping board is compared line by line: the browser's lines read from
-  its boxes (an item that does not continue the flow starts one), Penpot's
-  broken in layout order by each child's min size (`fill`) or size, margins
-  and gaps (past the main space by 0.01 WASM / 0.5 CLJS); lines that differ
-  are warned with both. `data-sizing` is never changed. The markup patch
-  runs the same check (`resolveBoardFillShares`, exported) on the boards it
-  changes the layout of. Both sharings (`penpotFillShares`, and
-  `cssFillShares`: CSS's for `flex:1` items in a given box) live in
-  penpot-geom `flex-shares.ts`; penpot-edit's `lint/fill-shares.ts` uses them
-  after any write that re-lays out an existing board (an `edit resize`, …),
-  where no browser measured the new size.
+- **Fill shares** (`layout/fill-shares.ts`, cases in its header; after the
+  sizings are final): Penpot shares the main axis among `fill` items equally
+  from their min size, CSS by flex-basis and flex-grow. Where they differ, a
+  `fill` item held at its min becomes `fix` at the measured size (warned, only
+  when it makes nothing worse); one held at its max never does; any other
+  difference (also in how a wrapping board breaks its lines) keeps `fill` and
+  is warned per board with both sizes. `data-sizing` is never changed. The
+  markup patch runs the same check (`resolveBoardFillShares`, exported) on the
+  boards it changes the layout of. Both sharings live in penpot-geom
+  `flex-shares.ts`; penpot-edit's `lint/fill-shares.ts` uses them after any
+  write that re-lays out an existing board, where no browser measured the new
+  size.
 - **`align-items: stretch` → `start`** (`layout/stretch-align.ts`, after
   the sizings are final): Penpot's CLJS layout (the SVG renderer, a
   profile's default) places a `stretch` board's items without their

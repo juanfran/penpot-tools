@@ -75,8 +75,8 @@ export interface StyleClaims {
   text: TokenClaim[];
 }
 
-/** Split on top-level separators (spaces and/or commas), keeping `(...)` groups whole. */
-export function splitCss(value: string, sep: 'space' | 'comma' = 'space'): string[] {
+/** Split on top-level separators (spaces, commas or `;`), keeping quotes and `(...)` groups whole. */
+function splitCss(value: string, sep: 'space' | 'comma' | 'semicolon' = 'space'): string[] {
   const out: string[] = [];
   let depth = 0;
   let cur = '';
@@ -90,7 +90,7 @@ export function splitCss(value: string, sep: 'space' | 'comma' = 'space'): strin
     if (ch === '"' || ch === "'") quote = ch;
     if (ch === '(') depth++;
     if (ch === ')') depth = Math.max(0, depth - 1);
-    const isSep = sep === 'space' ? /\s/.test(ch) : ch === ',';
+    const isSep = sep === 'space' ? /\s/.test(ch) : ch === (sep === 'comma' ? ',' : ';');
     if (isSep && depth === 0) {
       if (cur.trim()) out.push(cur.trim());
       cur = '';
@@ -156,15 +156,11 @@ function componentKind(s: string): 'color' | 'width' | 'style' {
   return 'color';
 }
 
-/** CSS 1–4 value expansion to top/right/bottom/left (padding, margin, border-width). */
+/**
+ * CSS 1–4 value expansion to top/right/bottom/left (padding, margin,
+ * border-width) or to the corners TL/TR/BR/BL (border-radius).
+ */
 function expandSides(parts: string[]): string[] | null {
-  if (parts.length < 1 || parts.length > 4) return null;
-  const [a, b = a, c = a, d = b] = parts as [string, string?, string?, string?];
-  return [a, b!, c!, d!];
-}
-
-/** CSS `border-radius` expansion to TL, TR, BR, BL (r1..r4). */
-function expandCorners(parts: string[]): string[] | null {
   if (parts.length < 1 || parts.length > 4) return null;
   const [a, b = a, c = a, d = b] = parts as [string, string?, string?, string?];
   return [a, b!, c!, d!];
@@ -178,17 +174,15 @@ function perSlot(prop: string, values: string[], slots: readonly string[]): Toke
 function valueClaim(prop: string, value: string, attrs: readonly string[]): TokenClaim {
   const ref = parseVarRef(value);
   if (ref) return { prop, attrs, ref };
-  if (hasVar(value)) {
-    const inner = firstVar(value);
-    if (inner)
-      return {
-        prop,
-        attrs: [],
-        clears: attrs,
-        ref: inner,
-        reason: `a token can only be linked when it is the whole value (${value})`,
-      };
-  }
+  const inner = firstVar(value);
+  if (inner)
+    return {
+      prop,
+      attrs: [],
+      clears: attrs,
+      ref: inner,
+      reason: `a token can only be linked when it is the whole value (${value})`,
+    };
   return { prop, attrs };
 }
 
@@ -212,17 +206,14 @@ function strokeShorthand(
   for (const p of parts) {
     const ref = parseVarRef(p);
     if (!ref) {
-      if (hasVar(p)) {
-        const inner = firstVar(p);
-        if (inner)
-          claims.push({
-            prop,
-            attrs: [],
-            ref: inner,
-            reason: `a token can only be linked when it is a whole component (${p})`,
-          });
-        continue;
-      }
+      const inner = firstVar(p);
+      if (inner)
+        claims.push({
+          prop,
+          attrs: [],
+          ref: inner,
+          reason: `a token can only be linked when it is a whole component (${p})`,
+        });
       continue;
     }
     // Which component is the var? Its fallback says; else what is missing.
@@ -356,7 +347,7 @@ function declarationClaims(prop: string, value: string): StyleClaims {
       box.push(...boxShadowClaims(v));
       break;
     case 'border-radius': {
-      const corners = expandCorners(splitCss(v.split('/')[0]!));
+      const corners = expandSides(splitCss(v.split('/')[0]!));
       if (corners) box.push(...perSlot(prop, corners, RADIUS));
       break;
     }
@@ -476,31 +467,13 @@ function declarationClaims(prop: string, value: string): StyleClaims {
 /** Split an inline style into declarations (`;` outside parentheses and quotes). */
 function declarations(style: string): Array<[string, string]> {
   const out: Array<[string, string]> = [];
-  let depth = 0;
-  let quote: string | null = null;
-  let cur = '';
-  const flush = () => {
-    const i = cur.indexOf(':');
-    if (i > 0) {
-      const prop = cur.slice(0, i).trim().toLowerCase();
-      const value = cur.slice(i + 1).trim();
-      if (prop && value) out.push([prop, value]);
-    }
-    cur = '';
-  };
-  for (const ch of style) {
-    if (quote) {
-      if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === '(') depth++;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
-    else if (ch === ';' && depth === 0) {
-      flush();
-      continue;
-    }
-    cur += ch;
+  for (const decl of splitCss(style, 'semicolon')) {
+    const i = decl.indexOf(':');
+    if (i <= 0) continue;
+    const prop = decl.slice(0, i).trim().toLowerCase();
+    const value = decl.slice(i + 1).trim();
+    if (prop && value) out.push([prop, value]);
   }
-  flush();
   return out;
 }
 

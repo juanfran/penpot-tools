@@ -1,4 +1,4 @@
-import type { PickedComputedStyle } from '../types';
+import type { MeasuredNode, MeasuredRect, PickedComputedStyle } from '../types';
 import { parsePx } from '../build/css';
 
 /**
@@ -84,16 +84,26 @@ export function layoutPadding(style: PickedComputedStyle): FrameLayoutFields['la
   };
 }
 
+/** Content box of a node: its border box minus padding and border. */
+export function contentBox({ rect, computedStyle }: MeasuredNode): MeasuredRect {
+  const p = layoutPadding(computedStyle);
+  return {
+    x: rect.x + p.p4,
+    y: rect.y + p.p1,
+    width: Math.max(0, rect.width - p.p2 - p.p4),
+    height: Math.max(0, rect.height - p.p1 - p.p3),
+  };
+}
+
 /**
  * CSS border width per side, top right bottom left (0 where the side is not
  * drawn: style `none` / `hidden`; a side without its own style reads the
  * top one). The one border reader of the package.
  */
 export function borderWidths(style: PickedComputedStyle): [number, number, number, number] {
-  const css = style as unknown as Record<string, string | undefined>;
   return (['Top', 'Right', 'Bottom', 'Left'] as const).map((s) => {
-    const bs = css[`border${s}Style`] ?? style.borderTopStyle;
-    return bs === 'none' || bs === 'hidden' ? 0 : (parsePx(css[`border${s}Width`] ?? '') ?? 0);
+    const bs = style[`border${s}Style`] ?? style.borderTopStyle;
+    return bs === 'none' || bs === 'hidden' ? 0 : (parsePx(style[`border${s}Width`]) ?? 0);
   }) as [number, number, number, number];
 }
 

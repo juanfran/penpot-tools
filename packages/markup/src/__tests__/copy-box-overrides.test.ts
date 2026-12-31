@@ -78,7 +78,6 @@ function kit() {
     layoutJustifyContent: 'start',
   });
   seed(file, pageId, [card, title, plain, host]);
-  (pageObjects(file, pageId) as Objects)[ids['title']!]!['name'] = 'Title';
   for (const k of ['card', 'plain']) {
     const p = planCreateComponent(file, { pageId, shapeIds: [ids[k]!] });
     file = post(file, p);

@@ -6,10 +6,9 @@
 import { describe, expect, it } from 'vitest';
 import { applyChanges, type Uuid } from '@penpot-tools/penpot-edit';
 import { frame, makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
-import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
-import { sameSizeText } from './helpers.ts';
+import { patchPage } from './helpers.ts';
 
 const SIDES = {
   strokeWidthTop: 'bw',
@@ -48,8 +47,6 @@ function scene(appliedTokens: Record<string, string>, sideWidths = true) {
   return { file, box: box.id as Uuid };
 }
 
-const plan = (file: ReturnType<typeof makeFile>, markup: string) =>
-  planMarkupPatch({ file, pageId: file.pageId, target: 'page', markup, measureText: sameSizeText });
 const shapeOf = (file: ReturnType<typeof makeFile>, id: Uuid) =>
   pageObjects(file, file.pageId)[id] as Record<string, any>;
 
@@ -59,13 +56,13 @@ describe('border-width tokens', () => {
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
     expect(markup).toMatch(/border:var\(--bw, 2px\) solid #222222/);
     expect(markup).not.toMatch(/data-tokens="[^"]*strokeWidth/);
-    expect((await plan(file, markup)).changes).toEqual([]);
+    expect((await patchPage(file, markup)).changes).toEqual([]);
   });
 
   it('another token writes the four per-side keys; a literal width removes them', async () => {
     const { file, box } = scene(SIDES);
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
-    const p = await plan(file, markup.replace('var(--bw, 2px)', 'var(--bw-thick, 4px)'));
+    const p = await patchPage(file, markup.replace('var(--bw, 2px)', 'var(--bw-thick, 4px)'));
     applyChanges(file, p.changes);
     const s = shapeOf(file, box);
     expect(s.appliedTokens).toEqual({
@@ -76,8 +73,8 @@ describe('border-width tokens', () => {
     });
     expect(s.strokes[0]).toMatchObject({ strokeWidth: 4, strokeWidthTop: 4, strokeWidthLeft: 4 });
     const again = await toEditableMarkup(file, [], { pageId: file.pageId });
-    expect((await plan(file, again)).changes).toEqual([]);
-    const lit = await plan(file, again.replace(/var\(--bw-thick, 4px\)/, '3px'));
+    expect((await patchPage(file, again)).changes).toEqual([]);
+    const lit = await patchPage(file, again.replace(/var\(--bw-thick, 4px\)/, '3px'));
     applyChanges(file, lit.changes);
     expect(Object.keys(shapeOf(file, box).appliedTokens ?? {})).toEqual([]);
     expect(shapeOf(file, box).strokes[0]).toMatchObject({ strokeWidth: 3, strokeWidthBottom: 3 });
@@ -87,8 +84,8 @@ describe('border-width tokens', () => {
     const { file, box } = scene({ strokeWidth: 'bw' }, false);
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
     expect(markup).toMatch(/border:var\(--bw, 2px\)/);
-    expect((await plan(file, markup)).changes).toEqual([]);
-    const p = await plan(file, markup.replace('var(--bw, 2px)', 'var(--bw2, 3px)'));
+    expect((await patchPage(file, markup)).changes).toEqual([]);
+    const p = await patchPage(file, markup.replace('var(--bw, 2px)', 'var(--bw2, 3px)'));
     applyChanges(file, p.changes);
     expect(shapeOf(file, box).appliedTokens).toEqual({
       strokeWidthTop: 'bw2',

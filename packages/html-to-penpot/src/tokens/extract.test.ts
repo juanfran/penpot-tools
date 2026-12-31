@@ -48,7 +48,6 @@ function linked(style: string, tokens: CatalogToken[], target: LinkTarget = fram
   return {
     applied: Object.fromEntries([...out].filter(([, v]) => v)),
     warnings,
-    referenced: [...linker.referenced],
   };
 }
 
@@ -196,7 +195,6 @@ describe('TokenLinker with the file tokens', () => {
     const r = linked('background: var(--color-surface, #0f172a)', tokens);
     expect(r.applied).toEqual({ fill: 'color.surface' });
     expect(r.warnings).toEqual([]);
-    expect(r.referenced).toEqual(['color.surface']);
   });
 
   it('handles DTCG names with dots and dashes', () => {

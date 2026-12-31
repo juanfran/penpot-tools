@@ -13,6 +13,7 @@
 import type { Shape, Uuid } from '@penpot-tools/converter/types';
 import type { SizeOverride } from '../measure/headless';
 import type { MeasuredNode } from '../types';
+import { isRowBoard } from '../layout/stretch-align';
 import type { BuildTreeResult } from './tree';
 import { layoutPadding } from '../layout/flex';
 
@@ -78,7 +79,7 @@ export function textFitOverrides(tree: BuildTreeResult): SizeOverride[] {
     const s = shapeOf(n);
     const parent = s ? byId.get(s['parentId'] as Uuid) : undefined;
     if (!s || !n.domPath || parent?.['layout'] !== 'flex') continue;
-    const row = String(parent['layoutFlexDir'] ?? 'row').startsWith('row');
+    const row = isRowBoard(parent);
     if (s[row ? 'layoutItemHSizing' : 'layoutItemVSizing'] !== 'auto') continue;
     const k = n.domPath.join('/');
     const o = byPath.get(k);
@@ -119,8 +120,6 @@ export function mergeFittedNodes(
     return {
       ...n,
       rect: b.rect,
-      offsetWidth: b.offsetWidth,
-      offsetHeight: b.offsetHeight,
       // `transform-origin` (in px) follows the fitted box.
       ...(b.transformOrigin ? { transformOrigin: b.transformOrigin } : {}),
       ...(g && !n.dataAttrs['data-grow-type']

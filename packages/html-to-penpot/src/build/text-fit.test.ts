@@ -16,8 +16,6 @@ const n = (
     childIndices: [],
     semanticTag: tag,
     rect: { x, y: 0, width: 10, height: 10 },
-    offsetWidth: 10,
-    offsetHeight: 10,
     computedStyle: {},
     dataAttrs: {},
     ...extra,

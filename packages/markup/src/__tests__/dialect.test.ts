@@ -11,8 +11,7 @@ import { parseHtml, serializeNodes, type MElement } from '../html.ts';
 import { parseSizing, parseTokenList, formatTokenList } from '../dialect.ts';
 import { readTextParagraphs, looksLikeText, textsEqual } from '../text.ts';
 import { toEditableMarkup } from '../serialize.ts';
-import { fileFromPage } from '../fixture.ts';
-import { cardFile, fixturePage } from './helpers.ts';
+import { fileFromPage, cardFile, fixturePage } from './helpers.ts';
 
 describe('HTML parser', () => {
   it('parses elements, attributes, void and self-closing tags, entities', () => {

@@ -40,3 +40,9 @@ export function layerName(node: MeasuredNode, kind: string): string {
   if (kind === 'image') return 'Image';
   return hintName(node) ?? node.semanticTag;
 }
+
+/** A node in a message: `"data-name"`, else `<tag>`. */
+export function nodeLabel(node: MeasuredNode): string {
+  const name = node.dataAttrs['data-name'];
+  return name ? `"${name}"` : `<${node.semanticTag}>`;
+}

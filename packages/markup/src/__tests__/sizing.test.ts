@@ -9,7 +9,7 @@ import { makeFile, seed } from '@penpot-tools/penpot-edit/testing';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
-import { charWidthText, frame, modsOf, rect, text, uuid } from './helpers.ts';
+import { charWidthText, frame, modsOf, rect, tagOf, text, uuid } from './helpers.ts';
 
 function dashboard() {
   const file = makeFile();
@@ -134,19 +134,18 @@ describe('hug and fill sizes are not pinned in px', () => {
   it('writes fill as stretch/flex and hug without a length', async () => {
     const { file, ids } = dashboard();
     const markup = await toEditableMarkup(file, [ids.main], { pageId: file.pageId, legend: false });
-    const tag = (id: string) => new RegExp(`<div data-id="${id}"[^>]*>`).exec(markup)![0];
     // header: fill on the column's cross axis, hug height (main axis)
-    expect(tag(ids.header)).toContain('align-self:stretch');
-    expect(tag(ids.header)).not.toMatch(/[;"]width:|[;"]height:/);
+    expect(tagOf(markup, ids.header)).toContain('align-self:stretch');
+    expect(tagOf(markup, ids.header)).not.toMatch(/[;"]width:|[;"]height:/);
     // column: hug in a row → no width (main), fit-content height (cross)
-    expect(tag(ids.column)).not.toMatch(/[;"]width:/);
-    expect(tag(ids.column)).toContain('height:fit-content');
+    expect(tagOf(markup, ids.column)).not.toMatch(/[;"]width:/);
+    expect(tagOf(markup, ids.column)).toContain('height:fit-content');
     // title: fill width (stretch) and auto-height (no height)
-    expect(tag(ids.title)).not.toMatch(/[;"](width|height):/);
+    expect(tagOf(markup, ids.title)).not.toMatch(/[;"](width|height):/);
     // fixed sizes and the root keep px
-    expect(tag(ids.button)).toContain('width:141px');
-    expect(tag(ids.stats)).toContain('height:100px');
-    expect(tag(ids.main)).toContain('width:1000px');
+    expect(tagOf(markup, ids.button)).toContain('width:141px');
+    expect(tagOf(markup, ids.stats)).toContain('height:100px');
+    expect(tagOf(markup, ids.main)).toContain('width:1000px');
     // and it round-trips with zero changes
     const p = await planMarkupPatch({
       file,
@@ -161,7 +160,7 @@ describe('hug and fill sizes are not pinned in px', () => {
   it('a px width given to a hugging board fixes it at that width (as resizing it in the editor)', async () => {
     const { file, ids } = dashboard();
     const markup = await toEditableMarkup(file, [ids.main], { pageId: file.pageId });
-    const tag = new RegExp(`<div data-id="${ids.column}"[^>]*>`).exec(markup)![0];
+    const tag = tagOf(markup, ids.column);
     expect(tag).toContain('data-sizing="auto auto"');
     const p = await planMarkupPatch({
       file,
@@ -251,7 +250,7 @@ describe('new layers inherit the design text style', () => {
   it('the root carries the dominant font-family and colour; a new text takes them', async () => {
     const { file, ids } = dashboard();
     const markup = await toEditableMarkup(file, [ids.main], { pageId: file.pageId, legend: false });
-    const root = new RegExp(`<div data-id="${ids.main}"[^>]*>`).exec(markup)![0];
+    const root = tagOf(markup, ids.main);
     expect(root).toContain('font-family:Inter');
     expect(root).toContain('color:#111111');
     const statsTag = new RegExp(`<div data-id="${ids.stats}"[^>]*></div>`).exec(markup)![0];
@@ -310,8 +309,7 @@ describe('authored sizes of leaves', () => {
   });
 
   it('an auto-width text in a plain board takes its new content width', async () => {
-    const { file, ids } = dashboard();
-    const objects = pageObjects(file, file.pageId);
+    const { file } = dashboard();
     const free = frame({ id: uuid(), name: 'Free', x: 1200, y: 0, width: 300, height: 100 });
     const label = text({
       id: uuid(),
@@ -325,7 +323,6 @@ describe('authored sizes of leaves', () => {
       text: 'Hello',
     });
     seed(file, file.pageId, [free, label]);
-    void objects;
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
     const p = await planMarkupPatch({
       file,
@@ -336,6 +333,5 @@ describe('authored sizes of leaves', () => {
     });
     const post = pageObjects(simulate(file, p.changes).post, file.pageId);
     expect(post[label.id]).toMatchObject({ x: 1210, y: 10, width: 110, height: 20 });
-    void ids;
   });
 });

@@ -9,7 +9,7 @@ import type { NormalLineHeight } from '@penpot-tools/penpot-text';
 import { planMarkupPatch, type MarkupPatchInput } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import type { Rec } from '../shapes.ts';
-import { cardFile, charWidthText, sameSizeText } from './helpers.ts';
+import { cardFile, charWidthText, patchPage, sameSizeText } from './helpers.ts';
 
 /** Inter-like `normal`: 17px at 14px, 24px at 20px. */
 function fakeNormal() {
@@ -27,21 +27,12 @@ function fakeNormal() {
   return { fn, calls };
 }
 
-async function setup(extra: Partial<MarkupPatchInput> = {}) {
+async function setup() {
   const { file, ids } = cardFile();
   const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
   const normal = fakeNormal();
   const plan = (m: string, more: Partial<MarkupPatchInput> = {}) =>
-    planMarkupPatch({
-      file,
-      pageId: file.pageId,
-      target: 'page',
-      markup: m,
-      measureText: sameSizeText,
-      measureNormalLineHeights: normal.fn,
-      ...extra,
-      ...more,
-    });
+    patchPage(file, m, { measureNormalLineHeights: normal.fn, ...more });
   return { file, ids, markup, plan, normal };
 }
 

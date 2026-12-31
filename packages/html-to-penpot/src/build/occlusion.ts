@@ -1,4 +1,5 @@
-import type { Shape, Uuid } from '@penpot-tools/converter/types';
+import type { Fill, Shape, Uuid } from '@penpot-tools/converter/types';
+import type { MeasuredRect } from '../types';
 
 /**
  * Walk the built shape tree and warn when a shape is fully covered by a
@@ -20,22 +21,12 @@ import type { Shape, Uuid } from '@penpot-tools/converter/types';
  *   - The occluder must have at least one fill with `fillOpacity ≥ 0.95`
  *     (semi-transparent overlays don't hide what's behind them).
  *
- * Returns one warning per occluded shape. Each warning names the hidden
- * shape and the occluder so the LLM can act without re-investigating.
+ * Returns one warning per covering layer. Each warning names the hidden
+ * shapes and the occluder so the LLM can act without re-investigating.
  */
 const OPAQUE_THRESHOLD = 0.95;
 
-interface FillEntry {
-  fillOpacity?: number;
-  fillColor?: string;
-  fillColorGradient?: { stops: { opacity?: number }[] };
-}
-
-interface ShapeWithFills {
-  fills?: FillEntry[];
-}
-
-function isOpaqueFill(f: FillEntry): boolean {
+function isOpaqueFill(f: Fill): boolean {
   // Solid colour: fillOpacity covers the whole shape.
   if (f.fillColor) {
     return (f.fillOpacity ?? 1) >= OPAQUE_THRESHOLD;
@@ -52,21 +43,14 @@ function isOpaqueFill(f: FillEntry): boolean {
 }
 
 function hasOpaqueFill(s: Shape): boolean {
-  const fills = (s as Shape & ShapeWithFills).fills;
+  const fills = (s as { fills?: Fill[] }).fills;
   if (!fills || fills.length === 0) return false;
   return fills.some(isOpaqueFill);
 }
 
-interface BoundedShape {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 /** Pull the AABB; defaults to 0/0 when a Shape variant doesn't carry it. */
-function bounds(s: Shape): BoundedShape {
-  const v = s as Partial<BoundedShape>;
+function bounds(s: Shape): MeasuredRect {
+  const v = s as Partial<MeasuredRect>;
   return { x: v.x ?? 0, y: v.y ?? 0, width: v.width ?? 0, height: v.height ?? 0 };
 }
 
@@ -87,33 +71,8 @@ export function detectOcclusions(
   /** CSS absolute/fixed layers: over in-flow content (and with their content) they never warn. */
   overlays: ReadonlySet<Uuid> = new Set(),
 ): string[] {
-  // Build child / descendant / ancestor lookups once.
   const byId = new Map<Uuid, Shape>();
   for (const s of shapes) byId.set(s.id, s);
-
-  const childrenOf = new Map<Uuid, Uuid[]>();
-  for (const s of shapes) {
-    if (s.id === s.parentId) continue;
-    const arr = childrenOf.get(s.parentId) ?? [];
-    arr.push(s.id);
-    childrenOf.set(s.parentId, arr);
-  }
-
-  const descendantsCache = new Map<Uuid, Set<Uuid>>();
-  function descendantsOf(id: Uuid): Set<Uuid> {
-    const cached = descendantsCache.get(id);
-    if (cached) return cached;
-    const out = new Set<Uuid>();
-    const stack = [...(childrenOf.get(id) ?? [])];
-    while (stack.length) {
-      const c = stack.pop()!;
-      if (out.has(c)) continue;
-      out.add(c);
-      for (const cc of childrenOf.get(c) ?? []) stack.push(cc);
-    }
-    descendantsCache.set(id, out);
-    return out;
-  }
 
   const ancestorsCache = new Map<Uuid, Set<Uuid>>();
   function ancestorsOf(id: Uuid): Set<Uuid> {
@@ -145,14 +104,13 @@ export function detectOcclusions(
     if (sb.width <= 0 || sb.height <= 0) continue;
 
     const sAnc = ancestorsOf(s.id);
-    const sDesc = descendantsOf(s.id);
 
     for (let j = i + 1; j < shapes.length; j++) {
       const l = shapes[j]!;
       if (l.id === rootShapeId) continue;
       if ((l.rotation ?? 0) !== 0) continue;
       if (sAnc.has(l.id)) continue;
-      if (sDesc.has(l.id)) continue;
+      if (ancestorsOf(l.id).has(s.id)) continue;
       if (!hasOpaqueFill(l)) continue;
       if (!fullyContains(l, s)) continue;
       // A positioned layer over in-flow content is a deliberate overlay

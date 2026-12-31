@@ -12,8 +12,7 @@
  * fonts, and compares the two images. The images land in
  * `tmp/verify/builder/` (git-ignored). The file is deleted afterwards.
  *
- * Env: `PENPOT_BASE_URL` / `PENPOT_TOKEN` (default: the viewer's
- * `~/.config/penpot-tools/state.json`), `PENPOT_TEST_PROJECT_ID`.
+ * Env: see `packages/penpot-edit/src/testing/conformance-env.ts`.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -270,9 +269,9 @@ describe.skipIf(!ENABLED)('html-to-penpot live conformance', () => {
       const media = await client.uploadMedia(fileId, png, 'avatar.png', 'image/png');
       const avatar = `<img data-name="Avatar" src="data:image/png;base64,${png.toString('base64')}" data-penpot-media-id="${media.id}" data-penpot-media-width="96" data-penpot-media-height="48" style="width:44px; height:44px; border-radius:22px; object-fit:cover; margin-left:auto;">`;
       const html = SETTINGS_PANEL_HTML.replace(
-        '<div data-name="Beta badge"',
-        '<div data-name="Beta badge"',
-      ).replace(/(<div data-name="Titles"[\s\S]*?<\/div>)/, `$1${avatar}`);
+        /(<div data-name="Titles"[\s\S]*?<\/div>)/,
+        `$1${avatar}`,
+      );
       const bundle = await htmlToChanges(html, {
         pageId,
         penpotBaseUrl: baseUrl,

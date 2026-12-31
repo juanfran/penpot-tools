@@ -27,8 +27,8 @@
  * rewrites the box's `computedStyle` as that flex container and sets
  * `boxLayout`, so the regular flex mapping does the rest.
  */
-import type { MeasuredNode, MeasuredRect, PickedComputedStyle } from '../types';
-import { isFlex, isGrid, layoutPadding } from '../layout/flex';
+import type { MeasuredNode, PickedComputedStyle } from '../types';
+import { contentBox, isFlex, isGrid } from '../layout/flex';
 import {
   isContentLength,
   isFixedLength,
@@ -50,8 +50,6 @@ const SHRINK_TO_FIT = new Set([
   'inline-table',
 ]);
 const BLOCK_LIKE = new Set(['block', 'flow-root', 'list-item', 'inline-block', 'inline']);
-
-type Kind = string;
 
 const px = (v: string | undefined) => parsePx(v ?? '') ?? 0;
 
@@ -108,23 +106,7 @@ export function hugOutsideLayout(node: MeasuredNode): { hugH: boolean; hugV: boo
 
 const near = (a: number, b: number) => Math.abs(a - b) <= TOL;
 
-/** Content box: the border box minus padding and border. */
-function contentBox(node: MeasuredNode, rect: MeasuredRect): MeasuredRect {
-  const p = layoutPadding(node.computedStyle);
-  return {
-    x: rect.x + p.p4,
-    y: rect.y + p.p1,
-    width: Math.max(0, rect.width - p.p2 - p.p4),
-    height: Math.max(0, rect.height - p.p1 - p.p3),
-  };
-}
-
-/** Untransformed border box (`rect` is already untransformed; see the walker). */
-function boxOf(node: MeasuredNode): MeasuredRect {
-  return node.rect;
-}
-
-/** 0 / 0.5 / 1 position on the main axis for a lone flex item, or null for stretch. */
+/** 0 / 0.5 / 1 position on the main axis for a lone flex item. */
 function justifyFactor(v: string): number {
   if (v === 'center' || v === 'space-around' || v === 'space-evenly') return 0.5;
   if (v === 'flex-end' || v === 'end' || v === 'right') return 1;
@@ -218,8 +200,6 @@ function planChip(
     width: w,
     height: h,
   };
-  text.offsetWidth = w;
-  text.offsetHeight = h;
   text.dataAttrs = { ...text.dataAttrs, 'data-grow-type': 'auto-width' };
   // The board aligns the text; the text itself is a plain block.
   text.computedStyle = { ...text.computedStyle, display: 'block' };
@@ -231,11 +211,11 @@ function planChip(
 function planBox(
   box: MeasuredNode,
   child: MeasuredNode,
-  childKind: Kind,
+  childKind: string,
   hug: { hugH: boolean; hugV: boolean },
 ): void {
-  const cb = contentBox(box, boxOf(box));
-  const c = boxOf(child);
+  const cb = contentBox(box);
+  const c = child.rect;
   const ccs = child.computedStyle;
   if (!BLOCK_LIKE.has(ccs.display) && !isFlex(ccs) && !isGrid(ccs)) return;
   if (ccs.display === 'inline') return; // line boxes add space the flex layout would not
@@ -270,7 +250,7 @@ function planBox(
  * module comment). `kinds[i]` is the shape kind of `nodes[i]`. Mutates the
  * node copies; parents are handled before their children.
  */
-export function planBoxLayouts(nodes: MeasuredNode[], kinds: readonly Kind[]): void {
+export function planBoxLayouts(nodes: MeasuredNode[], kinds: readonly string[]): void {
   for (const node of nodes) {
     if (kinds[node.index] !== 'frame') continue;
     if (node.childIndices.length !== 1) continue;

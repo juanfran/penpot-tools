@@ -8,10 +8,9 @@ import { describe, expect, it } from 'vitest';
 import { applyChanges, planTokens, simulate, type ReplicaFile } from '@penpot-tools/penpot-edit';
 import { frame, makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
 import { planMarkupImport } from '../import.ts';
-import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
-import { sameSizeText } from './helpers.ts';
+import { patchPage } from './helpers.ts';
 
 const TOKENS = [
   { name: 'space.4', type: 'spacing', value: '4' },
@@ -39,8 +38,6 @@ function picked(s: Record<string, any>, keys: readonly string[]): Record<string,
   for (const k of keys) {
     if (k === 'tokens')
       out[k] = Object.fromEntries(Object.entries(applied).sort(([a], [b]) => a.localeCompare(b)));
-    else if (k === 'layoutPadding' || k === 'layoutItemMargin' || k === 'layoutGap')
-      out[k] = s[k] ?? null;
     else out[k] = s[k] ?? null;
   }
   return out;
@@ -120,13 +117,7 @@ async function viaPatch(decl: string, keys: readonly string[]) {
     (_m, head: string, style: string) => `${head}${style};${decl.replaceAll('"', "'")}"`,
   );
   expect(edited).not.toBe(markup);
-  const plan = await planMarkupPatch({
-    file,
-    pageId: file.pageId,
-    target: 'page',
-    markup: edited,
-    measureText: sameSizeText,
-  });
+  const plan = await patchPage(file, edited);
   const objects = pageObjects(simulate(file, plan.changes).post, file.pageId);
   return { attrs: picked(objects[box.id]!, keys), warnings: plan.warnings };
 }
@@ -277,13 +268,7 @@ describe('patch: offsets as the import measures them', () => {
       (_m, head: string, style: string) =>
         `${head}${style.replace(/left:[^;]*;?|top:[^;]*;?/g, '')};${decl}"`,
     );
-    const plan = await planMarkupPatch({
-      file,
-      pageId: file.pageId,
-      target: 'page',
-      markup: edited,
-      measureText: sameSizeText,
-    });
+    const plan = await patchPage(file, edited);
     const s = pageObjects(simulate(file, plan.changes).post, file.pageId)[dot.id]!;
     return { x: s['x'], y: s['y'] };
   }

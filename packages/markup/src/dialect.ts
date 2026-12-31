@@ -158,51 +158,6 @@ export const GEOMETRY_PROPS = new Set([
   'box-sizing',
 ]);
 
-export const LAYOUT_CONTAINER_PROPS = new Set([
-  'display',
-  'flex-direction',
-  'flex-wrap',
-  'align-items',
-  'align-content',
-  'justify-content',
-  'justify-items',
-  'gap',
-  'row-gap',
-  'column-gap',
-  'padding',
-  'padding-top',
-  'padding-right',
-  'padding-bottom',
-  'padding-left',
-  'grid-template-columns',
-  'grid-template-rows',
-  'grid-auto-flow',
-]);
-
-export const LAYOUT_ITEM_PROPS = new Set([
-  'flex',
-  'flex-grow',
-  'align-self',
-  'justify-self',
-  'margin',
-  'margin-top',
-  'margin-right',
-  'margin-bottom',
-  'margin-left',
-  'min-width',
-  'max-width',
-  'min-height',
-  'max-height',
-  'z-index',
-  'grid-row-start',
-  'grid-row-end',
-  'grid-column-start',
-  'grid-column-end',
-  'grid-row',
-  'grid-column',
-  'grid-area',
-]);
-
 export type Sizing = 'fix' | 'fill' | 'auto';
 
 export function parseSizing(v: string | undefined): [Sizing, Sizing] | null {

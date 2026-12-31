@@ -16,6 +16,7 @@ import {
 import { makeFile } from '@penpot-tools/penpot-edit/testing';
 import { planMarkupImport } from '../import.ts';
 import { pageObjects, type Objects } from '../shapes.ts';
+import { layer } from './helpers.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -56,18 +57,6 @@ async function kit() {
     file = simulate(file, p.changes).post;
   }
   return { file, pageId };
-}
-
-function layer(objects: Objects, rootId: Uuid, name: string): Rec | undefined {
-  const stack = [rootId];
-  while (stack.length) {
-    const id = stack.pop()!;
-    const s = objects[id];
-    if (!s) continue;
-    if (id !== rootId && s['name'] === name) return s;
-    stack.push(...((s['shapes'] as Uuid[] | undefined) ?? []));
-  }
-  return undefined;
 }
 
 async function overrideIn(markup: string) {
@@ -185,9 +174,6 @@ describe('paint overrides on copy layers', () => {
 
   it('color on a nested copy (a copy inside a copy) recolours its paths', async () => {
     const k = await kit();
-    const icon = Object.values(pageObjects(k.file, k.pageId)).find(
-      (s) => (s as Rec)['name'] === 'Icon' && (s as Rec)['mainInstance'],
-    ) as Rec;
     const card = await planMarkupImport({
       file: k.file,
       pageId: k.pageId,
@@ -211,7 +197,6 @@ describe('paint overrides on copy layers', () => {
     const glyph = layer(o, plan.rootIds[0]!, 'Glyph')!;
     expect((glyph['strokes'] as Rec[])[0]).toMatchObject({ strokeColor: '#ff00ff' });
     expect((glyph['appliedTokens'] as Rec | undefined)?.['strokeColor']).toBeUndefined();
-    expect(icon).toBeDefined();
     expect(plan.warnings.join('\n')).not.toMatch(/ignored/);
   });
 

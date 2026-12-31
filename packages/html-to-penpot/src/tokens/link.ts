@@ -73,8 +73,6 @@ export interface LinkTarget {
 
 export class TokenLinker {
   private readonly byKey = new Map<string, CatalogToken[]>();
-  /** Distinct token names that were linked (or, without a catalog, referenced). */
-  readonly referenced = new Set<string>();
 
   constructor(private readonly catalog?: TokenCatalog) {
     for (const t of catalog?.tokens ?? []) {
@@ -83,10 +81,6 @@ export class TokenLinker {
       if (list) list.push(t);
       else this.byKey.set(k, [t]);
     }
-  }
-
-  get hasCatalog(): boolean {
-    return !!this.catalog;
   }
 
   /** The CSS value of the token a custom property names (exact name first), or undefined. */
@@ -194,7 +188,6 @@ export class TokenLinker {
         }
       }
       for (const a of attrs) out.set(a, name);
-      if (attrs.length) this.referenced.add(name);
     }
     return out;
   }

@@ -14,7 +14,6 @@ import {
   toEditableMarkup,
   planMarkupPatch,
   planMarkupImport,
-  previewMarkup,
   MarkupError,
 } from '@penpot-tools/markup';
 import { executeWrite } from '@penpot-tools/penpot-edit';
@@ -29,8 +28,6 @@ const plan = await planMarkupPatch({
   penpot: { baseUrl, token },         // text measurement (penpot-text)
 });
 const res = await executeWrite({ client, store, fileId: file.id, plan, dryRun });
-// dry run preview when Penpot's renderer is not available (approximate)
-const { html, tokensCss } = await previewMarkup(plan, file, { pageId });
 
 // import mode
 const imp = await planMarkupImport({ file, pageId, markup: html, parentId?, position?, name?, index?, above?, below?, libraries? });
@@ -44,18 +41,14 @@ const imp = await planMarkupImport({ file, pageId, markup: html, parentId?, posi
 | `planMarkupPatch`  | `(input: MarkupPatchInput) → Promise<WritePlan>`; throws `MarkupError { issues: string[] }` listing **every** problem.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `planMarkupImport` | `(input: MarkupImportInput) → Promise<MarkupImportPlan>` (`landed`: where each root went). Page: artboards (a width, `data-viewport`, components) side by side, a flowing document (blocks without a width) as one page board, on top. Into a board: one child per top-level element, document order — last items of a flex board, cells of a grid (`cell`, else the element's own `grid-row` / `grid-column` / `grid-area` as a patch reads them, else the next free one), on top elsewhere; `index`/`above`/`below` as penpot-edit `placementIndex`. |
 | `describeLanded`   | `(file, pageId, rootIds, parentId?) → string[]`: the `landed` lines (place + parent-relative bounds) read from any state of the file, e.g. the written one after the layout pass.                                                                                                                                                                                                                                                                                                                                                                      |
-| `previewMarkup`    | `(plan, file, { pageId }) → Promise<{ html, tokensCss, approximate: true, file }>`                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
-`EditableMarkupOptions`: `pageId`, `resolveImageUrl` (default
-`penpot-media:<id>`), `tokens` (default `extractTokens(objects)`, as
-`get_html`), `legend` (default true), `maxPathLength` (default 400; longer
+`EditableMarkupOptions`: `pageId`, `legend` (default true), `maxPathLength` (default 400; longer
 `d` → `d="…"`, which a patch reads as the stored data), `indent` (default true),
 `renderer` (`wasm` default | `svg`: angled linear gradients read as that
 Penpot renderer draws them).
 
 `MarkupPatchInput`: `file`, `pageId`, `target` (shape id or `'page'`),
-`markup`, `prune?`, `tokens?` (values by CSS name or token name; beat the
-file's), `penpot?` (`{ baseUrl, token, renderer? }` for penpot-text; `renderer`
+`markup`, `prune?`, `penpot?` (`{ baseUrl, token, renderer? }` for penpot-text; `renderer`
 also stores gradients for it), `measureText?` /
 `measure?` / `measureNormalLineHeights?` (test doubles), `serialize?`
 (**must be the options `get_html` used**), `fontCatalog?` (team fonts),
@@ -232,39 +225,16 @@ The new layers are appended on top of their siblings (no `index`). A
 `parentId` that is not a board or a group (a rect, a path…) is refused:
 Penpot draws no children there.
 
-**On the page** (html-to-penpot `topLevel: 'page'`, `measure/tops.ts`),
-top-level elements that are clearly artboards are boards of their own, side
-by side, 100px apart, top-aligned, from `position` (else 100px right of the
-existing content): an authored width, `data-viewport`, a component
-(`data-main`, `data-variants`, a copy), inline-level, a picture, a lone
-text. They hug their content (no width: fit-content, wrapping at their
-column: `data-viewport`, else the page width); one that cannot hug (`fr` /
-`%` grid columns, `%` flex children) or measures ~0 wide is fixed at its
-max-content width (at most its column), else its column, warned. Anything
-else is one flowing document (a block without a width: `header` / `main` /
-`footer`, sections, two texts): the page's own `<body>` (its class, style
-and data attributes and `body` rules apply) is ONE page board holding those
-elements (and the document's positioned ones), named `name`, `<body
-data-name>`, else `Page`, as wide as the page (`<body data-viewport>`, else
-1440), a flex column when that lays them out exactly as the CSS flow (a
-`margin: 0 auto` container keeps its width), else a plain board; a flex /
-grid body keeps its layout. A document of one element is that element at
-the page width, unless body paints or lays it out. `vh` is a screen's
-height (900; `data-viewport="1440x900"`; warned). Both are warned with how to get separate boards. No CSS reset: the page
-is laid out as a browser shows it (content-box sizing, heading / paragraph
-/ list margins, bullets, link styles); write `*{box-sizing:border-box}` for
-border-box sizes (an element content-box makes wider than its px width is
-warned, once per import). A copy of a main declared in the markup takes the main's
-box-sizing (same size); a size given to a copy, or a stand-in for an
-existing main, is a border box. A single top-level `data-viewport` is also the
-measuring viewport (media queries, `vw`). An artboard with `left` / `top`
-(not both 0) is placed at those page coordinates (warned when over existing
-content); `inset:0` or `right` / `bottom` alone go in the row. The row is
-re-packed with the final sizes (after text fitting).
-Into a board (`topLevel: 'hug'`), in-flow elements are measured within the
-board's content width: artboard-like ones hug, flowing blocks take the width
-in a plain board or a flex column (a divider spans it), `fr` grids and empty
-boxes never collapse.
+**On the page** (html-to-penpot `topLevel: 'page'`), top-level elements that
+are clearly artboards (an authored width, `data-viewport`, a component, a
+picture, a lone text) are boards side by side, 100px apart, from `position`
+(else right of the existing content); anything else is one flowing document
+on ONE page board, the page's own `<body>`. No CSS reset: the page is laid
+out as a browser shows it; write `*{box-sizing:border-box}` for border-box
+sizes. Into a board (`topLevel: 'hug'`), elements are measured within the
+board's content width. Every rule (hug or fixed, anchored `left` / `top`,
+`vh`, the viewport, box sizing of copies) is in
+[`packages/html-to-penpot/AGENTS.md`](../html-to-penpot/AGENTS.md#root).
 
 Into a board **without layout** (no `position` given), a top-level element
 that is positioned (`position:absolute|fixed`, `relative` with offsets, or

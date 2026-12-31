@@ -14,7 +14,7 @@ async function build(html: string) {
   const b = await htmlToChanges(html, { pageId: PAGE_ID, autoLoadFonts: false });
   const shapes = b.shapes as unknown as Obj[];
   const byName = (n: string) => shapes.find((s) => s['name'] === n);
-  return { byName, warnings: b.warnings, rootIds: b.rootIds };
+  return { byName, shapes, warnings: b.warnings, rootIds: b.rootIds };
 }
 
 describe('<head> stylesheets', () => {
@@ -35,6 +35,16 @@ describe('<head> stylesheets', () => {
     expect(warnings).toEqual([]);
     // The moved <style> is not a layer: Card is the one root.
     expect(rootIds).toEqual([byName('Card')!['id']]);
+  }, 20_000);
+
+  it('makes no layer of a `display:none` element or a `<style>` inside a text', async () => {
+    const { byName, shapes, warnings } = await build(
+      `<div data-name="Box" style="width:200px;background:#fff"><div data-name="Copy"><style>.x{color:red}</style>Hello</div><p data-name="Gone" style="display:none">Secret</p></div>`,
+    );
+    expect(shapes.map((s) => s['name']).sort()).toEqual(['Box', 'Copy']);
+    expect(byName('Copy')).toMatchObject({ type: 'text' });
+    expect(JSON.stringify(byName('Copy')!['content'])).not.toContain('color:red');
+    expect(warnings).toEqual([]);
   }, 20_000);
 
   it('warns about an external stylesheet it cannot load', async () => {

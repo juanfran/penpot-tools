@@ -23,14 +23,9 @@ import {
   splitTopLevel,
   substituteVars,
   type DeclMap,
+  type ParsedColor,
 } from './css.ts';
-import {
-  GEOMETRY_PROPS,
-  INHERITED_TEXT_PROPS,
-  LAYOUT_CONTAINER_PROPS,
-  LAYOUT_ITEM_PROPS,
-  PAINT_PROPS,
-} from './dialect.ts';
+import { GEOMETRY_PROPS, INHERITED_TEXT_PROPS, PAINT_PROPS } from './dialect.ts';
 import type { Rec, ShapeRec } from './shapes.ts';
 
 export interface TokenResolver {
@@ -190,15 +185,6 @@ export function isLayoutAffecting(prop: string): boolean {
 /** Inheritable text properties: inheritance-only on anything but a text. */
 export function isInheritOnly(prop: string): boolean {
   return INHERITED_TEXT_PROPS.has(prop) || prop === 'text-decoration';
-}
-
-export function isKnownProp(prop: string): boolean {
-  return (
-    prop in PROP_GROUP ||
-    LAYOUT_CONTAINER_PROPS.has(prop) ||
-    LAYOUT_ITEM_PROPS.has(prop) ||
-    PAINT_PROPS.has(prop)
-  );
 }
 
 const isBoxed = (t: string) => t === 'frame' || t === 'rect' || t === 'circle' || t === 'image';
@@ -573,7 +559,6 @@ function inertBackground(
 function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   const current = ((ctx.shape?.['fills'] as Fill[] | undefined) ?? []).slice();
   const layers: string[] = [];
-  let colorLayer: string | undefined;
   let colorRaw: string | undefined;
   const bg = decls.get('background');
   if (bg !== undefined) {
@@ -597,17 +582,16 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   }
   const bc = decls.get('background-color');
   if (bc !== undefined) colorRaw = bc;
-  if (colorRaw !== undefined) colorLayer = colorRaw;
 
   const fills: Fill[] = [];
   let token: string | null = null;
   let colorFill: Fill | undefined;
-  if (colorLayer !== undefined) {
-    const ref = parseVar(colorLayer);
+  if (colorRaw !== undefined) {
+    const ref = parseVar(colorRaw);
     if (ref) token = ctx.tokens.tokenName(ref.name);
-    const c = parseColor(resolveVars(colorLayer, ctx));
-    if (!c) ctx.errors.push(`${ctx.label}: background colour "${colorLayer}" is not a colour`);
-    else if (!(c.alpha === 0 && colorLayer.trim() === 'transparent')) {
+    const c = parseColor(resolveVars(colorRaw, ctx));
+    if (!c) ctx.errors.push(`${ctx.label}: background colour "${colorRaw}" is not a colour`);
+    else if (!(c.alpha === 0 && colorRaw.trim() === 'transparent')) {
       colorFill = { fillColor: c.hex, fillOpacity: round(c.alpha) };
     }
   }
@@ -725,7 +709,7 @@ const BORDER_STYLES = /^(solid|dashed|dotted|double|none|hidden|groove|ridge|ins
 interface BorderSide {
   width: number;
   style: string;
-  color: { hex: string; alpha: number } | null;
+  color: ParsedColor | null;
   widthRaw?: string;
   colorRaw?: string;
 }
@@ -979,7 +963,7 @@ export function mapColorOnly(decls: DeclMap, ctx: MapContext, res: MapResult): S
 const isSolid = (f: Rec) => !f['fillColorGradient'] && !f['fillImage'];
 
 /** A stroke / fill with a new colour; a library colour ref goes when it changed. */
-function recolor(p: Rec, kind: 'stroke' | 'fill', c: { hex: string; alpha: number }): Rec {
+function recolor(p: Rec, kind: 'stroke' | 'fill', c: ParsedColor): Rec {
   const out = { ...p };
   const cur = String(p[`${kind}Color`] ?? '').toLowerCase();
   out[`${kind}Color`] = c.hex;
@@ -999,7 +983,7 @@ interface ParsedShadow {
   y: number;
   blur: number;
   spread: number;
-  color: { hex: string; alpha: number };
+  color: ParsedColor;
 }
 
 function parseShadow(entry: string, ctx: MapContext): ParsedShadow | null {
@@ -1057,7 +1041,7 @@ function mapOutline(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   }
   let width = 3; // medium
   let style = 'none';
-  let color: { hex: string; alpha: number } | null = null;
+  let color: ParsedColor | null = null;
   let colorRaw: string | undefined;
   const setColor = (raw: string) => {
     const c = parseColor(resolveVars(raw, ctx));
@@ -1088,7 +1072,7 @@ function mapOutline(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     else if (prop === 'outline-color') setColor(v);
   }
   const offset = parsePx(resolveVars(decls.get('outline-offset') ?? '0px', ctx)) ?? 0;
-  const c = color as { hex: string; alpha: number } | null;
+  const c = color as ParsedColor | null;
   if (style === 'none' || style === 'hidden' || width <= 0 || (c && c.alpha === 0)) return;
   if (offset !== 0)
     ctx.warnings.push(
@@ -1445,11 +1429,6 @@ function mapGap(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     res.tokens['rowGap'] = slotToken(parts[0]!, ctx, 'gap');
     res.tokens['columnGap'] =
       parts[1] === undefined ? res.tokens['rowGap'] : slotToken(parts[1], ctx, 'gap');
-  } else if (!decls.has('row-gap') && !decls.has('column-gap')) {
-    row = 0;
-    col = 0;
-    res.tokens['rowGap'] = null;
-    res.tokens['columnGap'] = null;
   }
   for (const [prop, slot] of [
     ['row-gap', 'rowGap'],
@@ -1474,6 +1453,39 @@ function mapGap(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   res.attrs['layoutGap'] = { ...cur, rowGap: row, columnGap: col };
 }
 
+/**
+ * The px values of `padding` / `margin` (top, right, bottom, left; 0 when
+ * absent): the shorthand, then the longhands over it. Binds each side's
+ * token slot, or clears it.
+ */
+function readBoxSides(
+  prop: 'padding' | 'margin',
+  slot: 'p' | 'm',
+  hint: string,
+  decls: DeclMap,
+  ctx: MapContext,
+  res: MapResult,
+): number[] {
+  const vals = [0, 0, 0, 0];
+  const side = (i: number, raw: string, name: string, suffix: string) => {
+    const n = parsePx(resolveVars(raw, ctx));
+    if (n === null) ctx.errors.push(`${ctx.label}: ${name} "${raw}" must be px or rem${suffix}`);
+    else vals[i] = n;
+    res.tokens[`${slot}${i + 1}`] = slotToken(raw, ctx, name);
+  };
+  const raw = decls.get(prop);
+  if (raw !== undefined) {
+    const box = expandBox(raw);
+    if (!box) ctx.errors.push(`${ctx.label}: cannot read ${prop} "${raw}"`);
+    else box.forEach((b, i) => side(i, b, prop, hint));
+  } else for (let i = 1; i <= 4; i++) res.tokens[`${slot}${i}`] = null;
+  SIDE_NAMES.forEach((s, i) => {
+    const v = decls.get(`${prop}-${s}`);
+    if (v !== undefined) side(i, v, `${prop}-${s}`, '');
+  });
+  return vals;
+}
+
 function mapPadding(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   if (ctx.type !== 'frame' || !ctx.ownLayout) {
     if ([...decls.keys()].some((k) => k.startsWith('padding'))) {
@@ -1483,28 +1495,7 @@ function mapPadding(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     }
     return;
   }
-  const vals = [0, 0, 0, 0];
-  const slots = ['p1', 'p2', 'p3', 'p4'] as const;
-  const raw = decls.get('padding');
-  if (raw !== undefined) {
-    const box = expandBox(raw);
-    if (!box) ctx.errors.push(`${ctx.label}: cannot read padding "${raw}"`);
-    else
-      box.forEach((b, i) => {
-        const n = parsePx(resolveVars(b, ctx));
-        if (n === null) ctx.errors.push(`${ctx.label}: padding "${b}" must be px or rem`);
-        else vals[i] = n;
-        res.tokens[slots[i]!] = slotToken(b, ctx, 'padding');
-      });
-  } else for (const s of slots) res.tokens[s] = null;
-  (['padding-top', 'padding-right', 'padding-bottom', 'padding-left'] as const).forEach((p, i) => {
-    const v = decls.get(p);
-    if (v === undefined) return;
-    const n = parsePx(resolveVars(v, ctx));
-    if (n === null) ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px or rem`);
-    else vals[i] = n;
-    res.tokens[slots[i]!] = slotToken(v, ctx, p);
-  });
+  const vals = readBoxSides('padding', 'p', '', decls, ctx, res);
   // Stored as written, next to a border too: Penpot's inner stroke takes no
   // layout space (as the import stores it).
   const cur = (ctx.shape?.['layoutPadding'] as Rec | undefined) ?? {};
@@ -1570,31 +1561,8 @@ function mapMargin(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     );
     return;
   }
-  const vals = [0, 0, 0, 0];
-  const slots = ['m1', 'm2', 'm3', 'm4'] as const;
-  const raw = decls.get('margin');
-  if (raw !== undefined) {
-    const box = expandBox(raw);
-    if (!box) ctx.errors.push(`${ctx.label}: cannot read margin "${raw}"`);
-    else
-      box.forEach((b, i) => {
-        const n = parsePx(resolveVars(b, ctx));
-        if (n === null)
-          ctx.errors.push(
-            `${ctx.label}: margin "${b}" must be px or rem (auto/% have no Penpot equivalent)`,
-          );
-        else vals[i] = n;
-        res.tokens[slots[i]!] = slotToken(b, ctx, 'margin');
-      });
-  } else for (const s of slots) res.tokens[s] = null;
-  (['margin-top', 'margin-right', 'margin-bottom', 'margin-left'] as const).forEach((p, i) => {
-    const v = decls.get(p);
-    if (v === undefined) return;
-    const n = parsePx(resolveVars(v, ctx));
-    if (n === null) ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px or rem`);
-    else vals[i] = n;
-    res.tokens[slots[i]!] = slotToken(v, ctx, p);
-  });
+  const hint = ' (auto/% have no Penpot equivalent)';
+  const vals = readBoxSides('margin', 'm', hint, decls, ctx, res);
   // A straight path's read-back svg box grew into its margins (converter
   // `pathSvgBox`): the viewport around the line is margin, as on import
   // (`keepSvgBox`), so the written margins are the CSS ones plus that room.
@@ -1627,7 +1595,7 @@ export function negativeMarginNote(layer: Rec, parentRow: boolean): string | nul
   return `a negative margin does not widen a fill layer in Penpot (in a fixed-size board it only shifts it); give it a fixed ${dim} to bleed past the padding`;
 }
 
-const MIN_MAX = [
+export const MIN_MAX = [
   ['min-width', 'layoutItemMinW'],
   ['max-width', 'layoutItemMaxW'],
   ['min-height', 'layoutItemMinH'],
@@ -1801,7 +1769,6 @@ function validateGeometry(changed: ReadonlySet<string>, decls: DeclMap, ctx: Map
   }
 }
 
-/** Sizing implied by CSS for an axis, when `data-sizing` does not say. */
 /**
  * The fixed `flex-basis` a style sets (the longhand, else the `flex`
  * shorthand's basis): a length (`260px`, `10rem`, `calc(…)`), not `auto`,
@@ -1841,6 +1808,7 @@ export function flexGrowOf(decls: DeclMap): number {
   return parseFloat(splitTopLevel(flex, ' ')[0]!) || 0;
 }
 
+/** Sizing implied by CSS for an axis, when `data-sizing` does not say. */
 export function inferSizing(
   decls: DeclMap,
   axis: 'h' | 'v',

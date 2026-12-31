@@ -21,7 +21,7 @@ import { frame, makeFile, seed } from '@penpot-tools/penpot-edit/testing';
 import { MarkupError, planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
-import { sameSizeText } from './helpers.ts';
+import { sameSizeText, tagOf } from './helpers.ts';
 
 type Rec = Record<string, any>;
 
@@ -65,7 +65,7 @@ async function kit() {
 
 /** `data-name` of the element with `id` set to `name`. */
 function renamed(markup: string, id: string, name: string): string {
-  const tag = new RegExp(`<[a-z]+ data-id="${id}"[^>]*>`).exec(markup)![0];
+  const tag = tagOf(markup, id);
   expect(tag).toMatch(/ data-name="[^"]*"/);
   return markup.replace(tag, tag.replace(/ data-name="[^"]*"/, ` data-name="${name}"`));
 }
@@ -115,6 +115,7 @@ describe('patch: renaming a component main', () => {
     for (const id of [k.set, k.a, k.b] as Uuid[])
       expect(pageObjects(post, k.pageId)[id]!['name']).toBe('Tags / Chip');
     const setComps = Object.values(comps(post)).filter((c) => c['variantId'] === k.set);
+    expect(setComps).toHaveLength(2);
     for (const c of setComps) expect(c).toMatchObject({ name: 'Chip', path: 'Tags' });
     expect(validateTree(post, k.pageId)).toEqual([]);
     // the set and its variants given the same new name: one rename
@@ -130,12 +131,8 @@ describe('patch: renaming a component main', () => {
     for (const id of [k.set, k.a, k.b] as Uuid[])
       expect(pageObjects(sp, k.pageId)[id]!['name']).toBe('Pills / Chip');
     expect(validateTree(sp, k.pageId)).toEqual([]);
-    // a variant alone, its name in another spelling: nothing to write
-    const a0 = String(pageObjects(k.file, k.pageId)[k.a]!['name']);
-    expect(a0).toBe('Chip');
-    expect((await k.plan(renamed(k.markup, k.a, ` ${a0.replace(/ \/ /g, '/')} `))).changes).toEqual(
-      [],
-    );
+    // a variant alone, its own name with spaces around: nothing to write
+    expect((await k.plan(renamed(k.markup, k.a, ' Chip '))).changes).toEqual([]);
     const out = await refusal(k.plan(renamed(k.markup, k.a, 'Other')));
     expect(out).toMatch(/rename-variant-set/);
     const clash = await refusal(
