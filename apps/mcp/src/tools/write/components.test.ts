@@ -176,6 +176,51 @@ describe('components tool: component references', () => {
     expect(deleted(old)).toBe(true);
   });
 
+  it('delete by a set, or by values several variants have, is refused with the variants and their ids', async () => {
+    const s = scene();
+    const made = await run(s.file, [
+      ...SET_OPS(s),
+      { op: 'add-variant-property', component: '$1', name: 'Size', value: 'M' },
+    ]);
+    expect(made.res.isError, made.res.text).toBe(false);
+    const variants = () =>
+      Object.values(
+        (h!.penpotClient.server(s.file.id).data as unknown as { components: Record<string, Rec> })
+          .components,
+      ).filter((c) => !c['deleted']);
+    const all = variants();
+    expect(all).toHaveLength(3);
+    const setId = all[0]!['variantId'] as string;
+    const del = (props: Rec) =>
+      h!.callTool('components', { fileId: s.file.id, ops: [{ op: 'delete', ...props }] });
+    for (const props of [
+      { component: 'Button' },
+      { component: setId },
+      { component: 'Button', variant: 'Size=M' },
+    ]) {
+      const res = await del(props);
+      expect(res.isError, res.text).toBe(true);
+      for (const c of all) expect(res.text).toContain(c['id']);
+      expect(variants()).toHaveLength(3);
+    }
+    // one variant: by its values (sent again, it is not found) or by its id
+    const primary = { component: 'Button', variant: 'Property 1=Primary' };
+    expect((await del(primary)).isError).toBe(false);
+    expect((await del(primary)).isError).toBe(true);
+    expect(variants()).toHaveLength(2);
+    expect((await del({ component: variants()[0]!['id'] })).isError).toBe(false);
+    // the last one of a set is not the set's name either
+    expect((await del({ component: 'Button' })).isError).toBe(true);
+    expect(variants()).toHaveLength(1);
+    // what the refusal says for the whole set
+    const whole = await h!.callTool('edit', {
+      fileId: s.file.id,
+      ops: [{ op: 'delete', ids: setId, force: true }],
+    });
+    expect(whole.isError, whole.text).toBe(false);
+    expect(variants()).toHaveLength(0);
+  });
+
   it('rename, delete, variant-property ops and rename-variant-set take the component given', async () => {
     const s = scene();
     const { res, comps } = await run(s.file, [
