@@ -150,9 +150,14 @@ export function planEdit(
     ctx.rootIds.push(...(created.length ? created : targets.filter((t) => ctx.shape(t))));
   }
   ctx.label = '';
-  const extra = remeasure.length
-    ? { remeasure: [{ pageId: input.pageId, ids: remeasure.filter((id) => ctx.shape(id)) }] }
-    : {};
+  const extra = {
+    ...(remeasure.length
+      ? { remeasure: [{ pageId: input.pageId, ids: remeasure.filter((id) => ctx.shape(id)) }] }
+      : {}),
+    ...(ctx.layoutStarts.size
+      ? { layoutStarts: { pageId: input.pageId, ids: [...ctx.layoutStarts] } }
+      : {}),
+  };
   if (ctx.changes.length === 0) {
     // a remeasure writes only once executed: the other ops are still named
     const noop = remeasure.length ? noopOpsWarning(noops, input.ops.length) : ALL_NOOP;

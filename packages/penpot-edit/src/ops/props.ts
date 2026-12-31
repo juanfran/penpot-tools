@@ -15,7 +15,13 @@ import { deepEqual, inComponentCopy, ROOT_ID, type ShapeRecord } from '../apply/
 import { layerRename } from '../components/create.ts';
 import { ComponentError } from '../components/model.ts';
 import { newGridCells, reorderGridChildren, resizeGridTracks } from '../layout/grid-cells.ts';
-import { calculateFlexParams, calculateGridParams, type ParamShape } from '../layout/params.ts';
+import {
+  calculateFlexParams,
+  calculateGridParams,
+  type FlexParams,
+  type ParamShape,
+  stackAxis,
+} from '../layout/params.ts';
 import { PageQuery, shapeText } from '../find/find.ts';
 import {
   mapTextNodes,
@@ -397,6 +403,7 @@ export function applySetProps(
           attrs[k] = props[k];
           for (const g of k === 'layoutGap' && gaps.length ? gaps : [k]) byValue.add(g);
         }
+        if (!hasLayout(s)) ctx.layoutStarts.add(id);
         if (layout === 'flex' && !hasLayout(s)) startFlex(ctx, id, s, props, attrs);
         if (layout === 'grid' && s['layout'] !== 'grid') startGrid(ctx, id, s, props, attrs);
         if (layout === 'grid' && s['layout'] === 'grid') regrid(ctx, id, s, props, attrs);
@@ -582,21 +589,44 @@ function setChildren(ctx: PlanContext, id: Uuid, s: ShapeRecord, shapes: Uuid[])
   ctx.emit({ type: 'reorder-children', pageId: ctx.pageId, parentId: id, shapes } as Change);
 }
 
+/** `b` covers `board` whole: a background, whatever its place in the layers. */
+const covers = (b: Box, board: Box) =>
+  b.x <= board.x + 1 &&
+  b.y <= board.y + 1 &&
+  b.x + b.width >= board.x + board.width - 1 &&
+  b.y + b.height >= board.y + board.height - 1;
+
 /**
  * A plain board becomes flex: direction, gap and padding from where its
- * children are (Penpot's "add flex layout"), and the children sorted by
- * position along the direction, so the layout keeps the order they show in.
+ * children are (Penpot's "add flex layout", but the direction is the axis
+ * they are stacked along, never a reversed one), a background left out, and
+ * the children sorted by position along the direction, so the layout keeps
+ * the order they show in. A copy keeps its order: reversed when it runs back.
  */
 function startFlex(ctx: PlanContext, id: Uuid, s: ShapeRecord, props: Rec, attrs: Rec): void {
   const shape = (k: Uuid) => ctx.need(k) as unknown as ParamShape;
   const inFlow = (k: Uuid) => ctx.need(k)['layoutItemAbsolute'] !== true;
   const kids = childrenInReadingOrder(ctx, id).filter(inFlow);
   const board = s.selrect as unknown as Box;
-  type Dir = Parameters<typeof calculateFlexParams>[2];
-  const given = (props['layoutFlexDir'] ?? s['layoutFlexDir']) as Dir;
   const front = inComponentCopy(s) ? ctx.children(id).filter(inFlow).reverse() : kids;
-  const params = calculateFlexParams(front.map(shape), board, given);
+  const visible = front.map(shape).filter((k) => !k.hidden);
+  const content = visible.filter((k) => !covers(k.selrect, board));
+  const shown = content.length ? content : visible;
+  let way = (props['layoutFlexDir'] ?? s['layoutFlexDir']) as FlexParams['layoutFlexDir'];
+  if (!way && shown.length) {
+    const angle = calculateFlexParams(shown)!.layoutFlexDir;
+    way = stackAxis(shown.map((k) => k.selrect)) ?? (angle.startsWith('row') ? 'row' : 'column');
+    const along = way === 'row' ? 'x' : 'y';
+    if (inComponentCopy(s) && shown[0]!.selrect[along] > shown.at(-1)!.selrect[along])
+      way = `${way}-reverse`;
+  }
+  const params = calculateFlexParams(shown, board, way);
   if (!params) return;
+  if (shown.length < visible.length)
+    for (const k of visible.filter((x) => !shown.includes(x)))
+      ctx.warn(
+        `${ctx.describe(k.id)} fills ${ctx.describe(id)} and is now an item of its layout; a background: edit set {layoutItemAbsolute:true} on it`,
+      );
   Object.assign(attrs, inferred(s, props, params as unknown as Rec));
   const dir = params.layoutFlexDir;
   if (attrs['layoutWrapType'] !== 'wrap') {

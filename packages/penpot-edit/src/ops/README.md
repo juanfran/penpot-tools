@@ -170,7 +170,9 @@ params}`; missing params come from the page's default grid of that type,
   Turning a layout on fills Penpot's defaults (`initial-flex-layout` /
   `initial-grid-layout`), except what is not given and the children already
   show: direction (or grid tracks), gap and padding (`layout/params.ts`, Penpot's
-  `calculate-params`). The children keep the order they show in (`shapes` is
+  `calculate-params`; the flex direction is the axis they are stacked along,
+  `stackAxis`, a full-size background left out). `executeWrite` warns of the
+  children the layout moves (`WritePlan.layoutStarts`). The children keep the order they show in (`shapes` is
   sorted; not in a copy) and a grid places them in cells at once. A new grid track count moves the cells as
   Penpot's add/remove track (`resizeGridTracks`, `layout/grid-cells.ts`):
   tracks change at the end; children of cut cells go to free cells, with

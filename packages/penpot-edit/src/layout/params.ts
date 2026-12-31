@@ -93,6 +93,32 @@ export function calculateFlexParams(
   return out;
 }
 
+/** Boxes this close (px) touch, they do not overlap. */
+const TOUCH = 0.5;
+
+/**
+ * The axis boxes are stacked along: `column` when none overlaps another
+ * vertically, else `row` when none does horizontally. Undefined for fewer
+ * than two, or when both overlap (`calculateFlexParams`' angle then tells).
+ */
+export function stackAxis(boxes: ReadonlyArray<ParamShape['selrect']>) {
+  if (boxes.length < 2) return undefined;
+  const apart = (at: 'x' | 'y', size: 'width' | 'height') => {
+    const sorted = [...boxes].sort((a, b) => a[at] - b[at]);
+    let end = -Infinity;
+    return sorted.every((b) => {
+      const ok = b[at] >= end - TOUCH;
+      end = Math.max(end, b[at] + b[size]);
+      return ok;
+    });
+  };
+  return apart('y', 'height')
+    ? ('column' as const)
+    : apart('x', 'width')
+      ? ('row' as const)
+      : undefined;
+}
+
 export interface GridParams {
   /** Layers of each column / row, in order. */
   columns: Uuid[][];

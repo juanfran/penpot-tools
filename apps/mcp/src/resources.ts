@@ -727,14 +727,16 @@ mix-blend-mode, box-shadow, filter / backdrop-filter (\`blur(8px)\`), overflow
 (visible | hidden → showContent), direction (ltr | rtl → textDirection),
 font-size/letter-spacing in px, grid-template-columns/-rows
 (\`"repeat(2, 1fr) 120px auto 25%"\` → layoutGridColumns/Rows), grid-auto-flow.
-width/height/x/y/color/grid-column… are refused with the op or prop to use.
+x/y/grid-column… are refused with the op or prop to use.
 On a text, \`fills\` and the font props are written into every paragraph and
 run (as Penpot's editor does), and \`text\` keeps the first run's style only: a
 text whose runs differ is warned (to change one run, patch its \`<span>\` with
 write_markup). A font change re-measures the text and keeps its \`growType\`
 (auto-width | auto-height | fixed).
-\`layout\` on a board without one keeps its children where they show: direction
-(or grid tracks), gap and padding come from their positions unless given. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
+\`layout\` on a board without one keeps its children in the order they show
+(a grid: in the rows and columns they form): direction or tracks, gap and
+padding come from their positions unless given; the ones that still move are
+warned. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
 \`fill\` (Penpot stretches by fill only).
 \`flipX\` / \`flipY\` (true/false): a layer whose flag differs is mirrored across
 its own centre on its own axis, children with it (rotation kept); one that

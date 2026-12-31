@@ -1,5 +1,12 @@
 /** `set {layout}` on a board without that layout: laid out in the same write, in the order it shows. */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { executeWrite } from '../execute.ts';
+import { Journal } from '../journal.ts';
+import { ReplicaStore } from '../replica.ts';
+import { FakePenpotClient } from '../testing/fake-client.ts';
 import { withLayout } from '../layout/engine.ts';
 import { planEdit } from './plan.ts';
 import { applyChanges } from '../apply/index.ts';
@@ -95,6 +102,112 @@ describe('set layout: flex', () => {
     const r = await set(s, { layout: 'flex' });
     expect(r.board['shapes']).toEqual(s.kids.map((k) => k.id));
     expect(r.plan.changes.map((c) => c.type)).not.toContain('reorder-children');
+  });
+});
+
+type Box4 = [x: number, y: number, width: number, height: number];
+
+/** A 400 × 300 board with layers of these boxes. */
+function sized(boxes: Box4[], board: Rec = {}) {
+  const s = scene(
+    boxes.map(([x, y]) => [x, y] as At),
+    board,
+  );
+  const objects = s.f.data.pagesIndex[s.f.pageId]!.objects as Record<string, any>;
+  boxes.forEach(([x, y, width, height], i) => {
+    const box = rect({ x: 100 + x, y: 100 + y, width, height }) as Rec;
+    const { selrect, points } = box;
+    Object.assign(objects[s.kids[i]!.id], { width, height, selrect, points });
+  });
+  return s;
+}
+
+describe('set layout: flex, layers of different sizes', () => {
+  const written = async (s: ReturnType<typeof scene>, props: Rec) => {
+    const plan = planEdit(s.f, {
+      pageId: s.f.pageId,
+      ops: [{ op: 'set', ids: s.card.id, props } as never],
+    });
+    const client = new FakePenpotClient([structuredClone(s.f)]);
+    const dir = mkdtempSync(join(tmpdir(), 'start-layout-'));
+    const res = await executeWrite({
+      client: client as never,
+      store: new ReplicaStore(client as never),
+      fileId: s.f.id,
+      plan,
+      journal: new Journal({ dir }),
+      dryRun: true,
+    });
+    rmSync(dir, { recursive: true });
+    return res.plan.warnings.join('\n');
+  };
+
+  it('left-aligned under one another: a column, in every layer order, nothing moves', async () => {
+    const boxes: Box4[] = [
+      [16, 20, 300, 24],
+      [16, 52, 60, 16],
+      [16, 76, 120, 32],
+    ];
+    for (const list of [boxes, [...boxes].reverse()]) {
+      const s = sized(list);
+      const r = await set(s, { layout: 'flex' });
+      expect(r.board['layoutFlexDir']).toBe('column');
+      expect(r.at).toEqual(list.map(([x, y]) => [x, y]));
+      expect(await written(s, { layout: 'flex' })).not.toContain('moved');
+    }
+  });
+
+  it('top-aligned side by side: a row; layers that overlap both ways: never a reverse', async () => {
+    const row: Box4[] = [
+      [10, 10, 20, 200],
+      [40, 10, 200, 20],
+    ];
+    expect((await set(sized(row), { layout: 'flex' })).board['layoutFlexDir']).toBe('row');
+    const pile: Box4[] = [
+      [100, 100, 80, 80],
+      [90, 20, 80, 90],
+    ];
+    expect((await set(sized(pile), { layout: 'flex' })).board['layoutFlexDir']).toBe('column');
+  });
+
+  it('a background is left out of the decision, and said', async () => {
+    const boxes: Box4[] = [
+      [0, 0, 400, 300],
+      [16, 20, 300, 24],
+      [16, 52, 60, 16],
+    ];
+    const s = sized(boxes);
+    const r = await set(s, { layout: 'flex' });
+    expect(r.board).toMatchObject({
+      layoutFlexDir: 'column',
+      layoutGap: { rowGap: 8 },
+      layoutPadding: { p1: 20, p2: 16 },
+    });
+    expect(r.plan.warnings.join()).toMatch(/"K0".* fills "Card".*layoutItemAbsolute:true/);
+  });
+
+  it('layers the layout moves are said, with where they go', async () => {
+    const centred: Box4[] = [
+      [50, 20, 300, 24],
+      [170, 52, 60, 16],
+    ];
+    expect(await written(sized(centred), { layout: 'flex' })).toMatch(
+      /"Card" \S+: its new layout moved "K1" 170,52 → 50,52 \(in the board\)/,
+    );
+  });
+
+  it('a component copy whose layers run back to front keeps them where they show', async () => {
+    const s = sized(
+      [
+        [16, 20, 300, 24],
+        [16, 52, 60, 16],
+      ],
+      { shapeRef: '88888888-8888-4888-8888-888888888888' },
+    );
+    const r = await set(s, { layout: 'flex' });
+    expect(r.board['layoutFlexDir']).toBe('column-reverse');
+    const y = r.at.map((p) => p[1]!);
+    expect(y[0]!).toBeLessThan(y[1]!);
   });
 });
 
