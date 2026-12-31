@@ -8,7 +8,7 @@
   "type": "module",
   "scripts": {
     "test": "pnpm -r --parallel test",
-    "test:unit": "PENPOT_CONFORMANCE=0 pnpm -r --workspace-concurrency=1 --no-bail test --run",
+    "test:unit": "vitest run --dir scripts && PENPOT_CONFORMANCE=0 pnpm -r --workspace-concurrency=1 --no-bail test --run",
     "test:conformance": "node scripts/test-conformance.mjs",
     "test:screenshots": "node scripts/test-screenshots.mjs",
     "penpot:docker": "node scripts/penpot-docker.mjs",

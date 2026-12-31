@@ -347,11 +347,12 @@ async function deleteFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
  * an hour, and one under a minute short of the hour counts as just now
  * (our clock behind Penpot's). A deletion hours old reads as minutes at
  * most, so a false "recent" costs one short watch, never a missed job.
+ * `projectPurge`: that date of its project, when it was deleted with it.
  */
-function deletionAge(row: DeletedRow): number | undefined {
+function deletionAge(row: DeletedRow, projectPurge?: string | null): number | undefined {
   const mine = deletions.get(row.id);
   if (mine) return Date.now() - mine.at;
-  const purge = Date.parse(row.willBeDeletedAt ?? '');
+  const purge = Date.parse(row.willBeDeletedAt ?? projectPurge ?? '');
   if (!Number.isFinite(purge)) return undefined;
   const r = (((Date.now() - purge) % HOUR_MS) + HOUR_MS) % HOUR_MS;
   return r > HOUR_MS - SKEW_MS ? 0 : r;
@@ -391,45 +392,65 @@ async function restoreFile(fileIdArg: string | undefined, dryRun: boolean | unde
   const restore = () =>
     rpcEventStream(token, 'restore-deleted-team-files', { teamId: team.id, ids: [fileIdArg] });
   const inTrash = async () => (await trashOf(call, team.id)).some((r) => r.id === fileIdArg);
+  // deleted with its project, a file has no date of its own until the job runs
+  const project =
+    row.willBeDeletedAt || !row.projectId
+      ? undefined
+      : await call<ProjectRow>('get-project', { id: row.projectId }).catch(() => undefined);
+  const age = deletionAge(row, project?.deletedAt);
   await restore();
   ctx.store.invalidate(fileIdArg as Uuid);
   fileRestored(fileIdArg);
   deletions.delete(fileIdArg);
   const done = `pages: restored ${what} into project ${row.projectId ?? '?'} (team "${team.name}").`;
   const tail = `${library} ${NOT_UNDOABLE}: delete-file moves it back to the trash.`;
+  const outcome = await watchRestore(age, inTrash, restore);
+  ctx.store.invalidate(fileIdArg as Uuid);
+  if (outcome === 'kept') return ok(done + tail);
+  const deleted = `was deleted about ${Math.round(age! / 1000)} s before`;
+  if (outcome === 'lost')
+    return fail(
+      `pages: restore-file: ${what} was restored twice and Penpot moved it back to the trash both times (its background delete job). Try restore-file again in a minute.`,
+    );
+  if (outcome === 'again')
+    return ok(
+      `${done} It ${deleted}: Penpot's background delete job then moved it back to the trash, so it was restored a second time, after that job; still restored ${Math.round(RESTORE_WATCH.confirmMs / 100) / 10} s later.${tail}`,
+    );
+  return ok(
+    `${done} note: it ${deleted} restoring; Penpot's background delete job (usually within 5 s of a delete) could not be confirmed: most likely it ran before the restore. If it runs late it moves the file back to the trash: if list_files no longer shows the file in a minute, restore-file again.${tail}`,
+  );
+}
 
-  // Penpot's delete job of a recent deletion marks the file deleted again
-  // when it runs (live: 3-5 s after it): watch for it while it is due,
-  // check once while it may be late, then restore again (that one sticks).
-  const age = deletionAge(row);
-  if (age === undefined || age >= RESTORE_WATCH.settleMs) return ok(done + tail);
-  const again = async (): Promise<ToolResult> => {
+/**
+ * Penpot's delete job of a recent deletion marks what it deleted again when
+ * it runs (live: 3-5 s after it): watch a restore while the job is due, check
+ * once while it may be late, then restore again (that one sticks). `age` is
+ * the deletion's at the restore. `unsure`: nothing tells whether the job ran
+ * before the restore (most likely, when the deletion was seconds old) or is
+ * late.
+ */
+async function watchRestore(
+  age: number | undefined,
+  inTrash: () => Promise<boolean>,
+  restore: () => Promise<unknown>,
+): Promise<'kept' | 'again' | 'lost' | 'unsure'> {
+  if (age === undefined || age >= RESTORE_WATCH.settleMs) return 'kept';
+  const again = async () => {
     await restore();
     await sleep(RESTORE_WATCH.confirmMs);
-    ctx.store.invalidate(fileIdArg as Uuid);
-    if (await inTrash())
-      return fail(
-        `pages: restore-file: ${what} was restored twice and Penpot moved it back to the trash both times (its background delete job). Try restore-file again in a minute.`,
-      );
-    return ok(
-      `${done} It was deleted about ${Math.round(age / 1000)} s before: Penpot's background delete job then moved it back to the trash, so it was restored a second time, after that job; still restored ${Math.round(RESTORE_WATCH.confirmMs / 100) / 10} s later.${tail}`,
-    );
+    return (await inTrash()) ? 'lost' : 'again';
   };
   if (age >= RESTORE_WATCH.expectMs) {
     // the job has most likely run already: one check
     await sleep(RESTORE_WATCH.confirmMs);
-    return (await inTrash()) ? again() : ok(done + tail);
+    return (await inTrash()) ? again() : 'kept';
   }
   const until = Date.now() + RESTORE_WATCH.watchMs - age;
   while (Date.now() < until) {
     await sleep(RESTORE_WATCH.pollMs);
     if (await inTrash()) return again();
   }
-  return ok(
-    // nothing tells whether the job ran before the restore (most likely,
-    // when the deletion was seconds old) or is late
-    `${done} note: it was deleted about ${Math.round(age / 1000)} s before restoring; Penpot's background delete job (usually within 5 s of a delete) could not be confirmed: most likely it ran before the restore. If it runs late it moves the file back to the trash: if list_files no longer shows the file in a minute, restore-file again.${tail}`,
-  );
+  return 'unsure';
 }
 
 // --- duplicate / move -------------------------------------------------------
@@ -709,33 +730,30 @@ async function restoreProject(op: Op, dryRun: boolean | undefined) {
   const what = `project "${project.name}" ${projectId}${project.deletedAt ? '' : ' (not deleted itself)'} and its ${rows.length} trashed file(s): ${names(rows.map((r) => ({ name: r.name ?? r.id })))}`;
   if (dryRun) return ok(`pages: dry run: would restore ${what}.`);
   const ids = rows.map((r) => r.id);
-  const restore = (list: string[]) =>
-    rpcEventStream(token, 'restore-deleted-team-files', { teamId: team.id, ids: list });
-  const settle = () => {
-    for (const id of ids) {
-      ctx.store.invalidate(id as Uuid);
-      fileRestored(id);
-      deletions.delete(id);
-    }
-  };
-  await restore(ids);
-  settle();
-  // Penpot's delete job of a recent deletion marks the files deleted again
-  // when it runs (as restore-file): check once and restore what it took back
-  const recent = rows.some((r) => (deletionAge(r) ?? Infinity) < RESTORE_WATCH.settleMs);
-  let again = '';
-  if (recent) {
-    await sleep(RESTORE_WATCH.confirmMs);
-    const back = new Set((await trashOf(call, team.id)).map((r) => r.id));
-    const lost = ids.filter((id) => back.has(id));
-    if (lost.length) {
-      await restore(lost);
-      settle();
-      again = ` Penpot's background delete job moved ${lost.length} of them back to the trash right after; they were restored again.`;
-    }
+  const restore = () =>
+    rpcEventStream(token, 'restore-deleted-team-files', { teamId: team.id, ids });
+  const inTrash = async () => (await trashOf(call, team.id)).some((r) => ids.includes(r.id));
+  const ages = rows.map((r) => deletionAge(r, project.deletedAt)).filter((a) => a !== undefined);
+  const age = ages.length ? Math.min(...ages) : undefined;
+  await restore();
+  const outcome = await watchRestore(age, inTrash, restore);
+  for (const id of ids) {
+    ctx.store.invalidate(id as Uuid);
+    fileRestored(id);
+    deletions.delete(id);
   }
+  if (outcome === 'lost')
+    return fail(
+      `pages: restore-project: ${what} was restored twice and Penpot moved it back to the trash both times (its background delete job). Try restore-project again in a minute.`,
+    );
+  const note =
+    outcome === 'again'
+      ? " Penpot's background delete job moved it back to the trash right after, so it was restored a second time."
+      : outcome === 'unsure'
+        ? " note: it was deleted seconds before restoring, and Penpot's background delete job could not be confirmed: if list_files no longer shows the project in a minute, restore-project again."
+        : '';
   return ok(
-    `pages: restored ${what} (team "${team.name}").${again} ${NOT_UNDOABLE}: delete-project moves it back to the trash.`,
+    `pages: restored ${what} (team "${team.name}").${note} ${NOT_UNDOABLE}: delete-project moves it back to the trash.`,
   );
 }
 

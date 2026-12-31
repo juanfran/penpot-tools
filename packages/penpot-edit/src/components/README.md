@@ -270,7 +270,7 @@ websockets closed), dispatches the editor's own events
 needs a development build (namespaces on `globalThis`), which the devenv
 serves.
 
-`conformance/components.conformance.test.ts` ("vuelta"): each case is built
+`conformance/components.conformance.test.ts` and `components-sync.conformance.test.ts` ("vuelta"): each case is built
 from identical twins in one file, once by our planner (through
 `executeWrite`) and once by the editor, and compared attribute by attribute
 (`twins.ts`: ids mapped, numbers ±1e-3, `touched` as a set with `[]` ≡

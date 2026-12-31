@@ -52,6 +52,18 @@ describe('knownDiffs', () => {
     ]);
   });
 
+  it('takes an intermittent difference either way', () => {
+    const k = knownDiffs({
+      suite: 'layout',
+      version: '2.19.5',
+      renderer: 'wasm',
+      list: [{ ...list[0]!, intermittent: true }],
+    });
+    expect(k.take('c', [], 'edit')).toEqual([]);
+    expect(k.gone('c', 'edit')).toEqual([]);
+    expect(k.unchecked()).toEqual([]);
+  });
+
   it('reports an applicable entry whose case was never compared', () => {
     const k = knownDiffs({ suite: 'layout', version: '2.19.5', renderer: 'wasm', list });
     expect(k.unchecked()).toEqual([expect.stringMatching(/never checked.*edit c$/)]);

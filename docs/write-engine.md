@@ -8,9 +8,10 @@ internals live in each package's README / AGENTS.md; this file is the map.
 
 1. **No Penpot code.** Nothing compiled from or copied out of Penpot's
    `common/` or `@penpot/library`. Penpot's source is read as a spec.
-2. **Penpot is the oracle, over HTTP.** Every behaviour we mirror (geometry,
-   text layout, touched groups, component sync, wire quirks) has a live
-   conformance test against a real instance (`pnpm test:conformance`).
+2. **Penpot is the oracle, over HTTP.** What we mirror (geometry, text
+   layout, touched groups, component sync, wire quirks) is checked against a
+   real instance by the live suites (`pnpm test:conformance`), which run only
+   on demand. Not every behaviour has a case yet: add one with each new one.
 3. **No silent data loss.** Whatever cannot be expressed in Penpot goes to
    `warnings`; nothing deletes more than was asked (`prune`, `force` are
    explicit); `simulate` refuses accidental removals unless the plan declares
@@ -352,6 +353,6 @@ trip writes nothing ([deviations](penpot-deviations.md#writes)).
 - Unit: `pnpm test:unit` (every package, live suites forced off).
 - Live: `pnpm test:conformance` against `PENPOT_BASE_URL` (default the
   devenv); `pnpm penpot:docker up` runs a released Penpot in Docker. On demand, CI runs
-  both a pinned release and `latest` (`.github/workflows/conformance.yml`).
+  both a pinned release and the newest one (`.github/workflows/conformance.yml`).
 - End to end through the MCP: `apps/mcp/scripts/e2e-live.mts`, and the
   `verify-penpot-design` skill for LLM-authored designs.

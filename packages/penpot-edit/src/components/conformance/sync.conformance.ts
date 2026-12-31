@@ -1,8 +1,7 @@
 /**
  * Live conformance of the component sync (`withComponentSync`, run by
  * `executeWrite`) against the Penpot editor. Imported by
- * components.conformance.test.ts, so `pnpm test:conformance --only
- * components` runs it.
+ * components-sync.conformance.test.ts.
  *
  * Twins in one file: our Button main (Bg, Label, Dot) with copies — a plain
  * one, an overridden one (fill + text), a Card main nesting a Button copy and
@@ -32,13 +31,15 @@ import {
 } from '../index.ts';
 import type { Objects, Rec } from '../model.ts';
 import { PenpotOracle } from './oracle.ts';
-import { failGoneKnownDiffs, unknownDiffs } from './known.ts';
+import { componentKnownDiffs } from './known.ts';
 import { sweepStale, trackFiles } from './cleanup.ts';
 import { compareTrees, IdMap } from './twins.ts';
 
 const CONF = conformanceEnv();
 const enabled = CONF.enabled;
 const devBuild = enabled && (await frontendInfo(CONF.baseUrl)).devBuild;
+
+const { failGoneKnownDiffs, unknownDiffs } = componentKnownDiffs('components-sync');
 
 const id = () => randomUUID() as Uuid;
 const u = (x: string) => `P.uuid('${x}')`;
@@ -155,10 +156,7 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
 
   async function editor(...events: string[]): Promise<void> {
     await oracle.open(F, page);
-    for (const e of events) {
-      await oracle.emit(e);
-      await oracle.waitIdle(1200);
-    }
+    for (const e of events) await oracle.emit(e);
     expect(oracle.errors).toEqual([]);
   }
 
@@ -654,7 +652,6 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
     await editor(
       `${VAR}.variants_switch(P.map({ shapes: P.c.vector(P.c.get(P.objects(), ${u(theirs.copy)})), pos: 0, val: 'Ghost' }))`,
     );
-    await oracle.waitIdle(1500);
     o = await objs();
     const label = (copy: Uuid) => {
       const tagCopy = (o[copy]!['shapes'] as Uuid[])[0]!;
@@ -764,7 +761,6 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
       ]),
     );
     await editor(update(theirs.main, assocJs('layout-padding', padding)));
-    await oracle.waitIdle(1500);
     o = await objs();
     expect(Number(o[ours.label]!['width'])).toBeCloseTo(wide, 3);
     expect(Number(o[ours.copy]!['width'])).toBeCloseTo(wide + 40, 3);
