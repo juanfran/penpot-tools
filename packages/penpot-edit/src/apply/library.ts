@@ -26,6 +26,7 @@ import { cloneFile, writable } from '../clone-file.ts';
 import type { Page, ReplicaFile, Uuid } from '../types.ts';
 import { getChildrenIds, insertAtIndex, ROOT_ID, type Objects } from './util.ts';
 import type { ApplyContext } from './context.ts';
+import { movedShape } from './geometry.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -214,37 +215,11 @@ export function applyDelComponent(
     const objects: Rec = {};
     for (const id of [mainId, ...getChildrenIds(pageObjects, mainId)]) {
       const s = pageObjects[id];
-      if (!s) continue;
-      const copy = structuredClone(s);
-      if (delta.x !== 0 || delta.y !== 0) moveShape(copy as unknown as Rec, delta);
-      objects[id] = copy;
+      if (s) objects[id] = movedShape(s, delta.x, delta.y);
     }
     comp['objects'] = objects;
   }
   comp['deleted'] = true;
-}
-
-function moveShape(s: Rec, d: { x: number; y: number }) {
-  if (typeof s['x'] === 'number') s['x'] = (s['x'] as number) + d.x;
-  if (typeof s['y'] === 'number') s['y'] = (s['y'] as number) + d.y;
-  const sr = s['selrect'] as Rec | undefined;
-  if (sr)
-    for (const [k, v] of [
-      ['x', d.x],
-      ['y', d.y],
-      ['x1', d.x],
-      ['y1', d.y],
-      ['x2', d.x],
-      ['y2', d.y],
-    ] as const) {
-      if (typeof sr[k] === 'number') sr[k] = (sr[k] as number) + v;
-    }
-  const pts = s['points'] as Rec[] | undefined;
-  if (pts)
-    for (const p of pts) {
-      p['x'] = (p['x'] as number) + d.x;
-      p['y'] = (p['y'] as number) + d.y;
-    }
 }
 
 export function applyRestoreComponent(file: ReplicaFile, c: RestoreComponentChange): void {

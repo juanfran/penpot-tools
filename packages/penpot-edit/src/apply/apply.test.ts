@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
+import { parsePathContent } from '@penpot-tools/penpot-geom';
 import {
   frame,
   group,
@@ -628,6 +629,46 @@ describe('components', () => {
     });
     applyChanges(f, [ch({ type: 'del-component', id, skipUndelete: true })]);
     expect(f.data.components![id]).toBeUndefined();
+  });
+
+  it('del with a delta moves path and boolean content and text position data too', () => {
+    const f = makeFile();
+    const main = frame({ componentRoot: true, mainInstance: true });
+    const own = { parentId: main.id, frameId: main.id };
+    const path = rect({ ...own, type: 'path', content: 'M10,20L30,20L30,40Z' });
+    const bool = rect({ ...own, type: 'bool', content: 'M10,20L30,20L30,40Z' });
+    const text = rect({
+      ...own,
+      type: 'text',
+      content: { type: 'root' },
+      positionData: [{ x: 10, y: 20, width: 5, height: 5, text: 'a' }],
+    });
+    seed(f, f.pageId, [main, path, bool, text]);
+    const id = uuid();
+    applyChanges(f, [
+      ch({
+        type: 'add-component',
+        id,
+        name: 'Icon',
+        path: '',
+        mainInstanceId: main.id,
+        mainInstancePage: f.pageId,
+      }),
+      ch({ type: 'del-component', id, delta: { x: 5, y: 7 } }),
+    ]);
+    const kept = (f.data.components![id] as unknown as Record<string, unknown>)[
+      'objects'
+    ] as Record<string, Record<string, unknown>>;
+    const moved = parsePathContent('M15,27L35,27L35,47Z');
+    expect(parsePathContent(kept[path.id]!['content'] as string)).toEqual(moved);
+    expect(parsePathContent(kept[bool.id]!['content'] as string)).toEqual(moved);
+    expect(kept[text.id]).toMatchObject({
+      content: { type: 'root' },
+      positionData: [{ x: 15, y: 27, width: 5, height: 5, text: 'a' }],
+      selrect: { x: 5, y: 7 },
+    });
+    // the page's own layers stay
+    expect(objectsOf(f, f.pageId)[path.id]!['content']).toBe('M10,20L30,20L30,40Z');
   });
 });
 

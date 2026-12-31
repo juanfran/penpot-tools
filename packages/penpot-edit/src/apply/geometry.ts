@@ -8,6 +8,7 @@ import {
   around,
   boolShapeContent,
   identity,
+  moveShape,
   pathShapeGeometry,
   pointsCenter,
   pointsToSelrect,
@@ -16,6 +17,7 @@ import {
   type PathSourceShape,
   type Point,
   type Selrect,
+  type StoredGeometry,
 } from '@penpot-tools/penpot-geom';
 import { encodePathData, pathDataToString } from '@penpot-tools/penpot-model';
 import type { ApplyContext } from './context.ts';
@@ -52,6 +54,29 @@ export function updateGroupSelrect(group: ShapeRecord, children: ShapeRecord[]):
   group.y = selrect.y;
   group.width = selrect.width;
   group.height = selrect.height;
+}
+
+/**
+ * `shape` moved by (dx, dy), as Penpot's `gsh/move`: selrect, points and x/y,
+ * absolute path content for paths/bools, text `positionData` entries. A new
+ * object; `shape` is not mutated.
+ */
+export function movedShape(shape: ShapeRecord, dx: number, dy: number): ShapeRecord {
+  const out = structuredClone(shape);
+  if (dx === 0 && dy === 0) return out;
+  if (out.selrect) {
+    const patch = moveShape(out as unknown as StoredGeometry, dx, dy);
+    Object.assign(out, patch);
+  }
+  const pd = out['positionData'];
+  if (Array.isArray(pd)) {
+    out['positionData'] = pd.map((e: Record<string, unknown>) => ({
+      ...e,
+      ...(typeof e['x'] === 'number' ? { x: (e['x'] as number) + dx } : {}),
+      ...(typeof e['y'] === 'number' ? { y: (e['y'] as number) + dy } : {}),
+    }));
+  }
+  return out;
 }
 
 /** Masked groups take the mask's (first child's) geometry. */

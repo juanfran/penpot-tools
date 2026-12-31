@@ -1,15 +1,14 @@
-/**
- * Moving whole shape records, as Penpot's `gsh/move` does when it places a
- * component copy: selrect, points and x/y through penpot-geom; absolute path
- * content for paths/bools; text `positionData` entries.
- */
+/** Moving, resizing and measuring the shapes of a component plan. */
 import type { Change } from '@penpot-tools/penpot-model';
-import { moveShape, translate, type StoredGeometry } from '@penpot-tools/penpot-geom';
+import { translate } from '@penpot-tools/penpot-geom';
+import { movedShape } from '../apply/geometry.ts';
 import { deepEqual, getChildrenIds, getParentIds } from '../apply/util.ts';
 import { GeometryEdit, type GeometryHost } from '../ops/geometry.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanBuilder } from './builder.ts';
 import { childIds, ComponentError, type Rec, type ShapeRecord } from './model.ts';
+
+export { movedShape };
 
 /** The engine's {@link GeometryEdit} working on a component plan (no second copy of the file). */
 function builderHost(b: PlanBuilder, pageId: Uuid): GeometryHost {
@@ -116,25 +115,6 @@ export function followParent(
     if (Math.abs(d.x) > 1e-9 || Math.abs(d.y) > 1e-9) geo.transformTree(id, translate(d.x, d.y));
   }
   geo.commit();
-}
-
-/** Return `shape` moved by (dx, dy) (a new object; `shape` is not mutated). */
-export function movedShape(shape: ShapeRecord, dx: number, dy: number): ShapeRecord {
-  const out = structuredClone(shape);
-  if (dx === 0 && dy === 0) return out;
-  if (out.selrect) {
-    const patch = moveShape(out as unknown as StoredGeometry, dx, dy);
-    Object.assign(out, patch);
-  }
-  const pd = out['positionData'];
-  if (Array.isArray(pd)) {
-    out['positionData'] = pd.map((e: Rec) => ({
-      ...e,
-      ...(typeof e['x'] === 'number' ? { x: (e['x'] as number) + dx } : {}),
-      ...(typeof e['y'] === 'number' ? { y: (e['y'] as number) + dy } : {}),
-    }));
-  }
-  return out;
 }
 
 export function selrectXY(shape: ShapeRecord | undefined): { x: number; y: number } {
