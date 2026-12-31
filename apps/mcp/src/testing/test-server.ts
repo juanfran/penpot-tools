@@ -126,9 +126,9 @@ export class TestPenpotClient extends FakePenpotClient {
     if (p) delete p.deletedAt;
   }
 
-  private trashFile(id: string): void {
+  private trashFile(id: string, withProject = false): void {
     this.trash.set(id, structuredClone(this.server(id as Uuid)));
-    this.trashedAt.set(id, Date.now());
+    if (!withProject) this.trashedAt.set(id, Date.now());
     this.removeFile(id);
   }
 
@@ -342,9 +342,14 @@ export class TestPenpotClient extends FakePenpotClient {
               name: f.name,
               projectId: f.projectId,
               teamId: f.teamId,
-              willBeDeletedAt: new Date(
-                (this.trashedAt.get(f.id) ?? Date.now()) + 7 * 86_400_000,
-              ).toISOString(),
+              // none on a file deleted with its project until the job runs
+              ...(this.trashedAt.has(f.id)
+                ? {
+                    willBeDeletedAt: new Date(
+                      this.trashedAt.get(f.id)! + 7 * 86_400_000,
+                    ).toISOString(),
+                  }
+                : {}),
             }));
         case 'duplicate-file': {
           const id = String(body['fileId']);
@@ -457,8 +462,15 @@ export class TestPenpotClient extends FakePenpotClient {
               code: 'non-deletable-project',
             });
           // Penpot keeps it, marked, until its purge
-          p.deletedAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
-          for (const f of projectFiles(p.id)) this.trashFile(f.id);
+          const deletedAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+          p.deletedAt = deletedAt;
+          const ids = projectFiles(p.id).map((f) => f.id);
+          for (const id of ids) this.trashFile(id, true);
+          if (this.deleteJobMs !== undefined)
+            setTimeout(() => {
+              p.deletedAt = deletedAt;
+              for (const id of ids) if (this.has(id)) this.trashFile(id);
+            }, this.deleteJobMs).unref();
           return null;
         }
         case 'create-team': {

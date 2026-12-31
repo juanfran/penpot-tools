@@ -22,11 +22,34 @@ type Rec = Record<string, unknown>;
 type Row = { id: string; name: string } & Rec;
 
 const CONF = conformanceEnv();
+const TEAM_PREFIX = 'conformance-api-';
 const UUID = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+
+/** Teams a killed run left: this suite's exact name, made over an hour ago. */
+const staleTeams = (teams: Row[], now = Date.now()) =>
+  teams.filter((t) => {
+    const made = new RegExp(`^${TEAM_PREFIX}(\\d{13})$`).exec(t.name)?.[1];
+    return made && now - Number(made) > 3_600_000;
+  });
+
+it('only teams an earlier run left are stale', () => {
+  const now = 1_800_000_000_000;
+  const names = [
+    `${TEAM_PREFIX}${now - 3_600_001}`,
+    `${TEAM_PREFIX}${now - 3_599_000}`,
+    `${TEAM_PREFIX}${now - 3_600_001}-mine`,
+    `my ${TEAM_PREFIX}${now - 3_600_001}`,
+    `${TEAM_PREFIX}1`,
+    'Default',
+  ];
+  const teams = names.map((name) => ({ id: name, name }));
+  expect(staleTeams(teams, now).map((t) => t.name)).toEqual([names[0]]);
+});
 
 describe.skipIf(!CONF.enabled)('file, team and library commands (real backend)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'penpot-api-conf-'));
-  const teamName = `conformance-api-${Date.now()}`;
+  const started = Date.now();
+  const teamName = `${TEAM_PREFIX}${started}`;
   let mcp: Client;
   let penpot: PenpotClient;
   let teamId = '';
@@ -86,6 +109,8 @@ describe.skipIf(!CONF.enabled)('file, team and library commands (real backend)',
     await server.connect(theirs);
     await mcp.connect(ours);
 
+    for (const { id } of staleTeams(await penpot.rpc<Row[]>('get-teams', {})))
+      await penpot.rpc('delete-team', { id });
     teamId = idIn(await pages({ op: 'create-team', name: teamName }), `created team "${teamName}"`);
     projectId = await newProject('Main');
     fileId = await newFile('Design');
@@ -148,9 +173,8 @@ describe.skipIf(!CONF.enabled)('file, team and library commands (real backend)',
     expect(await filesOf(other)).toMatchObject([{ id: copy }]);
   }, 60_000);
 
-  let ideas = '';
   it('projects: rename, pin, unpin, delete, restore', async () => {
-    const id = (ideas = await newProject('Draft ideas'));
+    const id = await newProject('Draft ideas');
     const project = async () => (await projects()).find((p) => p.id === id);
     const file = await newFile('Idea', id);
     await pages({ op: 'rename-project', projectId: id, name: 'Ideas' });
@@ -161,22 +185,19 @@ describe.skipIf(!CONF.enabled)('file, team and library commands (real backend)',
     await pages({ op: 'delete-project', projectId: id, confirm: 'Ideas' });
     expect(await project()).toBeUndefined();
     await pages({ op: 'restore-project', projectId: id });
+    // Penpot's delete job, about 3 s after the delete, trashes it again
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
     expect(await project()).toMatchObject({ name: 'Ideas' });
     expect(await filesOf(id)).toMatchObject([{ id: file }]);
-  }, 60_000);
-
-  // Known bug: Penpot's delete job, about 3 s after delete-project, moves the
-  // project back to the trash; only restore-file watches for it.
-  it.fails('projects: a restore right after the delete lasts', async () => {
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
-    expect((await projects()).map((p) => p.id)).toContain(ideas);
   }, 60_000);
 
   it('teams: rename', async () => {
     const team = async () =>
       (await penpot.rpc<Row[]>('get-teams', {})).find((t) => t.id === teamId)!.name;
-    await pages({ op: 'rename-team', teamId, name: `${teamName}-renamed` });
-    expect(await team()).toBe(`${teamName}-renamed`);
+    // a name `staleTeams` knows too, for a run killed here
+    const renamed = `${TEAM_PREFIX}${started + 1}`;
+    await pages({ op: 'rename-team', teamId, name: renamed });
+    expect(await team()).toBe(renamed);
     await pages({ op: 'rename-team', teamId, name: teamName });
     expect(await team()).toBe(teamName);
   });
