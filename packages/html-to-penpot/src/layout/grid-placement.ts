@@ -8,6 +8,7 @@
  * and line names, never on sizes, so it is exact without a layout pass.
  * `grid-placement.integration.test.ts` diffs it against Chromium's layout.
  */
+import { splitTopLevel } from '../build/css';
 
 export type Axis = 'row' | 'column';
 
@@ -408,9 +409,8 @@ export function lineNamesOf(
       }
       const rep = /^repeat\((.*)\)$/s.exec(tok);
       if (rep) {
-        const comma = topLevelComma(rep[1]!);
-        const countStr = rep[1]!.slice(0, comma).trim();
-        const inner = splitTokens(rep[1]!.slice(comma + 1));
+        const [countStr = '', ...rest] = splitTopLevel(rep[1]!);
+        const inner = splitTokens(rest.join(', '));
         const count = /^\d+$/.test(countStr) ? Number(countStr) : autoCount;
         for (let k = 0; k < count; k++) walk(inner);
         continue;
@@ -419,23 +419,11 @@ export function lineNamesOf(
     }
   };
   walk(splitTokens(value));
-  for (const l of names.values()) l.sort((a, b) => a - b);
   return { names, tracks: lineNo - 1 };
 }
 
-function topLevelComma(s: string): number {
-  let depth = 0;
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i];
-    if (ch === '(') depth++;
-    else if (ch === ')') depth--;
-    else if (ch === ',' && depth === 0) return i;
-  }
-  return s.length;
-}
-
 /** Top-level whitespace tokens, `( … )` and `[ … ]` kept whole, adjacent `[a][b]` split. */
-function splitTokens(value: string): string[] {
+export function splitTokens(value: string): string[] {
   const out: string[] = [];
   let depth = 0;
   let cur = '';

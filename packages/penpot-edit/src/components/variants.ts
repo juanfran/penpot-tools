@@ -1295,6 +1295,6 @@ export function planDefineVariantSet(
 }
 
 /** `Kind=Primary, Size=""`: every property, blanks shown. */
-function formulaWithBlanks(props: readonly VariantProperty[]): string {
+export function formulaWithBlanks(props: readonly VariantProperty[]): string {
   return props.map((p) => `${p.name}=${p.value === '' ? '""' : p.value}`).join(', ');
 }

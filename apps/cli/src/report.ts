@@ -151,7 +151,7 @@ export function summarize(command: string, before: ReplicaFile, res: WriteResult
   const warnings = [...new Set([...res.plan.warnings, ...(res.warnings ?? [])])];
   return {
     command,
-    status: res.status ?? (res.dryRun ? 'dry-run' : 'written'),
+    status: res.status,
     writeId: res.status === 'written' ? res.writeId : null,
     fileId: res.fileId,
     revn: res.revn,
@@ -186,7 +186,7 @@ export function reportWrite(
         ? `${summary.command}: dry run, ${summary.changes} change(s) would be written (nothing sent)`
         : summary.status === 'noop'
           ? `${summary.command}: up to date, nothing to write`
-          : `${summary.command}: ${summary.status?.toUpperCase()} (nothing written)`;
+          : `${summary.command}: ${summary.status.toUpperCase()} (nothing written)`;
   const lines = [head, ...extraLines.map((l) => `  ${l}`)];
   for (const l of summary.library)
     lines.push(

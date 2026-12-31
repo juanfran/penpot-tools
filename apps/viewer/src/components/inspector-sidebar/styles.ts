@@ -34,27 +34,17 @@ export function extractText(html: string, shapeId: string): ExtractedText | null
 export function extractStyles(html: string, shapeId: string): StyleDeclaration[] {
   const doc = new DOMParser().parseFromString(html, 'text/html');
 
-  let el = doc.querySelector(`[data-id="${shapeId}"]`) as HTMLElement | null;
+  const el = doc.querySelector(`[data-id="${shapeId}"]`) as HTMLElement | null;
   if (!el) return [];
 
-  let decls = parseStyleDecls(el.getAttribute('style') ?? '');
-  const meaningful = decls.filter(({ prop }) => prop !== 'width' && prop !== 'height');
-
-  // If root only has sizing (flex-child wrapper pattern), use first child's styles
-  if (meaningful.length === 0 && el.children.length === 1) {
-    el = el.firstElementChild as HTMLElement;
-    decls = parseStyleDecls(el?.getAttribute('style') ?? '');
-  }
-
-  const rootDecls = decls.filter(({ prop }) => prop !== 'width' && prop !== 'height');
+  const notSize = ({ prop }: StyleDeclaration) => prop !== 'width' && prop !== 'height';
+  const rootDecls = parseStyleDecls(el.getAttribute('style') ?? '').filter(notSize);
 
   // Text shapes: typography lives on <p> elements, not the root div
   const isText = el.getAttribute('data-type') === 'text';
   const firstP = isText ? el.querySelector('p') : null;
   const paraDecls = firstP
-    ? parseStyleDecls(firstP.getAttribute('style') ?? '').filter(
-        ({ prop }) => prop !== 'width' && prop !== 'height',
-      )
+    ? parseStyleDecls(firstP.getAttribute('style') ?? '').filter(notSize)
     : [];
 
   return [...rootDecls, ...paraDecls];
@@ -68,21 +58,7 @@ const SECTION_ORDER: Array<{ label: string; prefixes: string[] }> = [
   },
   {
     label: 'Layout',
-    prefixes: [
-      'display',
-      'flex',
-      'align',
-      'justify',
-      'gap',
-      'grid',
-      'padding',
-      'margin',
-      'flex-direction',
-      'flex-wrap',
-      'align-items',
-      'align-content',
-      'justify-content',
-    ],
+    prefixes: ['display', 'flex', 'align', 'justify', 'gap', 'grid', 'padding', 'margin'],
   },
   {
     label: 'Visual',

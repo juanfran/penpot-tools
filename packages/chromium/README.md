@@ -1,14 +1,13 @@
 # @penpot-tools/chromium
 
 One headless Chromium per set of launch flags, shared by every user in the
-process. html-to-penpot (import measurement), penpot-text (text measurement)
-and the MCP (Penpot renders, converter preview) used to launch a browser
-each; now users with the same flags share one.
+process: html-to-penpot (import measurement), penpot-text (text measurement)
+and the MCP (Penpot renders, converter preview).
 
 ```ts
 import { sharedChromium, closeAllChromium } from '@penpot-tools/chromium';
 
-const chromium = sharedChromium({ name: 'my measurer', args: [] });
+const chromium = sharedChromium();
 
 const out = await chromium.use(async (browser) => {
   const context = await browser.newContext({ javaScriptEnabled: false });

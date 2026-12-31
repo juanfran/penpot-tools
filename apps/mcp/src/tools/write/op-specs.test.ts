@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkOps, OP_SPECS, opNames, opsHelp, signature, type OpsTool } from './op-specs.ts';
+import { checkOps, opNames, opsHelp, signature, type OpsTool } from './op-specs.ts';
 
 describe('op specs', () => {
   it('a wrong type names the op index, the field and the expected shape', () => {
@@ -62,7 +62,7 @@ describe('op specs', () => {
 
   it('an op that is not an object or not known lists the valid ops', () => {
     expect(checkOps('pages', [{ op: 'rename-page', pageId: 'p' }, 3])).toEqual([
-      'op #0: unknown op string "rename-page"; pages ops: create rename duplicate delete move set-background add-guide update-guide remove-guide set-plugin-data create-file rename-file duplicate-file move-file delete-file restore-file save-version restore-version rename-version delete-version lock-version unlock-version create-project rename-project restore-project pin-project unpin-project delete-project create-team rename-team delete-team delete-font',
+      `op #0: unknown op string "rename-page"; pages ops: ${opNames('pages').join(' ')}`,
       'op #1: must be an object {op, …}, got number 3',
     ]);
   });
@@ -130,11 +130,7 @@ describe('op specs', () => {
     for (const [tool, ops] of ok) expect(checkOps(tool, ops), tool).toEqual([]);
   });
 
-  it('help lists every op with its fields', () => {
-    for (const tool of Object.keys(OP_SPECS) as OpsTool[]) {
-      const help = opsHelp(tool);
-      for (const op of opNames(tool)) expect(help, `${tool} ${op}`).toContain(`- ${op} {`);
-    }
+  it('help and signatures give the fields of an op', () => {
     expect(signature('edit', 'rename')).toBe(
       '{ids?: id|[ids], selector?: selector, name: str} (one of ids/selector)',
     );

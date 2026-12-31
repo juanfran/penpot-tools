@@ -1,6 +1,6 @@
-import type { Fill, Gradient, GradientStop, HexColor } from '@penpot-tools/converter/types';
+import type { Fill, Gradient, GradientStop } from '@penpot-tools/converter/types';
 import { linearToBoxUnits } from '@penpot-tools/converter';
-import { parseColor } from '../build/css';
+import { parseColor, parseLengthOrPct, splitTopLevel } from '../build/css';
 
 /**
  * Browsers serialize `getComputedStyle(...).backgroundImage` as a canonical
@@ -22,14 +22,6 @@ const KEYWORD_DEG: Record<string, number> = {
   bottom: 180,
   left: 270,
   right: 90,
-  'top right': 45,
-  'right top': 45,
-  'bottom right': 135,
-  'right bottom': 135,
-  'bottom left': 225,
-  'left bottom': 225,
-  'top left': 315,
-  'left top': 315,
 };
 
 function angleToRadians(angleStr: string): number {
@@ -40,25 +32,6 @@ function angleToRadians(angleStr: string): number {
   if (unit === 'rad') return value;
   if (unit === 'turn') return value * TWO_PI;
   return (value * Math.PI) / 180;
-}
-
-/** Split top-level commas (respect parens). */
-function splitTopLevel(input: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let current = '';
-  for (const ch of input) {
-    if (ch === '(') depth++;
-    if (ch === ')') depth--;
-    if (ch === ',' && depth === 0) {
-      out.push(current.trim());
-      current = '';
-      continue;
-    }
-    current += ch;
-  }
-  if (current.trim()) out.push(current.trim());
-  return out;
 }
 
 export interface GradientBox {
@@ -215,14 +188,6 @@ function parseLinearGradient(args: string, box: GradientBox): Gradient | null {
   return box.renderer === 'svg' ? linearToBoxUnits(g, box.width, box.height) : g;
 }
 
-function lengthOrPct(token: string, base: number): number | null {
-  const px = token.match(/^(-?\d+(?:\.\d+)?)px$/);
-  if (px) return Number(px[1]);
-  const pct = token.match(/^(-?\d+(?:\.\d+)?)%$/);
-  if (pct) return (Number(pct[1]) / 100) * base;
-  return null;
-}
-
 const POS_KEYWORDS: Record<string, number> = { left: 0, top: 0, center: 0.5, right: 1, bottom: 1 };
 
 /**
@@ -250,7 +215,7 @@ function parseRadialGradient(args: string, box: GradientBox): Gradient | null {
       else if (tok === 'ellipse') circle = false;
       else if (/^(closest|farthest)-(side|corner)$/.test(tok)) size = tok;
       else {
-        const v = lengthOrPct(tok, explicit.length === 0 ? w : h);
+        const v = parseLengthOrPct(tok, explicit.length === 0 ? w : h);
         if (v !== null) explicit.push(v);
       }
     }
@@ -259,8 +224,8 @@ function parseRadialGradient(args: string, box: GradientBox): Gradient | null {
       const toks = posPart.trim().split(/\s+/);
       const x = toks[0] ?? 'center';
       const y = toks[1] ?? 'center';
-      cx = x in POS_KEYWORDS ? POS_KEYWORDS[x]! : (lengthOrPct(x, w) ?? w / 2) / w;
-      cy = y in POS_KEYWORDS ? POS_KEYWORDS[y]! : (lengthOrPct(y, h) ?? h / 2) / h;
+      cx = x in POS_KEYWORDS ? POS_KEYWORDS[x]! : (parseLengthOrPct(x, w) ?? w / 2) / w;
+      cy = y in POS_KEYWORDS ? POS_KEYWORDS[y]! : (parseLengthOrPct(y, h) ?? h / 2) / h;
     }
   }
   // Radii in px.
@@ -326,6 +291,3 @@ export function gradientFillFromBackgroundImage(
   }
   return null;
 }
-
-export { splitTopLevel };
-export type { HexColor };

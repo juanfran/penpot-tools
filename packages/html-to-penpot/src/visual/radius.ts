@@ -8,13 +8,6 @@ export interface RadiusValues {
   r4?: number;
 }
 
-export interface RadiusBase {
-  /** Element's untransformed width — base for horizontal % radii. */
-  width: number;
-  /** Element's untransformed height — base for vertical % radii. */
-  height: number;
-}
-
 /**
  * Map CSS per-corner border-radius to Penpot's `r1..r4`. The converter assigns
  * `r1=top-left, r2=top-right, r3=bottom-right, r4=bottom-left` (visual/radius.ts),
@@ -28,7 +21,10 @@ export interface RadiusBase {
  * cap. For a 46×46 badge that round-trips `border-radius:50%` to `r=23`,
  * giving the expected circle.
  */
-export function radiusFromComputed(style: PickedComputedStyle, base: RadiusBase): RadiusValues {
+export function radiusFromComputed(
+  style: PickedComputedStyle,
+  base: { width: number; height: number },
+): RadiusValues {
   const ref = Math.min(base.width, base.height);
   const tl = parseLengthOrPct(style.borderTopLeftRadius, ref) ?? 0;
   const tr = parseLengthOrPct(style.borderTopRightRadius, ref) ?? 0;

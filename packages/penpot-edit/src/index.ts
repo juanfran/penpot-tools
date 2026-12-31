@@ -2,7 +2,12 @@ export type * from './types.ts';
 
 // Local change processor (Penpot `process-changes` re-implemented).
 export { applyChanges } from './apply/index.ts';
-export { getTokensStatus, isHiddenTheme, normalizeSetName } from './apply/tokens.ts';
+export {
+  getTokensStatus,
+  HIDDEN_THEME_NAME,
+  isHiddenTheme,
+  normalizeSetName,
+} from './apply/tokens.ts';
 export { insertAtIndex, ROOT_ID } from './apply/util.ts';
 
 // Undo lists, preconditions, simulation.

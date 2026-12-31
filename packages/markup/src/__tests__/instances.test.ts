@@ -17,7 +17,7 @@ import { planMarkupImport } from '../import.ts';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects, type Objects } from '../shapes.ts';
-import { frame, rect, sameSizeText, text, uuid } from './helpers.ts';
+import { frame, layer, rect, sameSizeText, text, uuid } from './helpers.ts';
 
 type Rec = Record<string, unknown>;
 const fill = (c: string) => [{ fillColor: c, fillOpacity: 1 }];
@@ -201,19 +201,6 @@ function textOf(shape: Rec | undefined): string {
   };
   walk(shape?.['content']);
   return out.join('');
-}
-
-/** The copy's layer named `name` (direct or nested). */
-function layer(objects: Objects, rootId: Uuid, name: string): Rec | undefined {
-  const stack = [rootId];
-  while (stack.length) {
-    const id = stack.pop()!;
-    const s = objects[id];
-    if (!s) continue;
-    if (id !== rootId && s['name'] === name) return s;
-    stack.push(...((s['shapes'] as Uuid[] | undefined) ?? []));
-  }
-  return undefined;
 }
 
 const importInto = (k: ReturnType<typeof kit>, markup: string) =>

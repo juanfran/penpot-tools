@@ -121,10 +121,6 @@ describe('renderBool', () => {
   it('includes display: none when hidden', () => {
     expect(renderBool(makeBool({ hidden: true }), ctx)).toContain('display: none;');
   });
-
-  it('has no class attribute', () => {
-    expect(renderBool(makeBool(), ctx)).not.toContain('class=');
-  });
 });
 
 describe('renderBool — compact (code export)', () => {

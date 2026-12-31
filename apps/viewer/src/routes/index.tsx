@@ -125,7 +125,6 @@ function App() {
 
   const handleFileSortChange = (value: FileSort | null) => {
     if (!value) return;
-    if (!isFileSort(value)) return;
     setFileSort(value);
     window.localStorage.setItem(FILE_SORT_STORAGE_KEY, value);
   };
@@ -156,9 +155,7 @@ function App() {
             >
               <SelectTrigger id="team-select" className="w-full">
                 <SelectValue placeholder="Select a team">
-                  {selectedTeamId
-                    ? teamsQuery.data?.find((t: Team) => t.id === selectedTeamId)?.name
-                    : undefined}
+                  {teamsQuery.data.find((t: Team) => t.id === selectedTeamId)?.name}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -212,7 +209,7 @@ function App() {
               key={file.id}
               to="/workspace/$fileId/$pageId"
               params={{ fileId: file.id, pageId: '0000-0000-0000-0000' }}
-              search={{ teamId: selectedTeamId ?? undefined }}
+              search={{ teamId: selectedTeamId }}
               className="border-border bg-card group overflow-hidden rounded-xl border transition-shadow hover:shadow-md"
             >
               <div className="bg-muted relative aspect-4/3 overflow-hidden">

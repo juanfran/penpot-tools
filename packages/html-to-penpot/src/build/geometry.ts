@@ -3,7 +3,6 @@ import {
   computeShapeGeometry,
   decomposeTransform,
   geometryFromMatrix,
-  identity,
   isIdentity,
   multiply,
   translate,
@@ -11,7 +10,25 @@ import {
   type Matrix,
   type ShapeGeometry,
 } from '@penpot-tools/penpot-geom';
-import type { MeasuredNode } from '../types';
+import type { MeasuredNode, MeasuredRect } from '../types';
+
+/** Box around the nodes' boxes, empty ones skipped (1×1 at 0,0 when all are). */
+export function contentBounds(nodes: readonly MeasuredNode[]): MeasuredRect {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const { rect } of nodes) {
+    if (rect.width === 0 && rect.height === 0) continue;
+    minX = Math.min(minX, rect.x);
+    minY = Math.min(minY, rect.y);
+    maxX = Math.max(maxX, rect.x + rect.width);
+    maxY = Math.max(maxY, rect.y + rect.height);
+  }
+  return Number.isFinite(minX)
+    ? { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+    : { x: 0, y: 0, width: 1, height: 1 };
+}
 
 /** Round to 0.01 px: below perception, keeps the stored numbers diff-friendly. */
 export function snap(n: number): number {
@@ -110,5 +127,3 @@ export function matrixScale(m: Matrix | null): { sx: number; sy: number } {
   if (!m) return { sx: 1, sy: 1 };
   return { sx: Math.hypot(m.a, m.b), sy: Math.hypot(m.c, m.d) };
 }
-
-export { identity };

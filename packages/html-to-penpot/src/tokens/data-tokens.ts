@@ -15,7 +15,7 @@
  *   element's CSS ones, so it wins; the linker checks the token exists, its
  *   type fits the slot and the layer takes it (warned otherwise).
  */
-import { attrValuesInHtml } from '../build/typography';
+import { attrValuesInHtml, cssString } from '../build/typography';
 import type { TokenClaim } from './extract';
 import { TokenLinker, type CatalogToken, type TokenCatalog } from './link';
 
@@ -136,9 +136,6 @@ function textDecls(slot: string, t: CatalogToken): Record<string, string> {
   }
   return {};
 }
-
-const cssString = (s: string) =>
-  `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\a ')}"`;
 
 export interface DataTokensCss {
   /** Rules forcing the tokens' values on the elements that apply them ('' when none). */

@@ -75,9 +75,6 @@ interface OpOut {
   summary?: string;
 }
 
-/** Ops per call (as edit / tokens / library). */
-export const MAX_OPS = 200;
-
 const LIB_OPS = new Set([
   'instantiate',
   'reset',
@@ -87,14 +84,14 @@ const LIB_OPS = new Set([
   'update-main',
 ]);
 
+/** A string field (its type is checked by `assertOps`); an empty one counts as missing. */
 function str(op: Op, key: string, required = true): string | undefined {
   const v = op[key];
   if (v === undefined || v === null || v === '') {
     if (required) throw new ComponentError(`${op.op}: "${key}" is required`);
     return undefined;
   }
-  if (typeof v !== 'string') throw new ComponentError(`${op.op}: "${key}" must be a string`);
-  return v;
+  return v as string;
 }
 
 export function registerComponentsTool(server: McpServer): void {
@@ -105,7 +102,7 @@ export function registerComponentsTool(server: McpServer): void {
       description:
         'Ops in order. component = name ("Path / Name"), id or "$N" (op N). override/reset/swap/switch-variant take `layer` (name or "A / B" path inside the copy `id`) for a nested copy. Fields: penpot://ops/components; rules: penpot://guide/components.',
       inputSchema: {
-        ops: z.array(opSchema(COMPONENT_OPS)).min(1).max(MAX_OPS),
+        ops: z.array(opSchema(COMPONENT_OPS)).min(1).max(200),
         ...writeCommon,
       },
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Components' },
@@ -139,11 +136,7 @@ export function registerComponentsTool(server: McpServer): void {
       const only = ops.length === 1 ? ops[0]! : undefined;
       if (only?.op === 'update-main' && only['expect'] === undefined) {
         const copyId = copyTarget(file, libraries, pageId, withoutGuardFields(only), [], true);
-        const head = (
-          file.data.pagesIndex[pageId]?.objects as unknown as
-            | Record<string, Record<string, unknown>>
-            | undefined
-        )?.[copyId];
+        const head = objectsOf(file, pageId)[copyId];
         const from = head?.['componentFile'];
         if (typeof from === 'string' && from !== file.id)
           return updateLibraryMain({
@@ -247,23 +240,19 @@ export function registerComponentsTool(server: McpServer): void {
 
 /** The shapes an op names by `ids` / `id` (`$N` resolved): what expect / confirm count. */
 function shapeRefs(op: Op, outs: OpOut[]): string[] {
-  const raw = op['ids'] ?? op['id'];
-  const list = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
-  return list.filter((v): v is string => typeof v === 'string').map((v) => ref(v, outs, 'shape'));
+  const raw = (op['ids'] ?? op['id'] ?? []) as string | string[];
+  return (Array.isArray(raw) ? raw : [raw]).map((v) => ref(v, outs, 'shape'));
 }
 
 const objectsOf = (file: ReplicaFile, pageId: Uuid) =>
   (file.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Record<
     string,
-    { shapes?: readonly string[] } | undefined
+    Record<string, unknown> | undefined
   >;
 
 /** `override "Day row" › Day`: the op, the copy (or component) it acted on, its `layer`. */
 function noopLabel(file: ReplicaFile, pageId: Uuid, op: Op, out: OpOut, outs: OpOut[]): string {
-  const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Record<
-    string,
-    Record<string, unknown>
-  >;
+  const objects = objectsOf(file, pageId);
   const head = typeof op['id'] === 'string' ? objects[ref(op['id'], outs, 'shape')] : undefined;
   const shape = head ?? (out.ids[0] ? objects[out.ids[0]] : undefined);
   const comp = out.componentId ? getComponent(file, out.componentId as Uuid) : undefined;
@@ -320,9 +309,8 @@ function componentOf(
   libraries: ReplicaFile[],
   op: Op,
   outs: OpOut[],
-  key = 'component',
-): { componentId: Uuid; fileId: Uuid; warnings: string[] } {
-  const raw = ref(str(op, key)!, outs, 'component');
+): { componentId: Uuid; fileId: Uuid } {
+  const raw = ref(str(op, 'component')!, outs, 'component');
   const r = resolveComponentRef(file, libraries, {
     component: raw,
     ...(typeof op['variant'] === 'string' ? { variant: op['variant'] } : {}),
@@ -330,7 +318,7 @@ function componentOf(
     ...(SET_LEVEL_OPS.has(op.op) ? { scope: 'set' as const } : {}),
   });
   resolveWarnings.push(...r.warnings);
-  return { componentId: r.componentId, fileId: r.fileId, warnings: r.warnings };
+  return r;
 }
 
 /** Ops that edit a component record: this file's components only. */
@@ -362,7 +350,7 @@ function ownComponentOnly(
   op: Op,
   c: { fileId: Uuid },
 ): void {
-  if (!c.fileId || c.fileId === file.id) return;
+  if (c.fileId === file.id) return;
   const lib = libraries.find((l) => l.id === c.fileId);
   throw new ComponentError(
     `${op.op}: the component is in library ${lib ? `"${lib.name}" ` : ''}${c.fileId}: ${op.op} it there (fileId:"${c.fileId}"); copies here follow when this file syncs with the library`,
@@ -391,10 +379,9 @@ function shapeIds(file: ReplicaFile, pageId: Uuid, op: Op, outs: OpOut[]): Uuid[
     resolveWarnings.push(...(r.notes ?? []));
     return r.matches.map((m) => m.id);
   }
-  const v = op['ids'] ?? op['id'];
-  const list = Array.isArray(v) ? v : v === undefined ? [] : [v];
+  const list = shapeRefs(op, outs);
   if (!list.length) throw new ComponentError(`${op.op}: "ids" (or "selector") is required`);
-  return list.map((x) => ref(String(x), outs, 'shape') as Uuid);
+  return list as Uuid[];
 }
 
 /**
@@ -415,8 +402,7 @@ function copyTarget(
   if (typeof op['layer'] !== 'string' || op['layer'] === '') return copy;
   const id = resolveLayer(file, libraries, copy, ref(op['layer'], outs, 'shape')) as Uuid;
   if (!head) return id;
-  const page = file.data.pagesIndex[pageId];
-  const objects = (page?.objects ?? {}) as unknown as Record<string, Record<string, unknown>>;
+  const objects = objectsOf(file, pageId);
   const s = objects[id];
   if (s && !s['componentId']) {
     let cur = objects[String(s['parentId'])];
@@ -431,13 +417,6 @@ function copyTarget(
     );
   }
   return id;
-}
-
-function stringList(op: Op, key: string): string[] {
-  const v = op[key];
-  if (!Array.isArray(v) || v.some((x) => typeof x !== 'string'))
-    throw new ComponentError(`${op.op}: "${key}" must be a list of strings`);
-  return v as string[];
 }
 
 function propPos(file: ReplicaFile, componentId: Uuid, op: Op): number {
@@ -462,6 +441,18 @@ function variantIdOf(file: ReplicaFile, componentId: Uuid): Uuid {
   const c = getComponent(file, componentId);
   if (!c?.variantId) throw new ComponentError(`component ${componentId} is not a variant`);
   return c.variantId;
+}
+
+function addVariant(file: ReplicaFile, componentId: Uuid): { plan: WritePlan; out: OpOut } {
+  const p = planAddVariant(file, componentId);
+  return {
+    plan: p,
+    out: {
+      componentId: p.componentId,
+      ids: p.rootIds,
+      summary: `${p.summary} · ${variantsLine(p.variants)}`,
+    },
+  };
 }
 
 function planOne(
@@ -550,26 +541,20 @@ function planOne(
     }
     case 'duplicate': {
       const c = componentOf(file, libraries, op, outs);
-      if (c.fileId && c.fileId !== file.id)
+      if (c.fileId !== file.id)
         throw new ComponentError(
           `duplicate: the component is in library ${c.fileId}; duplicate it there (fileId of the library), or instantiate it here`,
         );
       // a variant: Penpot's "Add new variant" (a new variant of its set)
       if (getComponent(file, c.componentId)?.variantId) {
-        const p = planAddVariant(file, c.componentId);
-        p.warnings.push('a variant is duplicated as a new variant of its set (add-variant)');
+        const added = addVariant(file, c.componentId);
+        const { warnings } = added.plan;
+        warnings.push('a variant is duplicated as a new variant of its set (add-variant)');
         if (str(op, 'name', false) !== undefined)
-          p.warnings.push(
+          warnings.push(
             "name ignored: the new variant takes its set's name (set-variant-property gives it its own values)",
           );
-        return {
-          plan: p,
-          out: {
-            componentId: p.componentId,
-            ids: p.rootIds,
-            summary: `${p.summary} · ${variantsLine(p.variants)}`,
-          },
-        };
+        return added;
       }
       const name = str(op, 'name', false);
       const p = planDuplicateComponent(file, c.componentId, name !== undefined ? { name } : {});
@@ -604,7 +589,7 @@ function planOne(
         pageId,
         mainIds: shapeIds(file, pageId, op, outs),
         ...(typeof op['name'] === 'string' ? { name: op['name'] } : {}),
-        ...(op['properties'] !== undefined ? { properties: stringList(op, 'properties') } : {}),
+        ...(op['properties'] !== undefined ? { properties: op['properties'] as string[] } : {}),
       });
       return { plan: p, out: { variantId: p.variantId, ids: p.rootIds, summary: p.summary } };
     }
@@ -629,15 +614,7 @@ function planOne(
     }
     case 'add-variant': {
       const c = componentOf(file, libraries, op, outs);
-      const p = planAddVariant(file, c.componentId);
-      return {
-        plan: p,
-        out: {
-          componentId: p.componentId,
-          ids: p.rootIds,
-          summary: `${p.summary} · ${variantsLine(p.variants)}`,
-        },
-      };
+      return addVariant(file, c.componentId);
     }
     case 'add-variant-property': {
       const c = componentOf(file, libraries, op, outs);

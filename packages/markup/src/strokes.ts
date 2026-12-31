@@ -14,21 +14,14 @@
  * not change exactly as stored (library colour, per-side widths, image); a
  * changed or new entry is the stroke it says.
  */
+import { STROKE_ALIGNMENTS, STROKE_CAPS, STROKE_STYLES } from '@penpot-tools/penpot-model';
 import { splitTopLevel, parsePx, parseColor, round } from './css.ts';
 import { gradientCss, parseGradient, type MapContext } from './map.ts';
 import type { Rec } from './shapes.ts';
 
-const ALIGNMENTS = new Set(['inner', 'center', 'outer']);
-const STYLES = new Set(['solid', 'dashed', 'dotted', 'mixed', 'none']);
-export const STROKE_CAPS = new Set([
-  'round',
-  'square',
-  'line-arrow',
-  'triangle-arrow',
-  'square-marker',
-  'circle-marker',
-  'diamond-marker',
-]);
+const ALIGNMENTS: ReadonlySet<string> = new Set(STROKE_ALIGNMENTS);
+const STYLES: ReadonlySet<string> = new Set([...STROKE_STYLES, 'none']);
+const CAPS: ReadonlySet<string> = new Set(STROKE_CAPS);
 
 function colorCss(hex: string, opacity: number): string {
   const h = hex.toLowerCase();
@@ -85,15 +78,13 @@ const normEntry = (e: string) =>
 export function parseStrokeEntry(entry: string, ctx: MapContext, keep?: Rec): Rec | null {
   const s: Rec = { strokeAlignment: 'center', strokeStyle: 'solid', strokeWidth: 1 };
   let paint = false;
-  for (const tok of splitTopLevel(entry, ' ')
-    .map((t) => t.trim())
-    .filter(Boolean)) {
+  for (const tok of splitTopLevel(entry, ' ')) {
     const low = tok.toLowerCase();
     const cap = /^cap-(start|end):(.+)$/.exec(low);
     if (cap) {
-      if (!STROKE_CAPS.has(cap[2]!)) {
+      if (!CAPS.has(cap[2]!)) {
         ctx.errors.push(
-          `${ctx.label}: data-strokes "${entry}": cap "${cap[2]}" is not one of ${[...STROKE_CAPS].join(', ')}`,
+          `${ctx.label}: data-strokes "${entry}": cap "${cap[2]}" is not one of ${STROKE_CAPS.join(', ')}`,
         );
         return null;
       }

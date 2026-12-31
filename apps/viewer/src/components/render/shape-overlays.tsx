@@ -64,16 +64,8 @@ export function ShapeHitZone({
         const cy = bounds.y + e.nativeEvent.offsetY;
         const top = topChildAt(tree, cx, cy);
         if (ref.current) ref.current.style.cursor = top ? 'pointer' : '';
-        if (!selectedShapeId) {
-          if (hoveredShapeId !== undefined) setHoveredShapeId(undefined);
-          return;
-        }
-        const hit = deepestAt(tree, cx, cy);
-        if (!hit) {
-          if (hoveredShapeId !== undefined) setHoveredShapeId(undefined);
-          return;
-        }
-        const next = hit.id === selectedShapeId ? undefined : hit.id;
+        const hit = selectedShapeId ? deepestAt(tree, cx, cy) : null;
+        const next = hit && hit.id !== selectedShapeId ? hit.id : undefined;
         if (next !== hoveredShapeId) setHoveredShapeId(next);
       }}
       onClick={(e) => {

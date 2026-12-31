@@ -7,13 +7,13 @@
  * where Chromium drew it.
  */
 import { describe, expect, it } from 'vitest';
-import { simulate, withLayout, type ReplicaFile } from '@penpot-tools/penpot-edit';
+import { simulate, withLayout } from '@penpot-tools/penpot-edit';
 import { makeFile, seed } from '@penpot-tools/penpot-edit/testing';
-import { planMarkupImport } from '../import.ts';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
-import { pageObjects, type Rec } from '../shapes.ts';
-import { cardFile, frame, rect, sameSizeText, uuid } from './helpers.ts';
+import type { Rec } from '../shapes.ts';
+import { frame, rect, sameSizeText, tagOf, uuid } from './helpers.ts';
+import { importLaidOut, named } from './import-helpers.ts';
 
 const MARKUP = `<section data-name="Layout margins" style="width:640px;box-sizing:border-box;display:flex;flex-direction:column;gap:24px;padding:24px;background:#F8FAFC">
   <div data-name="Cards" style="display:flex;gap:12px;background:#E2E8F0">
@@ -36,26 +36,6 @@ const MARKUP = `<section data-name="Layout margins" style="width:640px;box-sizin
 
 const NAMES = ['Cards', 'Card A', 'Card B', 'Row A', 'A1', 'A2', 'A3', 'Col B', 'B1', 'B2', 'C1'];
 
-async function importLaidOut(renderer: 'svg' | 'wasm') {
-  const { file } = cardFile();
-  const plan = await planMarkupImport({
-    file,
-    pageId: file.pageId,
-    markup: MARKUP,
-    position: { x: 0, y: 800 },
-    build: { autoLoadFonts: false },
-  });
-  const planned = simulate(file, plan.changes).post;
-  const lay = await withLayout(file, plan.changes, {
-    measureText: sameSizeText as never,
-    renderer,
-  });
-  const after = simulate(file, lay.changes).post;
-  return { planned, after, pageId: file.pageId };
-}
-
-const named = (f: ReplicaFile, pageId: string, name: string): Rec =>
-  Object.values(pageObjects(f, pageId as never)).find((o) => o['name'] === name)!;
 const box = (s: Rec) =>
   [s['x'], s['y'], s['width'], s['height']].map((v) => Math.round((v as number) * 100) / 100);
 
@@ -63,7 +43,7 @@ describe('flex items with margins and min/max (import)', () => {
   it.each(['svg', 'wasm'] as const)(
     "Penpot's %s layout keeps every box where the browser drew it",
     async (renderer) => {
-      const { planned, after, pageId } = await importLaidOut(renderer);
+      const { planned, after, pageId } = await importLaidOut(MARKUP, renderer);
       for (const n of NAMES)
         expect([n, ...box(named(after, pageId, n))]).toEqual([
           n,
@@ -76,7 +56,7 @@ describe('flex items with margins and min/max (import)', () => {
   );
 
   it('stores align-items start only on the boards whose items need it', async () => {
-    const { planned, pageId } = await importLaidOut('svg');
+    const { planned, pageId } = await importLaidOut(MARKUP, 'svg');
     expect(named(planned, pageId, 'Cards')['layoutAlignItems']).toBe('start');
     expect(named(planned, pageId, 'Row A')['layoutAlignItems']).toBe('start');
     expect(named(planned, pageId, 'Col B')['layoutAlignItems']).toBe('start');
@@ -119,7 +99,7 @@ describe('a margin added by a patch to an item of a stretch board', () => {
       }),
     ]);
     const m = await toEditableMarkup(file, [ids.col], { pageId: file.pageId });
-    const tag = new RegExp(`<div data-id="${ids.a}"[^>]*>`).exec(m)![0];
+    const tag = tagOf(m, ids.a);
     const edited = m.replace(tag, tag.replace(/style="([^"]*)"/, 'style="$1;margin:12px 24px"'));
     const plan = await planMarkupPatch({
       file,
@@ -136,7 +116,7 @@ describe('a margin added by a patch to an item of a stretch board', () => {
     const after = simulate(file, lay.changes).post;
     expect(named(after, file.pageId, 'Col')['layoutAlignItems']).toBe('start');
     expect(box(named(after, file.pageId, 'A'))).toEqual([24, 12, 252, 40]);
-    // the read-back says it, and sending it back writes nothing more
+    // the read-back says it
     const back = await toEditableMarkup(after, [ids.col], { pageId: file.pageId });
     expect(back).toMatch(/align-items:flex-start/);
   });

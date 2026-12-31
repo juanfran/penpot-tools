@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { frame, makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
 import { toEditableMarkup } from '../serialize.ts';
+import { tagOf } from './helpers.ts';
 
 function scene() {
   const file = makeFile();
@@ -70,9 +71,6 @@ function scene() {
   seed(file, file.pageId, [screen, grid, image]);
   return { file, ids };
 }
-
-const tagOf = (markup: string, id: string) =>
-  new RegExp(`<div data-id="${id}"[^>]*>`).exec(markup)![0];
 
 describe('scope-independent reads', () => {
   it('a fixed grid child reads the same from the page, an ancestor or its grid', async () => {

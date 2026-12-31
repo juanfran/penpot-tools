@@ -54,6 +54,8 @@ import {
   resolveBoardFillShares,
   placeGridItems,
   keepSvgBox,
+  applyTypographyToContent,
+  textLayerName,
   type AxisTemplate,
   type PlacementItemInput,
 } from '@penpot-tools/html-to-penpot';
@@ -63,6 +65,7 @@ import {
   expandBox,
   parseStyle,
   parsePx,
+  round,
   splitTopLevel,
   valuesEqual,
   fmtPx,
@@ -79,14 +82,7 @@ import {
   type Sizing,
 } from './dialect.ts';
 import { fillFragments, keepPlaceInParent } from './fragment.ts';
-import {
-  cloneNode,
-  parseHtml,
-  serializeNodes,
-  walkElements,
-  type MElement,
-  type MNode,
-} from './html.ts';
+import { parseHtml, serializeNodes, walkElements, type MElement, type MNode } from './html.ts';
 import {
   fixedFlexBasis,
   flexGrowOf,
@@ -104,7 +100,6 @@ import {
   defaultMeasure,
   layoutOnly,
   measureBoxes,
-  snap,
   type Box,
   type MeasureFn,
   type MeasureNode,
@@ -131,7 +126,6 @@ import {
   type ShapeRec,
 } from './shapes.ts';
 import {
-  applyTypography,
   buildNewTextContent,
   editTextContent,
   isInlineOnly,
@@ -146,23 +140,27 @@ import {
 } from './text.ts';
 import {
   affinePatch,
-  aroundPoint,
   boxMap,
   cssLinearTransform,
   deltaPatch,
   invertLinear,
-  isIdentityLinear,
   isZeroDelta,
   linearOf,
   mapVector,
-  matrixPatch,
   rotationOf,
-  sameLinear,
   translatePositionData,
-  translationMap,
   type Delta,
 } from './geometry.ts';
-import { BOOL_TYPES, multiply, rotationFlipMatrix, type Matrix } from '@penpot-tools/penpot-geom';
+import {
+  around,
+  BOOL_TYPES,
+  isTranslation,
+  matrixEquals,
+  multiply,
+  rotationFlipMatrix,
+  translate,
+  type Matrix,
+} from '@penpot-tools/penpot-geom';
 import { mergeKept, orderOps, type StructOp } from './structure.ts';
 import { baseShape, newId, svgShapes } from './build.ts';
 import { checkPathSvg, planPathEdit, viewBoxOf } from './path-edit.ts';
@@ -186,8 +184,6 @@ export interface MarkupPatchInput {
   markup: string;
   /** Delete layers of the target that are missing from the markup. Default false. */
   prune?: boolean;
-  /** Token values by CSS name (`--x` without dashes) or token name; beats the file's tokens. */
-  tokens?: Record<string, string> | Map<string, string>;
   /**
    * Penpot instance used by the default text measurer (penpot-text), for the
    * renderer the user's editor runs (`writeRenderer`; default `wasm`).
@@ -242,13 +238,15 @@ interface TNode {
   opaque: boolean;
 }
 
+/** Types whose markup content is not layers. */
+const OPAQUE_TYPES = new Set(['text', 'path', 'bool', 'svg-raw', 'image', 'svg']);
 const ALLOWED_NEW_TYPES = new Set(['frame', 'rect', 'circle', 'text', 'group', 'image', 'svg']);
 
-/** Penpot's name for a text layer: its text, one line, at most 280 characters. */
-export function textLayerName(text: string | undefined): string | undefined {
-  const one = (text ?? '').replace(/\s+/g, ' ').trim();
-  return one ? one.slice(0, 280) : undefined;
-}
+/** An element's inner markup, whitespace collapsed. */
+const innerMarkup = (el: MElement) => serializeNodes(el.children).replace(/\s+/g, ' ').trim();
+
+/** Attributes whose change makes the groups and booleans around the layer recompute their box. */
+const REG_ATTRS = /^(x|y|width|height|selrect|points|transform|hidden|boolType|maskedGroup)$/;
 
 function shortId(id: string): string {
   return id.length > 12 ? id.slice(0, 8) : id;
@@ -363,9 +361,8 @@ function sameOpaqueContent(a: MElement, b: MElement): boolean {
     dx = va[0]! - vbb[0]!;
     dy = va[1]! - vbb[1]!;
   } else if ((a.attrs.get('viewBox') ?? '') !== (b.attrs.get('viewBox') ?? '')) return false;
-  const norm = (el: MElement) => serializeNodes(el.children).replace(/\s+/g, ' ').trim();
-  const sa = norm(a);
-  const sb = norm(b);
+  const sa = innerMarkup(a);
+  const sb = innerMarkup(b);
   if (sa.replace(NUMBER_RE, '#') !== sb.replace(NUMBER_RE, '#')) return false;
   const na = sa.match(NUMBER_RE) ?? [];
   const nb = sb.match(NUMBER_RE) ?? [];
@@ -433,19 +430,9 @@ function buildTree(
       children: [],
       style: parseStyle(n.attrs.get('style')),
       label: labelOf(n, type, existing ? id : undefined),
-      opaque: false,
+      opaque: OPAQUE_TYPES.has(type) || tag === 'svg' || tag === 'img',
     };
-    const opaque =
-      type === 'text' ||
-      type === 'path' ||
-      type === 'bool' ||
-      type === 'svg-raw' ||
-      type === 'image' ||
-      type === 'svg' ||
-      tag === 'svg' ||
-      tag === 'img';
-    t.opaque = opaque;
-    if (!opaque) t.children = buildTree(n.children, objects, errors, t);
+    if (!t.opaque) t.children = buildTree(n.children, objects, errors, t);
     out.push(t);
   }
   return out;
@@ -525,11 +512,7 @@ export interface PatchTokens extends TokenResolver {
  * value now: the author's fallback is used, with a warning. The reference
  * itself is applied by name either way.
  */
-export function tokenResolver(
-  file: ReplicaFile,
-  extra: MarkupPatchInput['tokens'],
-  warnings: string[],
-): PatchTokens {
+export function tokenResolver(file: ReplicaFile, warnings: string[]): PatchTokens {
   const active = new Map<string, ResolvedToken>();
   const anyScope = new Map<string, string>();
   const allValues = new Map<string, ResolvedToken>();
@@ -542,7 +525,6 @@ export function tokenResolver(
   } catch (err) {
     warnings.push(`tokens could not be resolved (${(err as Error).message}): fallbacks used`);
   }
-  const extraMap = extra instanceof Map ? extra : new Map(Object.entries(extra ?? {}));
   const warned = new Set<string>();
   const warnOnce = (key: string, msg: string) => {
     if (warned.has(key)) return;
@@ -557,8 +539,6 @@ export function tokenResolver(
   };
   return {
     value(css) {
-      const e = extraMap.get(css) ?? extraMap.get(anyScope.get(css) ?? '\0');
-      if (e !== undefined) return e;
       const t = active.get(css);
       const v = t && t.errors.length === 0 ? tokenCssValue(t) : null;
       if (v !== null) return v;
@@ -576,8 +556,6 @@ export function tokenResolver(
     },
     known: (css) => anyScope.get(css),
     paint(css) {
-      const e = extraMap.get(css) ?? extraMap.get(anyScope.get(css) ?? '\0');
-      if (e !== undefined) return e;
       const t = active.get(css);
       const v = t && t.errors.length === 0 ? tokenCssValue(t) : null;
       return v ?? inactiveValue(css);
@@ -651,7 +629,6 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     legend: false,
     maxPathLength: Infinity,
   };
-  const resolveImageUrl = sopts.resolveImageUrl ?? DEFAULT_IMAGE_URL;
 
   // 1. baseline + new tree ----------------------------------------------------
   const baseNodes = await editableNodes({ objects, file }, pageMode ? [] : [targetId], sopts);
@@ -701,13 +678,10 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     );
 
   if (pageMode) keepPagePositions(newTree, baseById, warnings);
-  if (!pageMode) {
-    const tops = newTree.filter((t) => t);
-    if (tops.length !== 1 || tops[0]!.key !== targetId) {
-      errors.push(
-        `the markup must have exactly one top-level element, the target (data-id="${targetId}"), or only layers inside it, each whole with its data-id; found ${tops.length}. A new element goes inside its parent`,
-      );
-    }
+  else if (newTree.length !== 1 || newTree[0]!.key !== targetId) {
+    errors.push(
+      `the markup must have exactly one top-level element, the target (data-id="${targetId}"), or only layers inside it, each whole with its data-id; found ${newTree.length}. A new element goes inside its parent`,
+    );
   }
   for (const t of newById.values()) {
     if (t.existing && !baseById.has(t.key)) {
@@ -731,6 +705,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (!t) return fallbackId ? layoutOf(objects[fallbackId]) : null;
     return t.type === 'frame' ? layoutFromDecls(t.style) : null;
   };
+  const parentLayoutOf = (t: TNode) => finalLayout(t.parent ?? undefined, parentKeyOf(t));
   const rowOf = (t: TNode | undefined, id?: Uuid): boolean => {
     if (!t) return isRowFlex(id ? objects[id] : undefined);
     const d = t.style.get('flex-direction');
@@ -754,7 +729,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       type: t.type,
       parentJustifyItems: justifyItemsOf(t),
     });
-  const tokens = tokenResolver(file, input.tokens, warnings);
+  const tokens = tokenResolver(file, warnings);
   /** Tokens only inactive sets hold that an SVG paint linked (reported once). */
   const notedInactive = new Set<string>();
   /** Paragraphs whose line height is CSS `normal`, measured before the texts. */
@@ -857,8 +832,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       size: { ...boxOf(shape), ...(renderer ? { renderer } : {}) },
       label: t.label,
       tokens,
-      resolveImageUrl,
-      imageMeta: (url: string) => findImageMeta(objects, file, url, resolveImageUrl),
+      resolveImageUrl: DEFAULT_IMAGE_URL,
+      imageMeta: (url: string) => findImageMeta(objects, file, url),
       errors,
       warnings,
     };
@@ -891,7 +866,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       const from = cssLinearTransform(b.style.get('transform'));
       const to = cssLinearTransform(t.style.get('transform'));
       if ('error' in to) errors.push(`${t.label}: ${to.error}`);
-      else if ('m' in from && !sameLinear(from.m, to.m))
+      else if ('m' in from && !matrixEquals(from.m, to.m, 1e-3))
         turns.set(t.key, { from: from.m, to: to.m });
       layoutDirty = true;
     }
@@ -930,7 +905,6 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       t,
       b,
       shape,
-      ctx,
       edit,
       errors,
       warnings,
@@ -943,18 +917,17 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     );
     // a copy whose component / variant changed: switched after the edits
     if (isCopyHead(shape)) {
-      const sw = copySwitch(t, b, shape, errors);
+      const sw = copySwitch(t, b, errors);
       if (sw) switches.push(sw);
     }
     // opaque content; a path's own <svg> is edited in place (path-edit.ts)
     if (t.opaque && t.type !== 'text' && !sameOpaqueContent(t.el, b.el)) {
-      const norm = (el: MElement) => serializeNodes(el.children).replace(/\s+/g, ' ').trim();
       if (t.type === 'path' && t.el.tag === 'svg' && b.el.tag === 'svg') {
         const problems = checkPathSvg(t.el);
         if (!viewBoxOf(t.el)) problems.push('its <svg> needs a viewBox');
         for (const pr of problems) errors.push(`${t.label}: ${pr}`);
         if (!problems.length) pathEdits.push({ t, b });
-      } else if (norm(t.el) !== norm(b.el)) {
+      } else if (innerMarkup(t.el) !== innerMarkup(b.el)) {
         errors.push(
           `${t.label}: editing the inside of an <${t.el.tag}> is not supported in patch mode; delete it and add a new one (without data-id)`,
         );
@@ -1073,12 +1046,12 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   // final Penpot-order children per container
   const finalKids = new Map<Uuid, Uuid[]>();
   const containers: Array<{ id: Uuid; t: TNode | undefined }> = [];
+  /** Whether a board of the new markup stores its children in reverse DOM order. */
+  const domReversed = (t: TNode) =>
+    finalLayout(t) === 'flex' && !/reverse/.test(String(objects[t.key]?.['layoutFlexDir'] ?? ''));
   const visitContainer = (id: Uuid, t: TNode | undefined, kids: TNode[]) => {
     if (t?.opaque) return;
-    const reversed = t
-      ? finalLayout(t) === 'flex' &&
-        !/reverse/.test(String((objects[id]?.['layoutFlexDir'] as string) ?? ''))
-      : domIsReversed(objects[id]);
+    const reversed = t ? domReversed(t) : domIsReversed(objects[id]);
     const dom = kids.map((k) => k.key);
     const wanted = reversed ? [...dom].reverse() : dom;
     const current = t?.existing || !t ? childrenOf(objects, id) : [];
@@ -1162,7 +1135,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   // no viewport, so in a board without layout it is placed as absolute (as import).
   for (const t of newById.values()) {
     if (t.existing || t.style.get('position') !== 'fixed') continue;
-    if (t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)])) continue;
+    if (parentLayoutOf(t)) continue;
     t.style.set('position', 'absolute');
     warnings.push(
       `${t.label}: position:fixed in a board without layout: placed as position:absolute in the board (Penpot has no viewport to fix it to)`,
@@ -1180,10 +1153,9 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     for (const w of droppedRunStyles(t.el)) warnings.push(`${t.label}: ${w}`);
     const authoredGrow = t.el.attrs.get(ATTR.grow) as string | undefined;
     let growType = authoredGrow ?? inferGrow(t.style);
-    const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
+    const pl = parentLayoutOf(t);
     if (pl && t.style.get('position') !== 'absolute') {
       const explicit = parseSizing(t.el.attrs.get(ATTR.sizing));
-      const row = rowOf(t.parent ?? undefined, parentKeyOf(t));
       const item: Rec = {
         layoutItemHSizing: explicit?.[0] ?? infer(t, 'h', pl),
         layoutItemVSizing: explicit?.[1] ?? infer(t, 'v', pl),
@@ -1285,8 +1257,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   for (const j of textJobs) {
     const t = newById.get(j.id);
     if (!t || j.growType === 'auto-width') continue;
-    const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
-    const row = rowOf(t.parent ?? undefined, parentKeyOf(t));
+    const pl = parentLayoutOf(t);
     const s =
       newTextSizing.get(t.key) ??
       parseSizing(t.el.attrs.get(ATTR.sizing)) ??
@@ -1386,8 +1357,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       if (textSizing) return textSizing;
       // auto-width texts take their content size on both axes
       if (t.type === 'text' && t.el.attrs.get(ATTR.grow) === 'auto-width') return ['auto', 'auto'];
-      const pFlex =
-        (t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)])) === 'flex';
+      const pFlex = parentLayoutOf(t) === 'flex';
       const s = patchedSizing(
         t,
         baseById.get(t.key),
@@ -1395,7 +1365,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       );
       if (s) return s;
       if (t.existing) return ['fix', 'fix'];
-      const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
+      const pl = parentLayoutOf(t);
       return [infer(t, 'h', pl), infer(t, 'v', pl)];
     };
     /** New layout boards with no children yet that hug on some axis. */
@@ -1536,23 +1506,14 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     };
     const oldDoc = baseTree.map((t) => toMeasure(t, 'old', (x) => x.children));
     // New document: final order (DOM order), kept layers spliced in from the baseline.
+    const nodesOf = (ids: readonly Uuid[]) =>
+      ids.map((id) => newById.get(id) ?? baseById.get(id)).filter((x): x is TNode => !!x);
     const newKids = (t: TNode): TNode[] => {
       const list = finalKids.get(t.key);
       if (!list) return t.children;
-      const reversed =
-        finalLayout(t) === 'flex' &&
-        !/reverse/.test(String(objects[t.key]?.['layoutFlexDir'] ?? ''));
-      const dom = reversed ? [...list].reverse() : list;
-      return dom.map((id) => newById.get(id) ?? baseById.get(id)).filter((x): x is TNode => !!x);
+      return nodesOf(domReversed(t) ? [...list].reverse() : list);
     };
-    const topNew = pageMode
-      ? (() => {
-          const list = finalKids.get(rootId) ?? [];
-          return list
-            .map((id) => newById.get(id) ?? baseById.get(id))
-            .filter((x): x is TNode => !!x);
-        })()
-      : newTree;
+    const topNew = pageMode ? nodesOf(finalKids.get(rootId) ?? []) : newTree;
     const newDocOf = () =>
       topNew.map((t) =>
         toMeasure(t, 'new', (x) => (newById.get(x.key) === x ? newKids(x) : x.children)),
@@ -1609,17 +1570,17 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       const b = newBoxes.get(k);
       if (b)
         warnings.push(
-          `${newById.get(k)!.label}: empty layout board, nothing to hug yet: created ${snap(b.width)}×${snap(b.height)}; it grows with the children you add (give it a width/height to reserve space)`,
+          `${newById.get(k)!.label}: empty layout board, nothing to hug yet: created ${round(b.width, 2)}×${round(b.height, 2)}; it grows with the children you add (give it a width/height to reserve space)`,
         );
     }
     for (const [k, nb] of newBoxes) {
       const ob = oldBoxes.get(k);
       if (!ob) continue;
       deltas.set(k, {
-        dx: snap(nb.x - ob.x),
-        dy: snap(nb.y - ob.y),
-        dw: snap(nb.width - ob.width),
-        dh: snap(nb.height - ob.height),
+        dx: round(nb.x - ob.x, 2),
+        dy: round(nb.y - ob.y, 2),
+        dw: round(nb.width - ob.width, 2),
+        dh: round(nb.height - ob.height, 2),
       });
     }
   }
@@ -1651,7 +1612,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const pid = objects[id]?.parentId as Uuid | undefined;
     if (!pid || pid === rootId || !inScope.has(pid) || !objects[pid]) return null;
     const F = linearOf(objects[pid]!['transform']);
-    return isIdentityLinear(F, 1e-9) ? null : F;
+    return isTranslation(F, 1e-9) ? null : F;
   };
   const cornerShift = (id: Uuid): { x: number; y: number } => {
     const memo = corners.get(id);
@@ -1673,7 +1634,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (!objects[id]) continue;
     const F = frameOf(id);
     const own = linearOf(objects[id]!['transform']);
-    if (!F && isIdentityLinear(own, 1e-9)) continue;
+    if (!F && isTranslation(own, 1e-9)) continue;
     const corner = cornerShift(id);
     const grow = mapVector(F ?? own, d.dw / 2, d.dh / 2);
     // deltaPatch moves the centre by (dx + dw/2, dy + dh/2)
@@ -1684,7 +1645,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     });
   }
   // parents first (scope is depth-first from the root)
-  const inherited = new Map<Uuid, ReturnType<typeof translationMap> | null>();
+  const inherited = new Map<Uuid, Matrix | null>();
   for (const id of scope) {
     if (deletedSet.has(id)) continue;
     const shape = objects[id]!;
@@ -1708,13 +1669,13 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
           ? boxMap(cur, pageBoxNew.get(id)!)
           : groupLike
             ? null
-            : translationMap(d.dx, d.dy);
+            : translate(d.dx, d.dy);
       inherited.set(id, passOn);
       continue;
     }
     pageBoxNew.set(id, cur);
     // unmeasured: follow the nearest changed ancestor
-    let m: ReturnType<typeof translationMap> | null = null;
+    let m: Matrix | null = null;
     for (const a of ancestors(objects, id)) {
       if (inherited.has(a)) {
         m = inherited.get(a) ?? null;
@@ -1723,12 +1684,9 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
     inherited.set(id, m);
     if (m && shape.type !== 'group' && shape.type !== 'bool') {
-      const p = matrixPatch(shape, m);
+      const p = affinePatch(shape, undefined, m);
       if (p) geomEdits.set(id, p);
     }
-  }
-  if (!pageMode) {
-    // the target's own parent never moves
   }
 
   // paths edited in place: the svg's viewBox lands on the layer's box as it
@@ -1737,7 +1695,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const id = t.key;
     if (deletedSet.has(id)) continue;
     const turned = (a: Uuid) =>
-      a !== rootId && !isIdentityLinear(linearOf(objects[a]?.['transform']), 1e-9);
+      a !== rootId && !isTranslation(linearOf(objects[a]?.['transform']), 1e-9);
     const underTurn = ancestors(objects, id).some(turned);
     const vb = viewBoxOf(b.el)!;
     const d = measured.get(id) ?? { dx: 0, dy: 0, dw: 0, dh: 0 };
@@ -1828,7 +1786,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const D = multiply(F, to, invertLinear(linearOf(self['transform'])));
     const sr = self['selrect'] as Box | undefined;
     const b = sr ?? boxOf(self as ShapeRec);
-    const m = aroundPoint(D, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    const m = around(D, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
     for (const x of [id, ...descendants(objects, id)]) {
       if (deletedSet.has(x) || !objects[x]) continue;
       const p = affinePatch(objects[x]!, geomEdits.get(x), m);
@@ -1905,7 +1863,6 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
 
   // 7. new layers: shape objects ----------------------------------------------
   const newShapes = new Map<Uuid, Rec[]>(); // key → [root shape, ...extra (svg children)]
-  const pageBoxOf = (key: Uuid): Box | undefined => pageBoxNew.get(key);
   const orderNew = [...newById.values()].filter((t) => !t.existing);
   /** New children of existing grid boards, in document order, and their cell. */
   const gridAdds: Array<{ gridId: Uuid; key: Uuid; at: GridCellPlace | undefined }> = [];
@@ -1918,7 +1875,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   for (const t of orderNew) {
     const pk = parentKeyOf(t);
     const parentBox =
-      pageBoxOf(pk) ?? (objects[pk] ? boxOf(objects[pk]!) : { x: 0, y: 0, width: 0, height: 0 });
+      pageBoxNew.get(pk) ??
+      (objects[pk] ? boxOf(objects[pk]!) : { x: 0, y: 0, width: 0, height: 0 });
     const nb = newBoxes.get(t.key);
     const npb = t.parent
       ? newBoxes.get(t.parent.key)
@@ -1933,10 +1891,10 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
     const origin = pageMode && !t.parent ? { x: 0, y: 0 } : parentBox;
     const box: Box = {
-      x: snap(origin.x + nb.x - npb.x),
-      y: snap(origin.y + nb.y - npb.y),
-      width: snap(nb.width),
-      height: snap(nb.height),
+      x: round(origin.x + nb.x - npb.x, 2),
+      y: round(origin.y + nb.y - npb.y, 2),
+      width: round(nb.width, 2),
+      height: round(nb.height, 2),
     };
     pageBoxNew.set(t.key, box);
     const parentT = t.parent ?? undefined;
@@ -1975,7 +1933,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       continue;
     }
     if (
-      (objects[pk] && pk !== rootId && !isIdentityLinear(linearOf(objects[pk]!['transform']))) ||
+      (objects[pk] && pk !== rootId && !isTranslation(linearOf(objects[pk]!['transform']), 1e-4)) ||
       turns.has(pk)
     ) {
       errors.push(
@@ -1988,12 +1946,11 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     // characters), id, aria-label, first class; else Penpot's default name.
     const textName =
       t.type === 'text'
-        ? readTextParagraphs(t.el)
-            .map((p) => p.leaves.map((l) => l.text).join(''))
-            .join(' ')
-            .replace(/\s+/g, ' ')
-            .trim()
-            .slice(0, 280) || undefined
+        ? textLayerName(
+            readTextParagraphs(t.el)
+              .map((p) => p.leaves.map((l) => l.text).join(''))
+              .join(' '),
+          )
         : undefined;
     const name =
       t.el.attrs.get(ATTR.name) ??
@@ -2005,9 +1962,9 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       const shapes = svgShapes({
         el: t.el,
         box,
-        matrix: isIdentityLinear(own.m)
+        matrix: isTranslation(own.m, 1e-4)
           ? null
-          : aroundPoint(own.m, { x: box.x + box.width / 2, y: box.y + box.height / 2 }),
+          : around(own.m, { x: box.x + box.width / 2, y: box.y + box.height / 2 }),
         id: t.key,
         name,
         parentId: pk,
@@ -2043,8 +2000,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       size: { ...box, ...(renderer ? { renderer } : {}) },
       label: t.label,
       tokens,
-      resolveImageUrl,
-      imageMeta: (url: string) => findImageMeta(objects, file, url, resolveImageUrl),
+      resolveImageUrl: DEFAULT_IMAGE_URL,
+      imageMeta: (url: string) => findImageMeta(objects, file, url),
       errors,
       warnings,
     };
@@ -2126,12 +2083,12 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       if (typo) {
         const found = findTypography(file, typo);
         if (!found) errors.push(`${t.label}: ${typographyNotFound(file, typo)}`);
-        else shape['content'] = applyTypography(shape['content'] as Rec, found, file.id);
+        else shape['content'] = applyTypographyToContent(shape['content'] as Rec, found, file.id);
       }
     }
     if (t.type === 'image') {
       const src = t.el.attrs.get('src') ?? '';
-      const meta = findImageMeta(objects, file, src, resolveImageUrl);
+      const meta = findImageMeta(objects, file, src);
       if (!meta) {
         errors.push(
           `${t.label}: image "${src.slice(0, 80)}" is not in this file; upload it first (upload_media) and use the returned URL`,
@@ -2200,18 +2157,18 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     r.by.push(label);
     rowsAdded.set(gridId, r);
   };
-  for (const { t, gridId, at } of placements) {
-    const e = edit(gridId);
-    const grid = { ...objects[gridId]!, ...e.attrs } as Rec;
+  const place = (gridId: Uuid, grid: Rec, t: TNode, at?: GridCellPlace, prefer?: string) => {
     try {
-      const r = placeInGrid(grid as never, t.key, newId, at);
+      const r = placeInGrid(grid as never, t.key, newId, at, prefer);
       noteRows(gridId, grid, r.attrs, t.label);
-      Object.assign(e.attrs, r.attrs);
+      Object.assign(edit(gridId).attrs, r.attrs);
       if (r.note) warnings.push(`${t.label}: ${r.note}`);
     } catch (err) {
       errors.push(`${t.label}: ${(err as Error).message}`);
     }
-  }
+  };
+  for (const { t, gridId, at } of placements)
+    place(gridId, { ...objects[gridId]!, ...edit(gridId).attrs } as Rec, t, at);
   // CSS auto-placement of the new children without a full cell (no lines,
   // a span, a row or a column alone): where the browser puts them in the
   // patched markup (sparse, in the grid's flow), computed per grid on the
@@ -2226,21 +2183,12 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   }
   for (const g of gridAdds) {
     if (!newShapes.has(g.key) || newShapes.get(g.key)![0]!['layoutItemAbsolute'] === true) continue;
-    const e = edit(g.gridId);
-    const grid = { ...objects[g.gridId]!, ...e.attrs } as Rec;
+    const grid = { ...objects[g.gridId]!, ...edit(g.gridId).attrs } as Rec;
     const t = newById.get(g.key)!;
     // without a cell: where CSS auto-placement puts it, else the free cell
     // its place in the markup gives (after the cell of the sibling before it)
     const at = autoCells.get(g.key) ?? g.at;
-    const prefer = at ? undefined : domOrderCell(grid, t);
-    try {
-      const r = placeInGrid(grid as never, g.key, newId, at, prefer);
-      noteRows(g.gridId, grid, r.attrs, t.label);
-      Object.assign(e.attrs, r.attrs);
-      if (r.note) warnings.push(`${t.label}: ${r.note}`);
-    } catch (err) {
-      errors.push(`${t.label}: ${(err as Error).message}`);
-    }
+    place(g.gridId, grid, t, at, at ? undefined : domOrderCell(grid, t));
   }
   for (const [gridId, r] of rowsAdded) {
     const rows = (k: number) => `${k} row${k === 1 ? '' : 's'}`;
@@ -2509,25 +2457,14 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const cc = c as unknown as Rec;
     if (c.type === 'del-obj') markUp(cc['id'] as Uuid);
     if (c.type === 'mod-obj') {
-      const geom = (cc['operations'] as Array<{ attr?: string }>).some((o) =>
-        ['x', 'y', 'width', 'height', 'selrect', 'points', 'transform', 'hidden'].includes(
-          String(o.attr),
-        ),
-      );
-      if (geom) markUp(cc['id'] as Uuid);
-      // a bool's operation, a group's mask: their own geometry follows
-      if (
-        (cc['operations'] as Array<{ attr?: string }>).some((o) =>
-          ['boolType', 'maskedGroup'].includes(String(o.attr)),
-        )
-      )
-        markUp(cc['id'] as Uuid);
+      // geometry, and what a bool's or a mask group's own geometry follows
+      const ops = cc['operations'] as Array<{ attr?: string }>;
+      if (ops.some((o) => REG_ATTRS.test(String(o.attr)))) markUp(cc['id'] as Uuid);
     }
     if (c.type === 'add-obj' || c.type === 'mov-objects') markUp(cc['parentId'] as Uuid);
     if (c.type === 'mov-objects')
       for (const id of cc['shapes'] as Uuid[]) markUp((objects[id]?.parentId as Uuid) ?? id);
   }
-  for (const t of newById.values()) if (!t.existing && t.type === 'group') regs.add(t.key);
   for (const shapes of newShapes.values())
     for (const s of shapes) if (s['type'] === 'group') regs.add(s['id'] as Uuid);
   if (regs.size && changes.length)
@@ -2550,19 +2487,13 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   const sim = simulate(file, changes);
   for (const h of sim.hazards) warnings.push(`hazard: ${h}`);
   for (const s of sim.structure) warnings.push(`structure: ${s}`);
-  const rootIds = [
-    ...new Set([
-      pageMode ? rootId : targetId,
-      ...orderNew.filter((t) => !t.parent).map((t) => t.key),
-    ]),
-  ];
   const plan: WritePlan = {
     changes,
     inverse: sim.inverse,
     preconditions,
     diff: diffOf(file, sim.post, changes),
     warnings,
-    rootIds: rootIds.filter((id) => id !== rootId || pageMode) as Uuid[],
+    rootIds: [targetId, ...orderNew.filter((t) => !t.parent).map((t) => t.key)],
     atomic: true,
   };
   if (!specs.length && !switches.length) return plan;
@@ -2684,18 +2615,14 @@ function typographyNotFound(file: ReplicaFile, name: string): string {
   return `typography "${name}" not found in this file${didYouMeanNames(name, names)}`;
 }
 
-function findImageMeta(
-  objects: Objects,
-  file: ReplicaFile,
-  src: string,
-  url: (id: string) => string,
-): Rec | undefined {
+function findImageMeta(objects: Objects, file: ReplicaFile, src: string): Rec | undefined {
   for (const s of Object.values(objects)) {
     const meta = s['metadata'] as Rec | undefined;
-    if (s.type === 'image' && meta && url(String(meta['id'])) === src) return structuredClone(meta);
+    if (s.type === 'image' && meta && DEFAULT_IMAGE_URL(String(meta['id'])) === src)
+      return structuredClone(meta);
   }
   for (const m of Object.values(file.data.media ?? {}) as unknown as Rec[]) {
-    if (url(String(m['id'])) === src)
+    if (DEFAULT_IMAGE_URL(String(m['id'])) === src)
       return { id: m['id'], width: m['width'], height: m['height'], mtype: m['mtype'] };
   }
   return undefined;
@@ -2715,7 +2642,7 @@ function isCopyHead(shape: ShapeRec | undefined): boolean {
  * switch, which replaces the copy's layers, so nothing inside it may change
  * in the same patch.
  */
-function copySwitch(t: TNode, b: TNode, shape: ShapeRec, errors: string[]): CopySwitch | null {
+function copySwitch(t: TNode, b: TNode, errors: string[]): CopySwitch | null {
   const comp = t.el.attrs.get(ATTR.component);
   const variant = t.el.attrs.get(ATTR.variant);
   const oldComp = b.el.attrs.get(ATTR.component);
@@ -2741,7 +2668,6 @@ function copySwitch(t: TNode, b: TNode, shape: ShapeRec, errors: string[]): Copy
     );
     return null;
   }
-  void shape;
   return {
     id: t.key,
     label: t.el.attrs.get(ATTR.name) ?? t.key,
@@ -2819,7 +2745,6 @@ function diffDataAttrs(
   t: TNode,
   b: TNode,
   shape: ShapeRec,
-  ctx: MapContext,
   edit: (id: Uuid) => ShapeEdit,
   errors: string[],
   warnings: string[],
@@ -2938,15 +2863,12 @@ function diffDataAttrs(
       if (inferred === 'fill' && cur[i] !== 'fill') edit(t.key).attrs[attr] = 'fill';
       else if (inferred === 'fix' && cur[i] === 'auto' && dimChanged && t.type !== 'text')
         edit(t.key).attrs[attr] = 'fix';
-      else if (inferred !== 'fill' && cur[i] === 'fill' && inferred === 'fix') {
-        const dim = axis === 'h' ? 'width' : 'height';
-        if (changedProps.has(dim) || changedProps.has('flex') || changedProps.has('flex-grow'))
+      else if (cur[i] === 'fill' && inferred === 'fix') {
+        if (dimChanged || changedProps.has('flex') || changedProps.has('flex-grow'))
           edit(t.key).attrs[attr] = 'fix';
       }
     });
   }
-  // applied tokens shown in data-tokens: linked key by key by the caller
-  void ctx;
 }
 
 function planTextEdit(
@@ -2990,7 +2912,7 @@ function planTextEdit(
     else {
       const typo = findTypography(file, nt);
       if (!typo) ctx.errors.push(`${t.label}: ${typographyNotFound(file, nt)}`);
-      else content = applyTypography(content, typo, file.id);
+      else content = applyTypographyToContent(content, typo, file.id);
     }
     contentChanged = true;
   }
@@ -3048,8 +2970,6 @@ function planTextEdit(
   };
 }
 
-export { ELIDED, splitTopLevel, cloneNode };
-
 /** A cell named by area, or by both a row and a column. */
 const fullCell = (at: GridCellPlace | undefined) =>
   !!at && (at.area !== undefined || (at.row !== undefined && at.column !== undefined));
@@ -3057,10 +2977,9 @@ const fullCell = (at: GridCellPlace | undefined) =>
 /**
  * Where CSS grid auto-placement puts the children of `grid` (Penpot board)
  * laid out as `sibs` (the patched markup's children of it, in order): the
- * explicit grid is the board's tracks, its named areas give the lines
- * (`hero-start` / `hero-end`), the flow is its direction (sparse: Penpot has
- * no dense packing). Absolute and `display:none` children take no cell.
- * Undefined for a placement before the explicit grid (negative lines past
+ * explicit grid is the board's tracks, the flow is its direction (sparse:
+ * Penpot has no dense packing). Absolute and `display:none` children take no
+ * cell. Empty for a placement before the explicit grid (negative lines past
  * its start), which Penpot cannot hold: the caller falls back.
  */
 function cssAutoPlaced(
@@ -3073,36 +2992,14 @@ function cssAutoPlaced(
     const pos = t.style.get('position');
     return pos !== 'absolute' && pos !== 'fixed' && t.style.get('display') !== 'none';
   });
-  const names: Record<'row' | 'column', Map<string, number[]>> = {
-    row: new Map(),
-    column: new Map(),
-  };
-  const addName = (axis: 'row' | 'column', name: string, line: number) => {
-    const l = names[axis].get(name) ?? [];
-    if (!l.includes(line)) l.push(line);
-    names[axis].set(
-      name,
-      l.sort((a, b) => a - b),
-    );
-  };
-  for (const c of Object.values((grid['layoutGridCells'] ?? {}) as Record<string, Rec>)) {
-    const name = c['areaName'];
-    if (typeof name !== 'string' || !name) continue;
-    const row = Number(c['row'] ?? 1);
-    const column = Number(c['column'] ?? 1);
-    addName('row', `${name}-start`, row);
-    addName('row', `${name}-end`, row + Number(c['rowSpan'] ?? 1));
-    addName('column', `${name}-start`, column);
-    addName('column', `${name}-end`, column + Number(c['columnSpan'] ?? 1));
-  }
   const templates: Record<'row' | 'column', AxisTemplate> = {
     row: {
       count: ((grid['layoutGridRows'] as unknown[] | undefined) ?? []).length,
-      names: names.row,
+      names: new Map(),
     },
     column: {
       count: ((grid['layoutGridColumns'] as unknown[] | undefined) ?? []).length || 1,
-      names: names.column,
+      names: new Map(),
     },
   };
   const axis = (grid['layoutGridDir'] ?? 'row') === 'column' ? 'column' : 'row';

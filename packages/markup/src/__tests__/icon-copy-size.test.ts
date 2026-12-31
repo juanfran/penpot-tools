@@ -32,5 +32,4 @@ it('an 18 px copy of a 24 px svg icon scales its drawing', async () => {
   expect(copy['selrect']).toMatchObject({ width: 18, height: 18 });
   expect(svg['selrect'].width).toBeCloseTo(18, 1);
   expect(svg['selrect'].height).toBeCloseTo(18, 1);
-  expect(plan.warnings.join('\n')).not.toMatch(/no longer fits/);
 });

@@ -21,25 +21,19 @@ function boundsOf(o: ExistingObject): { x1: number; y1: number; x2: number; y2: 
 }
 
 /**
- * Where to put a new `width`×`height` board on a page so it neither covers
+ * Where to put a new board on a page so it neither covers
  * nor is covered by what is there: to the right of all the page's top-level
  * content (children of `parentId`, default the page root), top-aligned with
  * it, `gap` px away. An empty page gives (0, 0).
- *
- * Right of everything is free by construction, so there is no overlap test;
- * the size is accepted for API symmetry and future packing.
+ * Right of everything is free by construction: no overlap test.
  */
 export function placeFreeSpot(
-  objects: Record<string, ExistingObject> | readonly ExistingObject[],
-  _width: number,
-  _height: number,
+  objects: Record<string, ExistingObject>,
   opts: { parentId?: string; gap?: number } = {},
 ): { x: number; y: number } {
   const parentId = opts.parentId ?? ROOT;
   const gap = opts.gap ?? PLACEMENT_GAP;
-  const list: readonly ExistingObject[] = Array.isArray(objects)
-    ? (objects as readonly ExistingObject[])
-    : Object.values(objects as Record<string, ExistingObject>);
+  const list = Object.values(objects);
   const byId = new Map(list.map((o) => [o.id, o]));
   const parent = byId.get(parentId as ExistingObject['id']);
   const children = parent?.shapes
@@ -69,14 +63,12 @@ export function placeFreeSpot(
  * root) that `rect` overlaps.
  */
 export function overlapping(
-  objects: Record<string, ExistingObject> | readonly ExistingObject[],
+  objects: Record<string, ExistingObject>,
   rect: { x: number; y: number; width: number; height: number },
   opts: { parentId?: string } = {},
 ): ExistingObject[] {
   const parentId = opts.parentId ?? ROOT;
-  const list: readonly ExistingObject[] = Array.isArray(objects)
-    ? (objects as readonly ExistingObject[])
-    : Object.values(objects as Record<string, ExistingObject>);
+  const list = Object.values(objects);
   return list.filter((o) => {
     if (o.id === ROOT || o.id === parentId || (o.parentId ?? ROOT) !== parentId) return false;
     const b = boundsOf(o);

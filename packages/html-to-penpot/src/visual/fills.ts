@@ -1,7 +1,7 @@
-import type { Fill } from '@penpot-tools/converter/types';
+import type { Fill, Uuid } from '@penpot-tools/converter/types';
 import type { MediaSize, PickedComputedStyle } from '../types';
-import { parseColor } from '../build/css';
-import { gradientFillFromBackgroundImage, splitTopLevel, type GradientBox } from './gradients';
+import { parseColor, splitTopLevel } from '../build/css';
+import { gradientFillFromBackgroundImage, type GradientBox } from './gradients';
 
 /**
  * A background layer for a warning: whole up to 100 characters, else its
@@ -68,13 +68,13 @@ export function fillsFromComputed(
       fills.push({
         fillOpacity: 1,
         fillImage: {
-          id,
+          id: id as Uuid,
           width: m.width,
           height: m.height,
           mtype: m.mtype,
           keepAspectRatio: size === 'cover',
         },
-      } as unknown as Fill);
+      });
       return;
     }
     if (/^repeating-/i.test(layer)) {

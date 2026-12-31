@@ -7,10 +7,9 @@
  * it, and no hugging board may keep children that fill it.
  */
 import { describe, expect, it } from 'vitest';
-import { simulate, withLayout, type ReplicaFile } from '@penpot-tools/penpot-edit';
-import { planMarkupImport } from '../import.ts';
-import { pageObjects, type Rec } from '../shapes.ts';
-import { cardFile, sameSizeText } from './helpers.ts';
+import type { ReplicaFile } from '@penpot-tools/penpot-edit';
+import { pageObjects } from '../shapes.ts';
+import { importLaidOut, named } from './import-helpers.ts';
 
 const row = (day: string) =>
   `<div data-name="${day} row" style="display:flex;justify-content:space-between;width:100%;"><div data-name="${day}" style="white-space:nowrap">${day}</div><div data-name="${day} wind" style="white-space:nowrap">14 NE</div></div>`;
@@ -29,29 +28,6 @@ const COPIES = `<div data-main="Day row" style="display:flex;justify-content:spa
     <div data-name="Thu row" data-component="Day row" style="width:100%"><div data-name="Day">Thu</div></div>
   </div>
 </div>`;
-
-async function importLaidOut(markup: string) {
-  const { file } = cardFile();
-  const plan = await planMarkupImport({
-    file,
-    pageId: file.pageId,
-    markup,
-    position: { x: 0, y: 800 },
-    build: { autoLoadFonts: false },
-  });
-  const planned = simulate(file, plan.changes, plan.intents ? { intents: plan.intents } : {}).post;
-  const lay = await withLayout(file, plan.changes, {
-    measureText: sameSizeText as never,
-    ...(plan.intents ? { intents: plan.intents } : {}),
-  });
-  const after = simulate(file, lay.changes, plan.intents ? { intents: plan.intents } : {}).post;
-  return { plan, planned, after, pageId: file.pageId };
-}
-
-const objectsNamed = (f: ReplicaFile, pageId: string, name: string): Rec[] =>
-  Object.values(pageObjects(f, pageId as never)).filter((o) => o['name'] === name);
-const named = (f: ReplicaFile, pageId: string, name: string): Rec =>
-  objectsNamed(f, pageId, name)[0]!;
 
 /** Hugging flex boards that keep `fill` children on that axis (Penpot collapses them). */
 function hugsAroundFills(f: ReplicaFile, pageId: string): string[] {

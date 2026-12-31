@@ -41,8 +41,6 @@ const launchOnGpu = gpuLauncher(launchPlain);
 const defaultLauncher: ChromiumLauncher = (args, gpu) => (gpu ? launchOnGpu : launchPlain)(args);
 
 export interface SharedChromiumOptions {
-  /** Who uses it (diagnostics only). */
-  name: string;
   /** Chromium command-line flags. Different flags, different browser. */
   args?: readonly string[];
   /** Draw on the machine's GPU if it has one that works (`gpu.ts`). */
@@ -57,7 +55,7 @@ class Host {
   readonly users = new Set<SharedChromium>();
 
   constructor(
-    readonly args: readonly string[],
+    private readonly args: readonly string[],
     private gpu: boolean,
     private readonly pool: ChromiumPool,
   ) {}
@@ -143,15 +141,8 @@ export class SharedChromium {
   private readonly listeners = new Set<() => void>();
 
   /** @internal */
-  constructor(
-    private readonly host: Host,
-    readonly name: string,
-  ) {
+  constructor(private readonly host: Host) {
     host.users.add(this);
-  }
-
-  get args(): readonly string[] {
-    return this.host.args;
   }
 
   /** Whether the browser is running or launching. */
@@ -228,14 +219,14 @@ export class ChromiumPool {
     public idleCloseMs = DEFAULT_IDLE_CLOSE_MS,
   ) {}
 
-  user({ name, args = [], gpu = false }: SharedChromiumOptions): SharedChromium {
+  user({ args = [], gpu = false }: SharedChromiumOptions = {}): SharedChromium {
     const key = JSON.stringify([gpu, ...[...args].sort()]);
     let host = this.hosts.get(key);
     if (!host) {
       host = new Host([...args], gpu, this);
       this.hosts.set(key, host);
     }
-    return new SharedChromium(host, name);
+    return new SharedChromium(host);
   }
 
   /** @internal Close the browsers when the process runs out of work. */
@@ -243,11 +234,6 @@ export class ChromiumPool {
     if (this.exitHooked || this !== defaultPool) return;
     this.exitHooked = true;
     process.once('beforeExit', () => void this.closeAll());
-  }
-
-  /** How many browsers are running or launching. */
-  get running(): number {
-    return [...this.hosts.values()].filter((h) => h.running).length;
   }
 
   /** Close every browser now, held or not (shutdown). */
@@ -259,7 +245,7 @@ export class ChromiumPool {
 const defaultPool = new ChromiumPool();
 
 /** A handle on the process-wide browser for `args`. */
-export function sharedChromium(options: SharedChromiumOptions): SharedChromium {
+export function sharedChromium(options: SharedChromiumOptions = {}): SharedChromium {
   return defaultPool.user(options);
 }
 

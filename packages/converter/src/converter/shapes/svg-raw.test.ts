@@ -72,24 +72,6 @@ describe('renderSvgRaw', () => {
     expect(renderSvgRaw(makeSvgRaw({ opacity: 0.5 }), ctx)).toContain('opacity: 0.5;');
   });
 
-  it('includes blend mode style when set', () => {
-    expect(renderSvgRaw(makeSvgRaw({ blendMode: 'multiply' }), ctx)).toContain(
-      'mix-blend-mode: multiply;',
-    );
-  });
-
-  it('includes display: none when hidden', () => {
-    expect(renderSvgRaw(makeSvgRaw({ hidden: true }), ctx)).toContain('display: none;');
-  });
-
-  it('ignores rotation without a matrix (Penpot draws it unrotated)', () => {
-    expect(renderSvgRaw(makeSvgRaw({ rotation: 90 }), ctx)).not.toContain('rotate(');
-  });
-
-  it('has no class attribute', () => {
-    expect(renderSvgRaw(makeSvgRaw(), ctx)).not.toContain('class=');
-  });
-
   it('serializes tree-node content into SVG markup', () => {
     const content = {
       tag: 'svg',

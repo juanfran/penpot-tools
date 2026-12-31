@@ -15,6 +15,7 @@ import {
   composePlans,
   gridCellProblem,
   planLinkMatching,
+  ROOT_ID,
   type GridCellPlace,
   type LinkReport,
   type ReplicaFile,
@@ -30,11 +31,11 @@ import {
   readSnapshot,
   rememberUpload,
   uploadedMedia,
+  type MediaInfo,
 } from '../../runtime.ts';
 import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
 import {
-  EDITABLE_OPTIONS,
   fromHeader,
   looksEditable,
   keepRootPlace,
@@ -54,18 +55,10 @@ import {
 } from '../target.ts';
 import { libsOf } from './components.ts';
 import { BulkGuardError, removalCheck, removedLayers } from './bulk-guard.ts';
-import {
-  CANNOT_UPLOAD,
-  unusedUploads,
-  unusedUploadsTail,
-  uploadMarkupImages,
-  type UploadedImage,
-} from './markup-images.ts';
+import { unusedUploads, unusedUploadsTail, uploadMarkupImages } from './markup-images.ts';
 import { unstyledUtilityClasses } from './utility-classes.ts';
 import { runWrite } from './run.ts';
 import { WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
-
-const ROOT = '00000000-0000-0000-0000-000000000000';
 
 /** `cell` of an import into a grid: 1-based row / column (+ spans), or an area name. */
 function gridCell(c: Record<string, number | string>): GridCellPlace {
@@ -76,7 +69,7 @@ function gridCell(c: Record<string, number | string>): GridCellPlace {
 }
 
 /** Per file: image bytes (sha-256) already uploaded by write_markup in this process. */
-const uploadedByHash = new Map<string, Map<string, UploadedImage>>();
+const uploadedByHash = new Map<string, Map<string, MediaInfo>>();
 
 /** Uploaded media → `file.data.media`, so patch markup can reference it right away. */
 function withUploads(file: ReplicaFile): ReplicaFile {
@@ -95,7 +88,7 @@ type MediaRef = { width?: unknown; height?: unknown; mtype?: unknown };
  * image layer's `metadata`, image fills and strokes), which `data.media`
  * does not list.
  */
-export function mediaOfFile(file: ReplicaFile): Record<string, MediaRef> {
+function mediaOfFile(file: ReplicaFile): Record<string, MediaRef> {
   const out: Record<string, MediaRef> = {};
   const add = (m: unknown) => {
     const r = m as (MediaRef & { id?: unknown }) | undefined;
@@ -122,10 +115,10 @@ export function mediaOfFile(file: ReplicaFile): Record<string, MediaRef> {
  * root element, when it is a layer of the file (any page). Undefined for
  * several roots, a new root or an unknown id.
  */
-export function existingRoot(file: ReplicaFile, markup: string): string | undefined {
+function existingRoot(file: ReplicaFile, markup: string): string | undefined {
   const roots = parseHtml(markup).nodes.filter((n): n is MElement => n.type === 'element');
   const id = roots.length === 1 ? roots[0]!.attrs.get('data-id') : undefined;
-  if (!id || id === ROOT) return undefined;
+  if (!id || id === ROOT_ID) return undefined;
   const on = (p: string) => !!file.data.pagesIndex[p as never]?.objects[id as never];
   return (file.data.pages as string[]).some(on) ? id : undefined;
 }
@@ -225,31 +218,20 @@ export function registerWriteMarkupTool(server: McpServer): void {
       const uploadImages = async (markup: string, into: ReplicaFile[], viewport: number) => {
         let known = uploadedByHash.get(ids.fileId);
         if (!known) uploadedByHash.set(ids.fileId, (known = new Map()));
-        const upload = ctx.client.uploadMedia;
         const images = await uploadMarkupImages(markup, {
           known,
           viewport,
           // uploaded only by `commit`, once the write passed every check
-          ...(args.dryRun || !upload
+          ...(args.dryRun
             ? {}
             : {
-                upload: async (bytes: Uint8Array, name: string, type: string) => {
-                  const m = await upload.call(ctx.client, ids.fileId as Uuid, bytes, name, type);
-                  const info = {
-                    id: m.id,
-                    name: m.name,
-                    width: m.width,
-                    height: m.height,
-                    mtype: m.mtype,
-                  };
-                  rememberUpload(ids.fileId, info);
-                  return info;
-                },
+                upload: async (bytes: Uint8Array, name: string, type: string) =>
+                  rememberUpload(
+                    ids.fileId,
+                    await ctx.client.uploadMedia(ids.fileId as Uuid, bytes, name, type),
+                  ),
               }),
         });
-        // images to upload and no way to: refused, never written with made-up ids
-        if (!args.dryRun && !upload && Object.keys(images.media).length)
-          throw new Error(CANNOT_UPLOAD);
         for (const file of into) {
           for (const m of Object.values(images.media)) {
             const media = ((file.data as { media?: Record<string, unknown> }).media ??= {});
@@ -437,18 +419,17 @@ export function registerWriteMarkupTool(server: McpServer): void {
       let target = args.target ?? header.target ?? inferred;
       // the viewer's layer only when the call is on the viewer's file and page (ids.shapeId)
       if (!target) target = ids.shapeId ?? 'page';
-      if (target === ROOT) target = 'page';
+      if (target === ROOT_ID) target = 'page';
+      const targetName =
+        current.data.pagesIndex[pageId as never]?.objects[target as never]?.name ?? target;
       if (headerless) {
-        const name = (current.data.pagesIndex[pageId as never]?.objects as never)?.[target]?.[
-          'name'
-        ];
         const dropped = /Editable markup of/.test(markupSrc)
           ? ' (get_html puts it right above "Editable markup of…": send its text back whole)'
           : '';
         const how =
           target === 'page'
             ? 'target: the page (top-level layers keep their place unless the markup positions them)'
-            : `target: ${target === inferred ? "the root element's data-id" : args.target ? 'as passed' : 'the viewer selection'}, "${name ?? target}"`;
+            : `target: ${target === inferred ? "the root element's data-id" : args.target ? 'as passed' : 'the viewer selection'}, "${targetName}"`;
         warnings.push(
           `no <!-- penpot … --> header line${dropped}. ${how}. Without it, changes others made since your read are not checked and may be reverted.`,
         );
@@ -486,10 +467,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
         markup = kept.markup;
         if (kept.dropped.length)
           warnings.push(
-            `the root's placement (${kept.dropped.join('; ')}) was not applied: without the header it cannot tell page from parent coordinates, so "${
-              (current.data.pagesIndex[pageId as never]?.objects as never)?.[target]?.['name'] ??
-              target
-            }" stays where it is (move it with edit move).`,
+            `the root's placement (${kept.dropped.join('; ')}) was not applied: without the header it cannot tell page from parent coordinates, so "${targetName}" stays where it is (move it with edit move).`,
           );
       }
       const images = await uploadImages(
@@ -505,7 +483,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           markup: images.markup,
           prune: args.prune,
           ...(penpot ? { penpot } : {}),
-          serialize: { ...EDITABLE_OPTIONS, renderer, pageId: pageId as never },
+          serialize: { renderer },
           fontCatalog: catalog,
           ...(libraries.length ? { libraries } : {}),
           // `base` may be the (advanced) snapshot of an older read: refusals then say it is stale

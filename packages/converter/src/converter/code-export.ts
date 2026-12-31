@@ -27,8 +27,9 @@
  * - **Icons**: an `<svg>` drawn identically more than once is defined once
  *   (an HTML `<symbol>` + `<use>`, a JSX component).
  */
-import type { HexColor, Shape, TextShape, Typography } from '../penpot.types';
+import type { HexColor, LayoutItemSizing, Shape, TextShape, Typography } from '../penpot.types';
 import { cssVarIdent } from './tokens';
+import { getChildren } from './tree';
 import { hexOpacityToCss } from './utils/color';
 import { shapeBox } from './utils/geometry';
 import { pascal } from './utils/case';
@@ -157,7 +158,7 @@ const isLen = (v: string | undefined) => !!v && /^-?[\d.]+(px)?$/.test(v);
 export function applyExportPasses(
   nodes: HNode[],
   objects: Objects,
-  opts: { library?: CodeLibrary; format: 'html' | 'jsx'; styling?: 'css' | 'tailwind' },
+  opts: { library?: CodeLibrary; styling?: 'css' | 'tailwind' },
 ): ExportPassResult {
   const library = opts.library ?? {};
   const state: PassState = {
@@ -178,8 +179,8 @@ export function applyExportPasses(
     tokenizeOwnStyle(el, shape);
     libraryColorsOwnStyle(el, shape, state);
     if (shape.type === 'text') {
-      textPass(el, shape as TextShape, state);
-      dropTextDefaults(el, shape as TextShape);
+      textPass(el, shape, state);
+      dropTextDefaults(el, shape);
       texts.push(el);
     }
   }
@@ -251,14 +252,12 @@ function markComponent(el: HElement, shape: Shape, state: PassState): void {
 // Layout sizing: fill / hug
 // ---------------------------------------------------------------------------
 
-type Sizing = 'fix' | 'fill' | 'auto';
-
-function sizingOf(shape: Shape, axis: 'h' | 'v'): Sizing {
+function sizingOf(shape: Shape, axis: 'h' | 'v'): LayoutItemSizing {
   let s = (axis === 'h' ? shape.layoutItemHSizing : shape.layoutItemVSizing) ?? 'fix';
-  const grow = shape.type === 'text' ? (shape as TextShape).growType : undefined;
+  const grow = shape.type === 'text' ? shape.growType : undefined;
   // an auto-width text hugs both ways, an auto-height one its height
   if (grow === 'auto-width' || (grow === 'auto-height' && axis === 'v' && s !== 'fill')) s = 'auto';
-  return s as Sizing;
+  return s;
 }
 
 const isFlex = (s: Shape | undefined) =>
@@ -290,9 +289,7 @@ function canHug(el: HElement, shape: Shape, axis: 'h' | 'v', objects: Objects): 
   if ((style.get('flex-wrap') ?? 'nowrap') !== 'nowrap') return false;
   for (const p of ['border', 'border-top', 'border-right', 'border-bottom', 'border-left'])
     if (style.has(p)) return false;
-  const kids = ((shape as { shapes?: string[] }).shapes ?? [])
-    .map((id) => objects[id])
-    .filter((c): c is Shape => !!c && !c.layoutItemAbsolute && !c.hidden);
+  const kids = getChildren(shape, objects).filter((c) => !c.layoutItemAbsolute && !c.hidden);
   if (kids.some((c) => sizingOf(c, axis) === 'fill' || (c.rotation ?? 0) % 360 !== 0)) return false;
   const h = axis === 'h';
   const pad = (shape as { layoutPadding?: Partial<Record<string, number>> }).layoutPadding ?? {};
@@ -592,15 +589,7 @@ function currentColorSvg(svg: HElement, state: PassState): void {
 }
 
 function descendants(shape: Shape, objects: Objects): Shape[] {
-  const out: Shape[] = [];
-  const visit = (id: string) => {
-    const s = objects[id];
-    if (!s) return;
-    out.push(s);
-    for (const c of (s as { shapes?: string[] }).shapes ?? []) visit(c);
-  };
-  for (const c of (shape as { shapes?: string[] }).shapes ?? []) visit(c);
-  return out;
+  return getChildren(shape, objects).flatMap((c) => [c, ...descendants(c, objects)]);
 }
 
 // ---------------------------------------------------------------------------
@@ -879,7 +868,6 @@ function joinTextBoxes(texts: readonly HElement[], utilities: boolean): void {
 export interface IconDefs {
   /** HTML: one hidden `<svg>` of `<symbol>`s; JSX: one component per icon. */
   defs: string;
-  count: number;
   /** Definition name → its size (see {@link IconSize}). */
   sizes: Map<string, IconSize>;
 }
@@ -1016,13 +1004,12 @@ export function dedupeIcons(
       }
     }
   }
-  if (!defs.length) return { defs: '', count: 0, sizes };
+  if (!defs.length) return { defs: '', sizes };
   return {
     sizes,
     defs:
       format === 'jsx'
         ? defs.join('\n\n')
         : `<svg style="display: none" aria-hidden="true">${defs.join('')}</svg>`,
-    count: defs.length,
   };
 }

@@ -1,11 +1,13 @@
 import { linearToBoxUnits } from '@penpot-tools/converter';
-import type { Gradient, Shape, Uuid } from '@penpot-tools/converter/types';
+import type { Gradient, Uuid } from '@penpot-tools/converter/types';
 import {
   applyToPoint,
   applyToPoints,
   geometryFromPoints,
   groupGeometry,
+  joinRects,
   pathGeometry,
+  pointsToSelrect,
   remapGradient,
   svgToShapeSpecs,
   type GradientFrame,
@@ -62,10 +64,6 @@ export interface SvgBuildResult {
   tokenRefs: SvgTokenRef[];
 }
 
-function lower(c: string): string {
-  return c.toLowerCase();
-}
-
 /**
  * Inline `<svg>` → real Penpot shapes (group + path / rect / circle) through
  * penpot-geom's `svgToShapeSpecs`: paths get `content` + the selrect/points
@@ -92,12 +90,12 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
   // so; the crop warning names only layers drawn outside the viewBox too.
   const sliced =
     fit && / slice /.test(fit) && viewBox
-      ? boundsOf(
+      ? pointsToSelrect(
           [
             { x: viewBox.x, y: viewBox.y },
             { x: viewBox.x + viewBox.width, y: viewBox.y + viewBox.height },
           ].map((p) => applyToPoint(vbMatrix, p)),
-        )
+        )!
       : undefined;
   const nameOf = layerNames(root, input.name);
   const shapes: Record<string, unknown>[] = [];
@@ -123,13 +121,13 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
     s.fills.map((f) =>
       f.fillColorGradient
         ? { ...f, fillColorGradient: gradientIn(f.fillColorGradient, s, to) }
-        : { ...f, fillColor: lower(f.fillColor) },
+        : { ...f, fillColor: f.fillColor.toLowerCase() },
     );
   const strokesOf = (s: ShapeSpec, to: GradientFrame) =>
     s.strokes.map((st) =>
       st.strokeColorGradient
         ? { ...st, strokeColorGradient: gradientIn(st.strokeColorGradient, s, to) }
-        : { ...st, strokeColor: lower(st.strokeColor) },
+        : { ...st, strokeColor: st.strokeColor.toLowerCase() },
     );
   const common = (s: ShapeSpec) => ({
     ...(s.opacity !== undefined && s.opacity < 1 ? { opacity: s.opacity } : {}),
@@ -310,26 +308,6 @@ function layerNames(root: ShapeSpec, svgName: string): (s: ShapeSpec) => string 
   return (s) => names.get(s) ?? s.name;
 }
 
-function boundsOf(pts: readonly { x: number; y: number }[]) {
-  const xs = pts.map((p) => p.x);
-  const ys = pts.map((p) => p.y);
-  const x = Math.min(...xs);
-  const y = Math.min(...ys);
-  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
-}
-
-function union(
-  a: { x: number; y: number; width: number; height: number },
-  b: { x: number; y: number; width: number; height: number },
-) {
-  return boundsOf([
-    { x: a.x, y: a.y },
-    { x: a.x + a.width, y: a.y + a.height },
-    { x: b.x, y: b.y },
-    { x: b.x + b.width, y: b.y + b.height },
-  ]);
-}
-
 /** px a drawing may pass the viewport before it counts (anti-aliasing, rounding). */
 const CROP_TOL = 0.5;
 const px = (n: number) => String(Math.round(n * 10) / 10);
@@ -352,7 +330,7 @@ function cropWarning(
 ): void {
   if (!input.clip) return;
   const b = input.box;
-  const r = sliced ? union(b, sliced) : b;
+  const r = sliced ? joinRects([b, sliced])! : b;
   const over = { left: 0, right: 0, above: 0, below: 0 };
   let layers = 0;
   const visit = (s: ShapeSpec) => {
@@ -390,5 +368,3 @@ function cropWarning(
       : `svg: ${n} drawn outside its ${px(b.width)}×${px(b.height)} viewport${vb} (up to ${amounts}) ${layers === 1 ? 'shows' : 'show'} in Penpot: the browser crops ${layers === 1 ? 'it' : 'them'}, a ${input.forcedType === 'group' ? 'group' : 'path'} does not clip`,
   );
 }
-
-export type { Shape };

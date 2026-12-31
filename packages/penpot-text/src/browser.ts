@@ -102,7 +102,7 @@ type FontFile = { body: Buffer; type: string };
 type FontSource = (path: string) => Promise<FontFile | null>;
 
 /** Default flags: glyph advances as html-to-penpot measures them. */
-const chromium = sharedChromium({ name: 'penpot-text' });
+const chromium = sharedChromium();
 let pagePromise: Promise<Page> | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 let currentSource: FontSource | null = null;

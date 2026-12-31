@@ -136,16 +136,20 @@ function asList(v: unknown): string[] {
   return [];
 }
 
+/** Whether the document holds several sets (`$themes` or `$metadata`), unless `format` says. */
+export function isMultiSet(json: unknown, format?: string): boolean {
+  if (format === 'multi') return true;
+  if (format === 'single') return false;
+  return isObj(json) && ('$themes' in json || '$metadata' in json);
+}
+
 export function readDtcg(json: unknown, opts: DtcgReadOptions = {}): DtcgDocument {
   if (typeof json === 'string') json = JSON.parse(json);
   if (!isObj(json)) throw new Error('a DTCG document must be a JSON object');
   const warnings: string[] = [];
-  const multi =
-    opts.format === 'multi' ||
-    (opts.format !== 'single' && ('$themes' in json || '$metadata' in json));
   const meta = isObj(json['$metadata']) ? (json['$metadata'] as Rec) : {};
   const sets: DtcgSet[] = [];
-  if (!multi) {
+  if (!isMultiSet(json, opts.format)) {
     const name = normalizeSetName(opts.setName ?? 'Global');
     const tokens: DtcgToken[] = [];
     readTokens(json, [], undefined, tokens, warnings, name);

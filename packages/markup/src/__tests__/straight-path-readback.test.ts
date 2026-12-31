@@ -10,13 +10,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import { simulate, withLayout } from '@penpot-tools/penpot-edit';
-import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
+import type { Uuid } from '@penpot-tools/penpot-edit';
 import { convertShape } from '@penpot-tools/converter';
 import { planMarkupImport } from '../import.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { planMarkupPatch } from '../patch.ts';
 import { pageObjects, type Rec } from '../shapes.ts';
-import { cardFile, sameSizeText } from './helpers.ts';
+import { sameSizeText } from './helpers.ts';
+import { importLaidOut, named } from './import-helpers.ts';
 
 const LINES = (p: string) => `
 <svg data-name="${p} divider" data-type="path" width="80" height="2" viewBox="0 0 80 2"><path d="M0 1 L80 1" stroke="#64748b" stroke-width="2"/></svg>
@@ -45,24 +46,7 @@ const margins = (s: Rec) => {
   return ['m1', 'm2', 'm3', 'm4'].map((k) => r2(m[k] ?? 0));
 };
 
-async function imported(renderer: 'svg' | 'wasm') {
-  const { file } = cardFile();
-  const plan = await planMarkupImport({
-    file,
-    pageId: file.pageId,
-    markup: HTML,
-    position: { x: 0, y: 800 },
-    build: { autoLoadFonts: false },
-  });
-  const lay = await withLayout(file, plan.changes, {
-    measureText: sameSizeText as never,
-    renderer,
-  });
-  return { file, after: simulate(file, lay.changes).post };
-}
-
-const named = (f: ReplicaFile, pageId: Uuid, n: string): Rec =>
-  Object.values(pageObjects(f, pageId)).find((o) => o['name'] === n)!;
+const imported = (renderer: 'svg' | 'wasm') => importLaidOut(HTML, renderer);
 
 /** Every `<svg data-type="path">` of the markup: CSS size and viewBox size. */
 function pathSvgs(markup: string) {

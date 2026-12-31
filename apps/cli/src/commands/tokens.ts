@@ -9,6 +9,7 @@
 import { readFileSync } from 'node:fs';
 import {
   executeWrite,
+  isMultiSet,
   normalizeSetName,
   planTokens,
   readDtcg,
@@ -16,7 +17,7 @@ import {
   type TokenOp,
 } from '@penpot-tools/penpot-edit';
 import { reportWrite, summarize } from '../report.ts';
-import { CliError, requireOpt, UsageError, type Context } from '../runtime.ts';
+import { CliError, requireOpt, UsageError, type Context, type OptionValues } from '../runtime.ts';
 
 export const TOKENS_OPTIONS = {
   file: { type: 'string' },
@@ -28,17 +29,6 @@ export const TOKENS_OPTIONS = {
   activate: { type: 'boolean' },
   'no-activate': { type: 'boolean' },
 } as const;
-
-export interface TokensValues {
-  file?: string;
-  'set-prefix'?: string;
-  'set-name'?: string;
-  format?: string;
-  'dry-run'?: boolean;
-  prune?: boolean;
-  activate?: boolean;
-  'no-activate'?: boolean;
-}
 
 /**
  * The remedies `import-dtcg` warnings suggest, in the CLI's terms: it has
@@ -60,13 +50,6 @@ const isObj = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.i
 export function joinPrefix(prefix: string, name: string): string {
   const p = prefix.replace(/\/+$/, '');
   return p ? `${p}/${name}` : name;
-}
-
-/** Same rule as `readDtcg`: multi-set when the document has `$themes` or `$metadata`. */
-export function isMultiSet(json: unknown, format: string): boolean {
-  if (format === 'multi') return true;
-  if (format === 'single') return false;
-  return isObj(json) && ('$themes' in json || '$metadata' in json);
 }
 
 /** Rename every set of a multi-set document (keys, theme selections, metadata order / active sets). */
@@ -101,7 +84,7 @@ export function prefixMultiSet(json: Rec, prefix: string): Rec {
 export async function tokensSync(
   ctx: Context,
   positionals: string[],
-  v: TokensValues,
+  v: OptionValues<typeof TOKENS_OPTIONS>,
 ): Promise<number> {
   const src = positionals[0];
   if (!src) throw new UsageError('tokens sync: missing <dtcg.json>');
@@ -163,14 +146,9 @@ export async function tokensSync(
   // `import-dtcg` adds a one-line summary; the report already says what changed.
   plan.warnings = plan.warnings.filter((w) => !/^imported \d+ set\(s\)/.test(w));
   const res = await executeWrite({
-    client: ctx.client,
-    store: ctx.store,
+    ...ctx.writeArgs(v),
     fileId: before.id,
     plan,
-    dryRun: !!v['dry-run'],
-    journal: ctx.journal,
-    ...(ctx.rt.lock ? { lock: ctx.rt.lock } : {}),
-    layout: ctx.layout,
     label: `cli tokens sync ${src}`,
   });
   const summary = summarize('tokens sync', before, res);

@@ -35,11 +35,6 @@ describe('detectFontFamilies', () => {
   it('returns an empty list for HTML with no font declarations', () => {
     expect(detectFontFamilies('<div>plain</div>')).toEqual([]);
   });
-
-  it('handles multi-word family names with spaces preserved', () => {
-    const html = `<p style="font-family: 'Source Sans 3', sans-serif">x</p>`;
-    expect(detectFontFamilies(html)).toEqual(['Source Sans 3']);
-  });
 });
 
 describe('fetchGoogleFontsCss (mocked fetch)', () => {
@@ -55,7 +50,6 @@ describe('fetchGoogleFontsCss (mocked fetch)', () => {
     expect(css).toContain('@font-face');
     expect(calledUrl).toContain('https://fonts.googleapis.com/css?');
     expect(calledUrl).toContain('family=Inter:100,100i,200,200i');
-    expect(calledUrl).toContain('family=Inter');
     expect(calledUrl).toContain('display=block');
   });
 

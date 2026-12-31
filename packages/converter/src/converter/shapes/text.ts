@@ -1,4 +1,4 @@
-import type { TextLeaf, ParagraphNode, TextShape, Typography } from '../../penpot.types';
+import type { TextLeaf, ParagraphNode, TextShape } from '../../penpot.types';
 import type { ConverterContext, FontInfo } from '../types';
 import { tag, escapeHtml } from '../utils/html';
 import { mergeStyles } from '../utils/style';
@@ -8,39 +8,27 @@ import { resolvePositionOutput } from '../visual/position';
 import { baseStyles } from '../visual/base';
 import { decl } from '../decl';
 
-export function textLeafToStyles(
-  leaf: TextLeaf,
-  typographies?: Record<string, Typography>,
-): string {
-  const resolved: Partial<Typography & TextLeaf> = {};
-  if (typographies && leaf.typographyRefId) {
-    const typo = typographies[leaf.typographyRefId];
-    if (typo) Object.assign(resolved, typo);
-  }
-  Object.assign(resolved, leaf);
-
+export function textLeafToStyles(leaf: TextLeaf): string {
   const parts: string[] = [];
 
-  if (resolved.fontSize) parts.push(decl.fontSize(Number(resolved.fontSize)));
-  if (resolved.fontWeight) parts.push(decl.fontWeight(resolved.fontWeight));
-  if (resolved.fontFamily) {
-    const fontFamily = resolved.fontFamily.replace(/^["']|["']$/g, '');
+  if (leaf.fontSize) parts.push(decl.fontSize(Number(leaf.fontSize)));
+  if (leaf.fontWeight) parts.push(decl.fontWeight(leaf.fontWeight));
+  if (leaf.fontFamily) {
+    const fontFamily = leaf.fontFamily.replace(/^["']|["']$/g, '');
     parts.push(decl.fontFamily(`'${fontFamily}'`));
   }
-  if (resolved.lineHeight) parts.push(decl.lineHeight(resolved.lineHeight));
-  if (resolved.textAlign) {
-    parts.push(decl.textAlign(resolved.textAlign as Parameters<typeof decl.textAlign>[0]));
+  if (leaf.lineHeight) parts.push(decl.lineHeight(leaf.lineHeight));
+  if (leaf.textAlign) {
+    parts.push(decl.textAlign(leaf.textAlign as Parameters<typeof decl.textAlign>[0]));
   }
-  if (resolved.fontStyle === 'italic') parts.push(decl.fontStyle('italic'));
-  if (resolved.textDecoration === 'underline') parts.push(decl.textDecoration('underline'));
-  if (resolved.textDecoration === 'line-through') parts.push(decl.textDecoration('line-through'));
-  if (resolved.textTransform) {
-    parts.push(
-      decl.textTransform(resolved.textTransform as Parameters<typeof decl.textTransform>[0]),
-    );
+  if (leaf.fontStyle === 'italic') parts.push(decl.fontStyle('italic'));
+  if (leaf.textDecoration === 'underline') parts.push(decl.textDecoration('underline'));
+  if (leaf.textDecoration === 'line-through') parts.push(decl.textDecoration('line-through'));
+  if (leaf.textTransform) {
+    parts.push(decl.textTransform(leaf.textTransform as Parameters<typeof decl.textTransform>[0]));
   }
-  if (resolved.letterSpacing && resolved.letterSpacing !== '0') {
-    parts.push(decl.letterSpacing(Number(resolved.letterSpacing)));
+  if (leaf.letterSpacing && leaf.letterSpacing !== '0') {
+    parts.push(decl.letterSpacing(Number(leaf.letterSpacing)));
   }
 
   return parts.join(' ');
@@ -168,41 +156,26 @@ function styleDiff(leafStyle: string, paraStyle: string): string {
     .join(' ');
 }
 
-function collectLeafFont(
-  leaf: TextLeaf,
-  collector: Map<string, FontInfo>,
-  typographies?: Record<string, Typography>,
-): void {
-  const resolved: Partial<Typography & TextLeaf> = {};
-  if (typographies && leaf.typographyRefId) {
-    const typo = typographies[leaf.typographyRefId];
-    if (typo) Object.assign(resolved, typo);
-  }
-  Object.assign(resolved, leaf);
-
-  if (!resolved.fontFamily) return;
-  const key = `${resolved.fontFamily}|${resolved.fontWeight ?? ''}|${resolved.fontStyle ?? ''}`;
+function collectLeafFont(leaf: TextLeaf, collector: Map<string, FontInfo>): void {
+  if (!leaf.fontFamily) return;
+  const key = `${leaf.fontFamily}|${leaf.fontWeight ?? ''}|${leaf.fontStyle ?? ''}`;
   if (!collector.has(key)) {
     collector.set(key, {
-      fontId: resolved.fontId,
-      fontFamily: resolved.fontFamily,
-      fontWeight: resolved.fontWeight,
-      fontStyle: resolved.fontStyle,
+      fontId: leaf.fontId,
+      fontFamily: leaf.fontFamily,
+      fontWeight: leaf.fontWeight,
+      fontStyle: leaf.fontStyle,
     });
   }
 }
 
-function collectTextFonts(
-  shape: TextShape,
-  ctx: ConverterContext,
-  typographies?: Record<string, Typography>,
-): void {
+function collectTextFonts(shape: TextShape, ctx: ConverterContext): void {
   if (!ctx._fontCollector || !shape.content) return;
   for (const set of shape.content.children) {
     for (const para of set.children) {
-      collectLeafFont({ text: '', ...para }, ctx._fontCollector, typographies);
+      collectLeafFont({ text: '', ...para }, ctx._fontCollector);
       for (const leaf of para.children) {
-        collectLeafFont(leaf, ctx._fontCollector, typographies);
+        collectLeafFont(leaf, ctx._fontCollector);
       }
     }
   }

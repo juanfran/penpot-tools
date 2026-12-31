@@ -1,5 +1,5 @@
 /** Small helpers over Penpot shapes and page objects (JSON form, camelCase). */
-import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
+import { ROOT_ID, type ReplicaFile, type Uuid } from '@penpot-tools/penpot-edit';
 
 export type Rec = Record<string, unknown>;
 export type ShapeRec = Rec & {
@@ -12,8 +12,6 @@ export type ShapeRec = Rec & {
 };
 export type Objects = Record<string, ShapeRec>;
 
-export const ZERO_UUID = '00000000-0000-0000-0000-000000000000' as Uuid;
-
 export function pageObjects(file: ReplicaFile, pageId: Uuid): Objects {
   const page = file.data.pagesIndex[pageId];
   if (!page) throw new Error(`page ${pageId} not found in file ${file.id}`);
@@ -22,7 +20,7 @@ export function pageObjects(file: ReplicaFile, pageId: Uuid): Objects {
 
 /** The self-parented root frame of a page. */
 export function rootIdOf(objects: Objects): Uuid {
-  if (objects[ZERO_UUID]) return ZERO_UUID;
+  if (objects[ROOT_ID]) return ROOT_ID;
   for (const s of Object.values(objects)) if (s.parentId === s.id) return s.id;
   throw new Error('page has no root frame');
 }

@@ -451,7 +451,7 @@ export function measureTexts(
   return withPage(source, async (page) => {
     await page.setContent(html, { waitUntil: 'load' });
     const failed = await loadFaces(page, faces, missingFiles);
-    // Sent as source with a `__name` shim: under tsx (the MCP), esbuild's
+    // Sent as source with a `__name` shim: under tsx (the CLI and the scripts), esbuild's
     // keepNames wraps named functions in `__name(…)`, which the page lacks.
     const results = (await page.evaluate(
       `(() => { const __name = (f) => f; return (${inPageMeasure.toString()})(); })()`,

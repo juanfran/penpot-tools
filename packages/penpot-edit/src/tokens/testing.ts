@@ -4,8 +4,12 @@
  */
 import { randomUUID } from 'node:crypto';
 import { emptyTokensLib } from '../apply/tokens.ts';
-import { box } from '../testing/fixtures.ts';
+import { box, makeFile, rect, seed } from '../testing/fixtures.ts';
 import type { ReplicaFile, Shape, TokenSetModel, TokenThemeModel, Uuid } from '../types.ts';
+
+export const LIGHT = '#ffffff';
+export const DARK = '#111111';
+export const OWN = '#7b2222';
 
 export type TokenSpec = Record<string, [type: string, value: unknown]>;
 
@@ -137,4 +141,25 @@ export function textShape(o: TextOpts = {}): Shape {
       },
     ],
   });
+}
+
+/**
+ * A library with themes Mode/Light and Mode/Dark (Light active), and a
+ * consumer with its own `bg` token (OWN) applied to a rectangle's fill.
+ */
+export function tokenSourceKit() {
+  const lib = makeFile();
+  lib.name = 'Brand DS';
+  const libIds = withTokens(
+    lib,
+    { light: { bg: ['color', LIGHT] }, dark: { bg: ['color', DARK] } },
+    { themes: { 'Mode/Light': ['light'], 'Mode/Dark': ['dark'] }, activeThemes: ['Mode/Light'] },
+  );
+  const file = makeFile();
+  file.name = 'App';
+  const ownIds = withTokens(file, { local: { bg: ['color', OWN] } }, { activeSets: ['local'] });
+  const r = rect({ name: 'Card', fills: [{ fillColor: OWN, fillOpacity: 1 }] });
+  (r as unknown as Record<string, unknown>)['appliedTokens'] = { fill: 'bg' };
+  seed(file, file.pageId, [r]);
+  return { lib, file, libIds, ownIds, rectId: r.id };
 }

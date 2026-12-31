@@ -161,7 +161,7 @@ describe('commentsSection', () => {
 
 describe('buildPageOverview with comments', () => {
   it('adds a preview list; the text tree counts threads per node', () => {
-    const out = buildPageOverview(page, 'file-1', 'page-1', { comments: threads });
+    const out = buildPageOverview(page, { comments: threads });
     expect(out.comments).toEqual([
       {
         seqn: 1,

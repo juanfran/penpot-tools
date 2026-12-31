@@ -117,7 +117,7 @@ export const FORM_CONTROLS_SOURCE = String.raw`(() => {
       t.textContent = s;
       t.style.setProperty('white-space', tag === 'textarea' ? 'pre-wrap' : 'nowrap');
       t.style.setProperty('color', color);
-      t.style.setProperty('line-height', cs.lineHeight === 'normal' ? 'normal' : cs.lineHeight);
+      t.style.setProperty('line-height', cs.lineHeight);
       if (extra) for (const k of Object.keys(extra)) t.style.setProperty(k, extra[k]);
       box.appendChild(t);
       return t;
@@ -136,7 +136,7 @@ export const FORM_CONTROLS_SOURCE = String.raw`(() => {
         if (type === 'radio') {
           const dot = document.createElement('div');
           dot.setAttribute('data-name', 'Dot');
-          dot.style.cssText = 'width:40%;height:40%;border-radius:50%;background:#ffffff;flex-shrink:0';
+          dot.style.cssText = 'width:40%;height:40%;border-radius:50%;flex-shrink:0';
           box.style.setProperty('background-color', '#ffffff');
           box.style.setProperty('border', '1px solid ' + accent);
           dot.style.setProperty('background', accent);

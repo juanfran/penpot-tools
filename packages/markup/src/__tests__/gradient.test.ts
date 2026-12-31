@@ -3,10 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { applyChanges, type Uuid } from '@penpot-tools/penpot-edit';
 import { frame, makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
 import { gradientFillFromBackgroundImage } from '@penpot-tools/html-to-penpot';
-import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
-import { sameSizeText } from './helpers.ts';
+import { patchPage } from './helpers.ts';
 
 // what a `linear-gradient(160deg, red, blue)` import stores on a 300×100 box
 const G160 = {
@@ -40,22 +39,19 @@ function scene(gradient: unknown = G160) {
   return { file, banner: banner.id as Uuid };
 }
 
-const plan = (file: ReturnType<typeof makeFile>, markup: string) =>
-  planMarkupPatch({ file, pageId: file.pageId, target: 'page', markup, measureText: sameSizeText });
-
 describe('gradients in patch mode', () => {
   it('a 160deg gradient on a 300×100 box reads back as 160deg; an unchanged round trip writes nothing', async () => {
     const { file } = scene();
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
     expect(markup).toContain('linear-gradient(160deg, #ff0000 0%, #0000ff 100%)');
-    expect((await plan(file, markup)).changes).toEqual([]);
+    expect((await patchPage(file, markup)).changes).toEqual([]);
   });
 
   it('a background edit keeps the unchanged gradient layer exactly', async () => {
     const { file, banner } = scene();
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
     const layer = 'linear-gradient(160deg, #ff0000 0%, #0000ff 100%)';
-    const p = await plan(
+    const p = await patchPage(
       file,
       markup.replace(layer, `linear-gradient(90deg, #ffffff 0%, #000000 100%), ${layer}`),
     );
@@ -69,20 +65,20 @@ describe('gradients in patch mode', () => {
     const { file, banner } = scene();
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
     const css = 'linear-gradient(70deg, #ff0000 0%, #00ff00 35%, #0000ff 100%)';
-    const p = await plan(file, markup.replace(/linear-gradient\(160deg[^)]*\)/, css));
+    const p = await patchPage(file, markup.replace(/linear-gradient\(160deg[^)]*\)/, css));
     applyChanges(file, p.changes);
     const g = (pageObjects(file, file.pageId)[banner]!['fills'] as any[])[0].fillColorGradient;
     expect(g.stops.map((s: any) => s.offset)).toEqual([0, 0.35, 1]);
     const again = await toEditableMarkup(file, [], { pageId: file.pageId });
     expect(again).toContain(css);
-    expect((await plan(file, again)).changes).toEqual([]);
+    expect((await patchPage(file, again)).changes).toEqual([]);
   });
 
   it('a circle radial gradient on a non-square box stays a circle and round-trips', async () => {
     const { file, banner } = scene();
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
     const css = 'radial-gradient(circle at 50% 50%, #ff0000 0%, #0000ff 100%)';
-    const p = await plan(file, markup.replace(/linear-gradient\(160deg[^)]*\)/, css));
+    const p = await patchPage(file, markup.replace(/linear-gradient\(160deg[^)]*\)/, css));
     applyChanges(file, p.changes);
     const g = (pageObjects(file, file.pageId)[banner]!['fills'] as any[])[0].fillColorGradient;
     // exactly the import's mapping on the 300×100 box
@@ -98,7 +94,7 @@ describe('gradients in patch mode', () => {
     expect(g.width).toBeCloseTo(1 / 3, 6);
     const again = await toEditableMarkup(file, [], { pageId: file.pageId });
     expect(again).toContain(css);
-    expect((await plan(file, again)).changes).toEqual([]);
+    expect((await patchPage(file, again)).changes).toEqual([]);
   });
 
   it('stacked fills keep their order: fills[0] is on top in Penpot and the first CSS layer', async () => {
@@ -110,9 +106,9 @@ describe('gradients in patch mode', () => {
     const top = markup.indexOf('#ff0000');
     expect(top).toBeGreaterThan(-1);
     expect(top).toBeLessThan(markup.indexOf('#0000ff'));
-    expect((await plan(file, markup)).changes).toEqual([]);
+    expect((await patchPage(file, markup)).changes).toEqual([]);
     // recolour the bottom layer only: the top one stays first
-    const p = await plan(file, markup.replace(/#0000ff/g, '#00ff00'));
+    const p = await patchPage(file, markup.replace(/#0000ff/g, '#00ff00'));
     applyChanges(file, p.changes);
     expect(pageObjects(file, file.pageId)[banner]!['fills']).toEqual([
       red,
@@ -124,7 +120,7 @@ describe('gradients in patch mode', () => {
     const { file, banner } = scene();
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
     const layer = 'linear-gradient(160deg, #ff0000 0%, #0000ff 100%)';
-    const p = await plan(
+    const p = await patchPage(
       file,
       markup.replace(
         layer,
@@ -153,7 +149,7 @@ describe('gradients in patch mode', () => {
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
     const layer = 'linear-gradient(160deg, #ff0000 0%, #0000ff 100%)';
     const top = 'linear-gradient(90deg, #ffffff 0%, rgba(255, 255, 255, 0) 100%)';
-    const p = await plan(
+    const p = await patchPage(
       file,
       markup.replace(`background:${layer}`, `background:${top}, ${layer} #cbd5e1`),
     );
@@ -167,7 +163,7 @@ describe('gradients in patch mode', () => {
     ]);
     const again = await toEditableMarkup(file, [], { pageId: file.pageId });
     expect(again.indexOf('#ffffff 0%')).toBeLessThan(again.indexOf('#ff0000 0%'));
-    expect((await plan(file, again)).changes).toEqual([]);
+    expect((await patchPage(file, again)).changes).toEqual([]);
   });
 });
 
@@ -202,7 +198,7 @@ describe('gradient stop colours in patch mode are read as the browser reads them
   async function firstStop(color: string) {
     const { file, banner } = scene();
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
-    const p = await plan(
+    const p = await patchPage(
       file,
       markup.replace(
         /linear-gradient\(160deg[^)]*\)/,
@@ -237,7 +233,7 @@ describe('gradient stop colours in patch mode are read as the browser reads them
     ];
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
     expect(markup).toContain('background-size');
-    const p = await plan(
+    const p = await patchPage(
       file,
       markup.replace(
         /background-image:[^;"]*;\s*background-size:[^;"]*;\s*background-position:[^;"]*;\s*background-repeat:[^;"]*/,
@@ -251,7 +247,7 @@ describe('gradient stop colours in patch mode are read as the browser reads them
   it('a real background-size on a layer is still warned', async () => {
     const { file } = scene();
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
-    const p = await plan(
+    const p = await patchPage(
       file,
       markup.replace(
         /background:(linear-gradient\(160deg[^)]*\))/,

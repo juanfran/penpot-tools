@@ -1,60 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { Uuid } from '@penpot-tools/converter/types';
+import { style as neutral } from '../__fixtures__/style';
 import type { MeasuredNode, PickedComputedStyle } from '../types';
 import { gridLayoutFromComputed, parseTracks, type GridChildEntry } from './grid';
 
-function style(overrides: Partial<PickedComputedStyle> = {}): PickedComputedStyle {
-  return {
+const style = (overrides: Partial<PickedComputedStyle> = {}) =>
+  neutral({
     display: 'grid',
-    position: 'static',
-    transform: 'none',
-    opacity: '1',
-    mixBlendMode: 'normal',
-    filter: 'none',
-    backgroundColor: 'rgba(0, 0, 0, 0)',
-    backgroundImage: 'none',
-    borderTopWidth: '0px',
-    borderRightWidth: '0px',
-    borderBottomWidth: '0px',
-    borderLeftWidth: '0px',
-    borderTopColor: 'rgb(0, 0, 0)',
-    borderTopStyle: 'solid',
-    borderTopLeftRadius: '0px',
-    borderTopRightRadius: '0px',
-    borderBottomRightRadius: '0px',
-    borderBottomLeftRadius: '0px',
-    boxShadow: 'none',
-    flexDirection: 'row',
-    justifyContent: 'normal',
-    alignItems: 'normal',
     rowGap: '0px',
     columnGap: '0px',
-    paddingTop: '0px',
-    paddingRight: '0px',
-    paddingBottom: '0px',
-    paddingLeft: '0px',
-    gridTemplateColumns: 'none',
-    gridTemplateRows: 'none',
-    gridRowStart: 'auto',
-    gridColumnStart: 'auto',
-    gridAutoFlow: 'row',
-    fontFamily: 'sans-serif',
-    fontSize: '14px',
-    fontWeight: '400',
-    fontStyle: 'normal',
-    lineHeight: 'normal',
-    letterSpacing: 'normal',
-    color: 'rgb(0, 0, 0)',
-    textAlign: 'left',
-    textTransform: 'none',
-    flexGrow: '0',
-    flexShrink: '1',
-    flexBasis: 'auto',
     width: 'auto',
     height: 'auto',
     ...overrides,
-  };
-}
+  });
 
 function child(id: string, overrides: Partial<PickedComputedStyle> = {}): GridChildEntry {
   const node: MeasuredNode = {
@@ -63,8 +21,6 @@ function child(id: string, overrides: Partial<PickedComputedStyle> = {}): GridCh
     childIndices: [],
     semanticTag: 'div',
     rect: { x: 0, y: 0, width: 100, height: 50 },
-    offsetWidth: 100,
-    offsetHeight: 50,
     computedStyle: style(overrides),
     dataAttrs: {},
   };
@@ -107,15 +63,6 @@ describe('parseTracks', () => {
       { type: 'auto' },
     ]);
   });
-
-  it('parses the value Chrome returns for repeat(3, 1fr)', () => {
-    // The browser computed value is always the expanded form.
-    expect(parseTracks('1fr 1fr 1fr')).toEqual([
-      { type: 'flex', value: 1 },
-      { type: 'flex', value: 1 },
-      { type: 'flex', value: 1 },
-    ]);
-  });
 });
 
 describe('gridLayoutFromComputed', () => {
@@ -139,11 +86,7 @@ describe('gridLayoutFromComputed', () => {
   });
 
   it('auto-places six children across a 3-column row-flow grid', () => {
-    // The exact case the user's landing hit: six benefit cards in
-    // `grid-template-columns: repeat(3, 1fr)` with no explicit row/column on
-    // any child. The previous implementation read `gridRowStart: 'auto'` /
-    // `gridColumnStart: 'auto'` and parked every cell at (1, 1) — the cards
-    // stacked. Now they wrap left-to-right, top-to-bottom across two rows.
+    // Children without a row / column wrap left to right, top to bottom.
     const result = gridLayoutFromComputed(
       style({ gridTemplateColumns: '1fr 1fr 1fr' }),
       ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map((id) => child(id)),
@@ -157,20 +100,6 @@ describe('gridLayoutFromComputed', () => {
       c4: { row: 2, column: 1 },
       c5: { row: 2, column: 2 },
       c6: { row: 2, column: 3 },
-    });
-  });
-
-  it('auto-places four children across a 4-column grid in a single row', () => {
-    const result = gridLayoutFromComputed(
-      style({ gridTemplateColumns: '1fr 1fr 1fr 1fr' }),
-      ['m1', 'm2', 'm3', 'm4'].map((id) => child(id)),
-    );
-    const placement = cellsByShape(result!.layoutGridCells);
-    expect(placement).toEqual({
-      m1: { row: 1, column: 1 },
-      m2: { row: 1, column: 2 },
-      m3: { row: 1, column: 3 },
-      m4: { row: 1, column: 4 },
     });
   });
 

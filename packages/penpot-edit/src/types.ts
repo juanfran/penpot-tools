@@ -247,7 +247,7 @@ export interface WriteResult {
    * `noop`: nothing left to send. `refused`: not sent (preconditions or
    * validation, see `warnings`). `rejected`: the backend refused it.
    */
-  status?: 'written' | 'dry-run' | 'noop' | 'refused' | 'rejected';
+  status: 'written' | 'dry-run' | 'noop' | 'refused' | 'rejected';
   /** Everything worth telling the caller beyond `plan.warnings`. */
   warnings?: string[];
   /**

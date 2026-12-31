@@ -28,6 +28,8 @@
  * Content sizing is `auto` for what can hug (boards with a layout, auto-sized
  * texts), else `fix` (the stored size).
  */
+import { isRowBoard } from './stretch-align';
+
 type Rec = Record<string, unknown>;
 export type Axis = 'h' | 'v';
 type Pad = { p1: number; p2: number; p3: number; p4: number };
@@ -85,7 +87,7 @@ function contentSizer(shapes: readonly Rec[], deep = false) {
     const pad = (s['layoutPadding'] as Pad | undefined) ?? { p1: 0, p2: 0, p3: 0, p4: 0 };
     const padding = axis === 'h' ? pad.p2 + pad.p4 : pad.p1 + pad.p3;
     if (!kids.length) return stored;
-    const row = String(s['layoutFlexDir'] ?? 'row').startsWith('row');
+    const row = isRowBoard(s);
     const main = (axis === 'h') === row;
     const of = (k: Rec) => {
       const own =
@@ -127,7 +129,7 @@ export function resolveFillInHug(shapes: readonly Rec[]): void {
 
   /** The board's content starts at the start of `axis` (hugging it moves nothing). */
   const contentAtStart = (s: Rec, axis: Axis): boolean => {
-    const row = String(s['layoutFlexDir'] ?? 'row').startsWith('row');
+    const row = isRowBoard(s);
     const main = (axis === 'h') === row;
     const v = String(
       main ? (s['layoutJustifyContent'] ?? 'start') : (s['layoutAlignItems'] ?? 'start'),
@@ -141,7 +143,7 @@ export function resolveFillInHug(shapes: readonly Rec[]): void {
       continue;
     }
     if (p['layout'] !== 'flex') continue;
-    const row = String(p['layoutFlexDir'] ?? 'row').startsWith('row');
+    const row = isRowBoard(p);
     const kids = kidsOf(p);
     if (!kids.length) continue;
     for (const axis of ['h', 'v'] as const) {
@@ -170,10 +172,7 @@ export function resolveFillInHug(shapes: readonly Rec[]): void {
       // the fill items' mins, `layout_data.cljc`); lines are where Chromium
       // put them (same cross start).
       const crossStart = (k: Rec) =>
-        Math.round(
-          ((k[axis === 'h' ? 'x' : 'y'] as number | null) ?? 0) -
-            (axis === 'h' ? marginStart(k, 'h') : marginStart(k, 'v')),
-        );
+        Math.round(((k[axis === 'h' ? 'x' : 'y'] as number | null) ?? 0) - marginStart(k, axis));
       const wraps = p['layoutWrapType'] === 'wrap';
       const lines = new Map<number, Rec[]>();
       for (const k of kids) {
@@ -292,7 +291,7 @@ export function resolveStretchedHug(
       const p = byId.get(s['parentId']);
       let next: 'fill' | 'fix' = 'fix';
       if (p && p['layout'] === 'flex' && p[key] !== 'auto') {
-        const row = String(p['layoutFlexDir'] ?? 'row').startsWith('row');
+        const row = isRowBoard(p);
         const cross = (axis === 'h') !== row;
         const pad = (p['layoutPadding'] as Pad | undefined) ?? { p1: 0, p2: 0, p3: 0, p4: 0 };
         const inner =

@@ -11,15 +11,7 @@ import { planMarkupImport } from '../import.ts';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects, type Rec } from '../shapes.ts';
-import { charWidthText } from './helpers.ts';
-
-/** 10px per character, the height the text already has (no font-metrics noise). */
-const widthOnly: typeof charWidthText = async (inputs) =>
-  (await charWidthText(inputs)).map((m, i) => ({
-    ...m,
-    height: inputs[i]!.height ?? m.height,
-    contentHeight: inputs[i]!.height ?? m.contentHeight,
-  }));
+import { widthOnlyText } from './helpers.ts';
 
 const BUTTON = (kind: string, paint: string) =>
   `<div data-main data-variant="Kind=${kind}" style="display:flex;align-items:center;justify-content:center;padding:8px 16px;border-radius:8px;${paint};font-family:sans-serif;font-size:14px"><span data-name="Label">Button</span></div>`;
@@ -51,26 +43,13 @@ async function written(
 ) {
   const opts = plan.intents ? { intents: plan.intents as never } : {};
   const lay = await withLayout(file, plan.changes as never, {
-    measureText: widthOnly as never,
+    measureText: widthOnlyText as never,
     ...opts,
   });
   return simulate(file, lay.changes, opts).post;
 }
 
-async function imported() {
-  const file: ReplicaFile = makeFile();
-  const plan = await planMarkupImport({
-    file,
-    pageId: pageOf(file),
-    markup: MARKUP,
-    build: { autoLoadFonts: false },
-  });
-  return {
-    plan,
-    planned: simulate(file, plan.changes).post,
-    file: await written(file, plan as never),
-  };
-}
+const imported = () => importOnly(MARKUP);
 
 describe('import: a designer’s set + screen', () => {
   it('lands as two boards side by side, the set hugging its variants', async () => {
@@ -120,7 +99,7 @@ describe('import: a designer’s set + screen', () => {
       pageId: pageOf(file),
       target: login,
       markup: edited,
-      measureText: widthOnly,
+      measureText: widthOnlyText,
     });
     const after = await written(file, patch as never);
     const card = one(after, 'Card');
@@ -149,7 +128,11 @@ async function importOnly(markup: string) {
     markup,
     build: { autoLoadFonts: false },
   });
-  return { plan, file: await written(file, plan as never) };
+  return {
+    plan,
+    planned: simulate(file, plan.changes).post,
+    file: await written(file, plan as never),
+  };
 }
 const box = (f: ReplicaFile, n: string) => {
   const s = one(f, n);

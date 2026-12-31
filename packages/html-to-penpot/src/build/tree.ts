@@ -1,7 +1,7 @@
 import type { Shape, Uuid } from '@penpot-tools/converter/types';
-import { hintName, layerName, nodeText, textLayerName } from './names';
-import { groupGeometry, type Matrix, type Points } from '@penpot-tools/penpot-geom';
-import { didYouMeanNames } from '@penpot-tools/penpot-model';
+import { hintName, layerName, nodeLabel, nodeText, textLayerName } from './names';
+import { groupGeometry, isIdentity, type Matrix, type Points } from '@penpot-tools/penpot-geom';
+import { didYouMeanNames, SHAPE_TYPES } from '@penpot-tools/penpot-model';
 import type { FontCatalog, GrowType, PenpotTextContent } from '@penpot-tools/penpot-text';
 import type { MediaSize, MeasuredNode, MeasuredRect } from '../types';
 import { fillsFromComputed } from '../visual/fills';
@@ -14,6 +14,7 @@ import {
   flexLayoutFromComputed,
   isFlex,
   isGrid,
+  layoutPadding,
   linesInVisualOrder,
   paddingAsWritten,
 } from '../layout/flex';
@@ -31,15 +32,14 @@ import { inactiveSvgPaintNote, TokenLinker, type TokenCatalog } from '../tokens/
 import type { Typography } from '@penpot-tools/converter/types';
 import { applyTypographyToContent, typographyConflicts } from './typography';
 import { newShapeId } from './shape-id';
-import { allocateIds } from './ids';
-import { matrixScale, nodeMatrices, shapeGeometry } from './geometry';
+import { contentBounds, matrixScale, nodeMatrices, shapeGeometry } from './geometry';
 import { buildText } from './text';
 import { buildSvgShapes, type SvgTokenRef } from './svg';
 import { splitChipPatterns } from './chip-split';
 import { hugOutsideLayout, planBoxLayouts, textAlignFactor } from './box-layout';
 import { planAutoMargins } from './auto-margin';
 import { resolveFillInHug, resolveStretchedHug } from '../layout/fill-in-hug';
-import { resolveStretchAlign } from '../layout/stretch-align';
+import { isRowBoard, resolveStretchAlign } from '../layout/stretch-align';
 import { resolveFillShares } from '../layout/fill-shares';
 import { extractInlinePx, parseNumber, parsePx } from './css';
 import { detectOcclusions } from './occlusion';
@@ -51,7 +51,6 @@ export const ROOT_ID = '00000000-0000-0000-0000-000000000000' as Uuid;
 
 export interface BuildTreeInput {
   nodes: MeasuredNode[];
-  pageId: Uuid;
   /** Page-absolute origin where the content's top-left should be placed. */
   rootOffset: { x: number; y: number };
   /**
@@ -63,8 +62,6 @@ export interface BuildTreeInput {
   parentBoardId?: Uuid;
   /** Frame of the new top-level shape(s). Defaults to `parentBoardId`. */
   frameId?: Uuid;
-  /** Use `data-id` as shape ids (see `allocateIds`). */
-  preserveIds?: boolean;
   /** `auto`: single top element is the root, else a synthetic board. `never`: no synthetic board. */
   wrap?: 'auto' | 'never';
   /** Font catalog for text content (default Penpot's). */
@@ -126,8 +123,6 @@ export interface BuildTreeResult {
   nodeToShape: Map<number, Uuid>;
   shapeToNode: Map<Uuid, number>;
   warnings: string[];
-  /** Distinct token names referenced via `var(--...)` across the tree. */
-  referencedTokens: string[];
   /** Texts to measure (`measureTextJobs`). */
   textJobs: TextJob[];
   /** Groups, for `reg-objects` (the backend recomputes their bounds). */
@@ -156,24 +151,8 @@ function rootFallbackName(node: MeasuredNode, kind: string): string {
   return hintName(node) ?? 'New design';
 }
 
-/** Human label for a node — `data-name` if present, otherwise `<tag>`. */
-function nodeLabel(node: MeasuredNode): string {
-  const name = node.dataAttrs['data-name'];
-  return name ? `"${name}"` : `<${node.semanticTag}>`;
-}
-
 const SIZINGS = new Set(['fix', 'fill', 'auto']);
-const FORCED_TYPES = new Set([
-  'frame',
-  'group',
-  'rect',
-  'circle',
-  'text',
-  'image',
-  'path',
-  'bool',
-  'svg-raw',
-]);
+const FORCED_TYPES: ReadonlySet<string> = new Set(SHAPE_TYPES);
 
 /** Sizing of a flex/grid board outside any layout. */
 function ownSizing(hug: { hugH: boolean; hugV: boolean }): Record<string, string> {
@@ -262,31 +241,14 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   const parentBoardId = (input.parentBoardId ?? ROOT_ID) as Uuid;
   const rootFrameId = (input.frameId ?? parentBoardId) as Uuid;
 
-  const { ids, warnings: idWarnings } = allocateIds(nodes, { preserveIds: input.preserveIds });
-  warnings.push(...idWarnings);
+  const ids = nodes.map(() => newShapeId());
 
   const tops = nodes.filter((n) => n.parentIndex === null);
 
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const n of nodes) {
-    if (n.rect.width === 0 && n.rect.height === 0) continue;
-    minX = Math.min(minX, n.rect.x);
-    minY = Math.min(minY, n.rect.y);
-    maxX = Math.max(maxX, n.rect.x + n.rect.width);
-    maxY = Math.max(maxY, n.rect.y + n.rect.height);
-  }
-  if (!Number.isFinite(minX)) {
-    minX = 0;
-    minY = 0;
-    maxX = 1;
-    maxY = 1;
-  }
+  const bounds = contentBounds(nodes);
   const offset = input.pageCoordinates
     ? { x: 0, y: 0 }
-    : { x: rootOffset.x - minX, y: rootOffset.y - minY };
+    : { x: rootOffset.x - bounds.x, y: rootOffset.y - bounds.y };
   const matrices = nodeMatrices(nodes, offset);
 
   const nodeWarnings = new Map<number, string[]>();
@@ -382,20 +344,8 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     if (!p || kinds[p.index] !== 'frame') continue;
     if (!isFlex(p.computedStyle) && !isGrid(p.computedStyle)) continue;
     if (n.computedStyle.position === 'absolute' || n.computedStyle.position === 'fixed') continue;
-    const t = n.transform;
-    if (!t) continue;
-    const identity =
-      Math.abs(t.a - 1) < 1e-9 &&
-      Math.abs(t.d - 1) < 1e-9 &&
-      Math.abs(t.b) < 1e-9 &&
-      Math.abs(t.c) < 1e-9 &&
-      Math.abs(t.e) < 1e-9 &&
-      Math.abs(t.f) < 1e-9;
-    if (!identity) wrapperIds.set(n.index, newShapeId());
+    if (n.transform && !isIdentity(n.transform, 1e-9)) wrapperIds.set(n.index, newShapeId());
   }
-  /** The shape a node puts in its parent's `shapes`: its wrapper, else itself. */
-  const slotOf = (index: number): Uuid | undefined =>
-    (byIdHas(wrapperIds.get(index)) ? wrapperIds.get(index) : undefined) ?? nodeToShape.get(index);
 
   // "Promote top to board": a single top-level container or text IS the root.
   const wrapNever = input.wrap === 'never';
@@ -410,16 +360,11 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       : null;
   const synthetic = !wrapNever && !promotedTop;
   const rootShapeId = synthetic ? newShapeId() : ids[(promotedTop ?? tops[0] ?? nodes[0])!.index]!;
-  const topDataName =
-    promotedTop &&
-    (promotedTop.dataAttrs['data-name'] ??
-      rootFallbackName(promotedTop, kinds[promotedTop.index] ?? 'frame'));
+  const namedTop = promotedTop ?? (wrapNever ? tops[0] : undefined);
   const rootShapeName =
     rootName ??
-    topDataName ??
-    (wrapNever && tops[0]
-      ? (tops[0].dataAttrs['data-name'] ??
-        rootFallbackName(tops[0], kinds[tops[0].index] ?? 'frame'))
+    (namedTop
+      ? (namedTop.dataAttrs['data-name'] ?? rootFallbackName(namedTop, kinds[namedTop.index]!))
       : 'New design');
 
   const shapes: ShapeRecord[] = [];
@@ -428,7 +373,6 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   const textJobs: TextJob[] = [];
   const groupIds: Uuid[] = [];
   const byId = new Map<Uuid, ShapeRecord>();
-  const byIdHas = (id: Uuid | undefined) => !!id && byId.has(id);
   const push = (s: ShapeRecord) => {
     shapes.push(s);
     byId.set(s.id, s);
@@ -468,7 +412,6 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   /** Inactive tokens already reported (once per import). */
   const noted = new Set<string>();
 
-  const orderTops = (list: MeasuredNode[]) => stackOrder(list);
   if (synthetic) {
     const board: ShapeRecord = {
       id: rootShapeId,
@@ -480,8 +423,8 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         {
           x: rootOffset.x,
           y: rootOffset.y,
-          width: Math.max(1, Math.ceil(maxX - minX)),
-          height: Math.max(1, Math.ceil(maxY - minY)),
+          width: Math.max(1, Math.ceil(bounds.width)),
+          height: Math.max(1, Math.ceil(bounds.height)),
         },
         null,
       ),
@@ -490,7 +433,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       proportionLock: false,
       showContent: true,
       hideFillOnExport: false,
-      shapes: orderTops(tops).map((n) => ids[n.index]!),
+      shapes: stackOrder(tops).map((n) => ids[n.index]!),
     };
     push(board);
   }
@@ -592,7 +535,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
 
     const name =
       isRoot && (promotedTop || (wrapNever && tops.length === 1))
-        ? (rootName ?? node.dataAttrs['data-name'] ?? rootFallbackName(node, kind))
+        ? rootShapeName
         : layerName(node, kind);
 
     // Shared attributes.
@@ -618,25 +561,15 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     const itemFields = (opts: LayoutItemOptions): Record<string, unknown> => {
       if (!layoutParent) return {};
       const ps = layoutParent.computedStyle;
-      const px = (v: string | undefined) => parsePx(v ?? '') ?? 0;
+      const pad = layoutPadding(ps);
       const notes: string[] = [];
       const f: Record<string, unknown> = {
         ...layoutItemFromComputed(ps, cs, node, {
           ...opts,
           grid: isGrid(ps),
           parentContent: {
-            width:
-              layoutParent.rect.width -
-              px(ps.paddingLeft) -
-              px(ps.paddingRight) -
-              px(ps.borderLeftWidth) -
-              px(ps.borderRightWidth),
-            height:
-              layoutParent.rect.height -
-              px(ps.paddingTop) -
-              px(ps.paddingBottom) -
-              px(ps.borderTopWidth) -
-              px(ps.borderBottomWidth),
+            width: layoutParent.rect.width - pad.p2 - pad.p4,
+            height: layoutParent.rect.height - pad.p1 - pad.p3,
           },
           box: { width: node.rect.width, height: node.rect.height },
           notes,
@@ -806,7 +739,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         !node.dataAttrs['data-grow-type'] &&
         !node.dataAttrs['data-sizing']
       ) {
-        const rowParent = String(ps['layoutFlexDir'] ?? 'row').startsWith('row');
+        const rowParent = isRowBoard(ps);
         const crossKey = rowParent ? 'layoutItemVSizing' : 'layoutItemHSizing';
         if (item[crossKey] === 'fill' && ps[crossKey] === 'auto') {
           if (rowParent) item[crossKey] = growType === 'fixed' ? 'fix' : 'auto';
@@ -874,13 +807,8 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
 
     // Box visuals (frame / rect / circle / image).
     const visualWarnings = nodeWarningsList(node);
-    const fills: Record<string, unknown>[] =
-      kind === 'group'
-        ? []
-        : (fillsFromComputed(cs, radiusBase, visualWarnings, input.media) as unknown as Record<
-            string,
-            unknown
-          >[]);
+    const fills =
+      kind === 'group' ? [] : fillsFromComputed(cs, radiusBase, visualWarnings, input.media);
     const strokeResult =
       kind === 'group'
         ? { strokes: [], consumedShadowIndices: new Set<number>() }
@@ -976,12 +904,6 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
           `src "${shortSrc(node.imageSrc)}" is not an image of this file: created an empty rect; use src="penpot-media:<id>" (write_markup uploads data:, file and http(s) images itself; upload_media uploads files)`,
         );
       }
-      if (kind === 'circle') {
-        delete base['r1'];
-        delete base['r2'];
-        delete base['r3'];
-        delete base['r4'];
-      }
       Object.assign(base, itemFields({ childKind: 'leaf' }));
       push(base);
       return true;
@@ -990,9 +912,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     // frame / group with children.
     const children = node.childIndices.map((i) => nodes[i]!);
     if (kind === 'group') {
-      for (const k of ['fills', 'strokes', 'shadow', 'r1', 'r2', 'r3', 'r4']) delete base[k];
-      base['fills'] = [];
-      base['strokes'] = [];
+      delete base['shadow'];
       Object.assign(base, itemFields({ childKind: 'frame' }));
       push(base);
       groupIds.push(id);
@@ -1039,11 +959,9 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     for (const child of children) if (visit(child, id)) built.add(child.index);
     const placed = stackOrder(children, node)
       .filter((c) => built.has(c.index))
-      .map((c) => slotOf(c.index)!);
+      .map((c) => wrapperIds.get(c.index) ?? ids[c.index]!);
     base['shapes'] = placed;
-    if (grid_cellsDropMissing(base, placed)) {
-      /* cells referencing skipped children were cleaned */
-    }
+    dropMissingCells(base, placed);
     return true;
   };
 
@@ -1061,7 +979,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   const builtTops = new Set<number>();
   for (const top of tops) if (visit(top, topParent)) builtTops.add(top.index);
   if (!synthetic) {
-    for (const top of orderTops(tops))
+    for (const top of stackOrder(tops))
       if (builtTops.has(top.index)) rootIds.push(nodeToShape.get(top.index)!);
   }
   if (synthetic) {
@@ -1121,7 +1039,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     if (!p || p['layout'] !== 'flex' || s['layoutItemAbsolute']) continue;
     const m = s['layoutItemMargin'] as Record<'m1' | 'm2' | 'm3' | 'm4', number> | undefined;
     if (!m) continue;
-    const row = String(p['layoutFlexDir'] ?? 'row').startsWith('row');
+    const row = isRowBoard(p);
     const [key, a, b, dim] = row
       ? (['layoutItemVSizing', m.m1, m.m3, 'height'] as const)
       : (['layoutItemHSizing', m.m4, m.m2, 'width'] as const);
@@ -1143,21 +1061,10 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     contentSize: (board, axis) => {
       const n = nodeOf(board);
       if (!n) return undefined;
-      const cs = n.computedStyle;
-      const px = (v: string | undefined) => parsePx(v ?? '') ?? 0;
+      const pad = layoutPadding(n.computedStyle);
       const size = board[axis === 'h' ? 'width' : 'height'];
       if (typeof size !== 'number') return undefined;
-      return axis === 'h'
-        ? size -
-            px(cs.paddingLeft) -
-            px(cs.paddingRight) -
-            px(cs.borderLeftWidth) -
-            px(cs.borderRightWidth)
-        : size -
-            px(cs.paddingTop) -
-            px(cs.paddingBottom) -
-            px(cs.borderTopWidth) -
-            px(cs.borderBottomWidth);
+      return axis === 'h' ? size - pad.p2 - pad.p4 : size - pad.p1 - pad.p3;
     },
     explicit: (s) => !!nodeOf(s)?.dataAttrs['data-sizing'],
     warn: (board, m) => {
@@ -1209,12 +1116,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       );
   }
 
-  const referencedTokens = [
-    ...new Set([
-      ...linkTreeTokens({ nodes, nodeToShape, byId, catalog: input.tokens, warnFor }),
-      ...svgLinker.referenced,
-    ]),
-  ];
+  linkTreeTokens({ nodes, nodeToShape, byId, catalog: input.tokens, warnFor });
   // A library typography excludes typography tokens (Penpot unapplies them).
   for (const id of typographyTexts) {
     const s = byId.get(id);
@@ -1262,7 +1164,6 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     nodeToShape,
     shapeToNode,
     warnings: [...warnings, ...tightFlexWarnings, ...occlusionWarnings],
-    referencedTokens,
     textJobs,
     groupIds,
     nodes,
@@ -1270,19 +1171,11 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
 }
 
 /** Drop grid cell references to children that produced no shape. */
-function grid_cellsDropMissing(frame: Record<string, unknown>, placed: Uuid[]): boolean {
+function dropMissingCells(frame: Record<string, unknown>, placed: Uuid[]): void {
   const cells = frame['layoutGridCells'] as Record<string, { shapes: Uuid[] }> | undefined;
-  if (!cells) return false;
+  if (!cells) return;
   const ok = new Set(placed);
-  let changed = false;
-  for (const cell of Object.values(cells)) {
-    const kept = cell.shapes.filter((s) => ok.has(s));
-    if (kept.length !== cell.shapes.length) {
-      cell.shapes = kept;
-      changed = true;
-    }
-  }
-  return changed;
+  for (const cell of Object.values(cells)) cell.shapes = cell.shapes.filter((s) => ok.has(s));
 }
 
 /** A src for a message: data: URLs cut short. */

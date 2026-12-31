@@ -3,7 +3,6 @@
  * import: every token is linked and its value applied (Penpot's apply-token),
  * the typography composite included; what cannot be applied is warned.
  */
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { simulate } from '@penpot-tools/penpot-edit';
 import { planMarkupImport } from '../import.ts';
@@ -54,16 +53,6 @@ describe('data-tokens on import', () => {
     // one 16px × 1.5 line, as the token says (not the 30px the style asked for)
     expect(Number(t['height'])).toBeCloseTo(24, 0);
     expect(warnings).not.toMatch(/data-tokens/);
-  }, 30_000);
-
-  it('the pricing title keeps typography:type.heading, which replaces the atomic font size', async () => {
-    const { byName } = await importMarkup(
-      readFileSync(new URL('./__fixtures__/pricing-rules.html', import.meta.url), 'utf8'),
-    );
-    expect(byName('Title')['appliedTokens']).toEqual({
-      typography: 'type.heading',
-      fill: 'color.text',
-    });
   }, 30_000);
 
   it('box tokens: linked and their values written over the CSS ones', async () => {

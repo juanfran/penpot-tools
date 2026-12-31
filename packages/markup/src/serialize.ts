@@ -15,7 +15,7 @@
 import { convertShape, type ConverterContext } from '@penpot-tools/converter';
 import { cssVarIdent, extractTokens } from '@penpot-tools/converter/tokens';
 import type { Shape } from '@penpot-tools/converter/types';
-import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
+import { mergePathItem, type ReplicaFile, type Uuid } from '@penpot-tools/penpot-edit';
 import { parseStyle, serializeStyle, splitTopLevel, type DeclMap } from './css.ts';
 import { ATTR, ELIDED, LEGEND, formatTokenList } from './dialect.ts';
 import { formatExtraStrokes } from './strokes.ts';
@@ -33,12 +33,8 @@ import {
 } from './shapes.ts';
 
 export interface EditableMarkupOptions {
-  /** Page of `file` (default: the first page). Ignored when `source` is an objects map. */
+  /** Page of `file` (default: the first page). */
   pageId?: Uuid;
-  /** URL for an image media id. Default `penpot-media:<id>`. */
-  resolveImageUrl?: (id: string) => string;
-  /** token name → CSS value (default: `extractTokens(objects)`, like `get_html`). */
-  tokens?: Map<string, string>;
   /** Prepend the legend comment. Default true. */
   legend?: boolean;
   /** Path `d` longer than this is elided (`d="…"`). Default 400. `Infinity` keeps all. */
@@ -61,28 +57,17 @@ export interface MarkupSource {
 
 export const DEFAULT_IMAGE_URL = (id: string) => `penpot-media:${id}`;
 
-function sourceOf(
-  source: ReplicaFile | MarkupSource | { objects: unknown },
-  pageId?: Uuid,
-): MarkupSource {
-  if ('data' in source && (source as ReplicaFile).data?.pagesIndex) {
-    const file = source as ReplicaFile;
-    const pid = pageId ?? file.data.pages[0]!;
-    return { objects: pageObjects(file, pid), file };
-  }
-  return source as MarkupSource;
-}
-
 /**
  * Editable markup for `rootIds` (shape ids; the page's root frame id or an
  * empty list = the whole page).
  */
 export async function toEditableMarkup(
-  source: ReplicaFile | MarkupSource | { objects: unknown },
+  file: ReplicaFile,
   rootIds: readonly string[],
   opts: EditableMarkupOptions = {},
 ): Promise<string> {
-  const nodes = await editableNodes(sourceOf(source, opts.pageId), rootIds, opts);
+  const objects = pageObjects(file, opts.pageId ?? file.data.pages[0]!);
+  const nodes = await editableNodes({ objects, file }, rootIds, opts);
   const body = printNodes(nodes, opts.indent !== false ? 0 : -1);
   return opts.legend === false ? body : `${LEGEND}\n${body}`;
 }
@@ -103,8 +88,8 @@ export async function editableNodes(
     visible[id] = (s['hidden'] ? { ...s, hidden: false } : s) as unknown as Shape;
   }
   const ctx: ConverterContext = {
-    resolveImageUrl: opts.resolveImageUrl ?? DEFAULT_IMAGE_URL,
-    tokens: opts.tokens ?? extractTokens(objects as unknown as Record<string, Shape>),
+    resolveImageUrl: DEFAULT_IMAGE_URL,
+    tokens: extractTokens(objects as unknown as Record<string, Shape>),
     format: false,
     // every path keeps its own element and data-id (edited in place)
     svgGroups: false,
@@ -125,8 +110,6 @@ export async function editableNodes(
 }
 
 // ---------------------------------------------------------------------------
-
-const TEXTISH_SKIP_TAGS = new Set(['p', 'span']);
 
 class Decorator {
   constructor(
@@ -247,7 +230,7 @@ class Decorator {
       tidyStyle(pStyle);
       setStyle(p, pStyle);
       for (const span of p.children) {
-        if (span.type !== 'element' || !TEXTISH_SKIP_TAGS.has(span.tag)) continue;
+        if (span.type !== 'element' || span.tag !== 'span') continue;
         const sStyle = parseStyle(span.attrs.get('style'));
         tidyStyle(sStyle);
         for (const [k, val] of [...sStyle]) {
@@ -292,7 +275,7 @@ class Decorator {
     const id = [...ids][0]!;
     if (!id) return undefined;
     const typo = this.src.file?.data.typographies?.[id];
-    return typo ? joinPath(typo.path, typo.name) : `id:${id}`;
+    return typo ? mergePathItem(typo.path ?? '', typo.name) : `id:${id}`;
   }
 
   private componentInfo(shape: ShapeRec): { name: string; variant?: string } | undefined {
@@ -302,7 +285,7 @@ class Decorator {
     const comp = this.src.file?.data.components?.[cid] as
       | (Record<string, unknown> & { name?: string; path?: string })
       | undefined;
-    const name = comp?.name ? joinPath(comp.path, comp.name) : `id:${cid}`;
+    const name = comp?.name ? mergePathItem(comp.path ?? '', comp.name) : `id:${cid}`;
     const props = comp?.['variantProperties'] as Array<{ name: string; value: string }> | undefined;
     const variant = props?.length ? props.map((p) => `${p.name}=${p.value}`).join(', ') : undefined;
     return variant ? { name, variant } : { name };
@@ -391,11 +374,6 @@ function addInheritedTextHint(el: MElement, objects: Objects): void {
   el.attrs.set('style', serializeStyle(style));
 }
 
-function joinPath(path: string | null | undefined, name: string): string {
-  const p = (path ?? '').trim();
-  return p ? `${p} / ${name}` : name;
-}
-
 function setStyle(el: MElement, style: DeclMap): void {
   const s = serializeStyle(style);
   if (s) el.attrs.set('style', s);
@@ -473,11 +451,6 @@ function tidyStyle(style: DeclMap): void {
 
 const cssVar = (name: string, fallback: string) => `var(--${cssVarIdent(name)}, ${fallback})`;
 
-/**
- * Rewrite declarations to `var(--token, value)` for the applied tokens the
- * converter does not express (it handles `fill` and `strokeColor`). Returns
- * the applied tokens still not visible in the style.
- */
 function collectStyles(nodes: readonly MNode[]): string {
   let out = '';
   for (const n of nodes) {
@@ -487,6 +460,11 @@ function collectStyles(nodes: readonly MNode[]): string {
   return out;
 }
 
+/**
+ * Rewrite declarations to `var(--token, value)` for the applied tokens the
+ * converter does not express (it handles `fill` and `strokeColor`). Returns
+ * the applied tokens still not visible in the style.
+ */
 function applyTokenVars(shape: ShapeRec, style: DeclMap, extraStyles = ''): Record<string, string> {
   const applied = { ...((shape['appliedTokens'] as Record<string, string> | undefined) ?? {}) };
   const left: Record<string, string> = {};

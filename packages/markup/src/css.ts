@@ -4,11 +4,6 @@
  * value shapes the converter emits (px lengths, colours, `var()`).
  */
 
-export interface Decl {
-  prop: string;
-  value: string;
-}
-
 /** Ordered map prop → value. Last declaration of a property wins (CSS cascade). */
 export type DeclMap = Map<string, string>;
 
@@ -112,12 +107,19 @@ export function parseVar(value: string): VarRef | null {
   const m = /^var\(\s*--((?:[\w-]|\\.)+)\s*(?:,\s*([\s\S]*))?\)$/.exec(v);
   if (!m) return null;
   // the paren closing `var(` must be the last character
-  let depth = 0;
-  for (let i = 3; i < v.length; i++) {
-    if (v[i] === '(') depth++;
-    else if (v[i] === ')' && --depth === 0 && i !== v.length - 1) return null;
-  }
+  const end = closingParen(v, 3);
+  if (end !== -1 && end !== v.length - 1) return null;
   return { name: unescapeIdent(m[1]!), ...(m[2] !== undefined ? { fallback: m[2].trim() } : {}) };
+}
+
+/** Index of the paren closing the first `(` at or after `from`, or -1. */
+function closingParen(s: string, from: number): number {
+  let depth = 0;
+  for (let i = from; i < s.length; i++) {
+    if (s[i] === '(') depth++;
+    else if (s[i] === ')' && --depth === 0) return i;
+  }
+  return -1;
 }
 
 /** Every var() inside a value (for multi-part values like `padding`). */
@@ -126,20 +128,8 @@ export function findVars(value: string): VarRef[] {
   const re = /var\(\s*--((?:[\w-]|\\.)+)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(value))) {
-    // find the matching paren to extract the fallback
-    let depth = 0;
-    let end = m.index;
-    for (let i = m.index; i < value.length; i++) {
-      if (value[i] === '(') depth++;
-      else if (value[i] === ')') {
-        depth--;
-        if (depth === 0) {
-          end = i;
-          break;
-        }
-      }
-    }
-    const inner = value.slice(m.index + 4, end);
+    const end = closingParen(value, m.index);
+    const inner = end === -1 ? '' : value.slice(m.index + 4, end);
     const comma = splitTopLevel(inner, ',');
     const ref: VarRef = { name: unescapeIdent(m[1]!) };
     if (comma.length > 1) ref.fallback = comma.slice(1).join(',').trim();
@@ -160,18 +150,7 @@ export function substituteVars(
   let out = value;
   for (let guard = 0; guard < 20 && /var\(/.test(out); guard++) {
     const idx = out.indexOf('var(');
-    let depth = 0;
-    let end = -1;
-    for (let i = idx; i < out.length; i++) {
-      if (out[i] === '(') depth++;
-      else if (out[i] === ')') {
-        depth--;
-        if (depth === 0) {
-          end = i;
-          break;
-        }
-      }
-    }
+    const end = closingParen(out, idx);
     if (end === -1) break;
     const ref = parseVar(out.slice(idx, end + 1));
     let rep = '';
@@ -282,8 +261,7 @@ export function expandBox(value: string): [string, string, string, string] | nul
 
 /** Format like the converter's `px()`: two decimals at most, no trailing zeros. */
 export function fmtPx(n: number): string {
-  const r = Math.round(n * 100) / 100;
-  return `${Object.is(r, -0) ? 0 : r}px`;
+  return `${round(n, 2)}px`;
 }
 
 // ---------------------------------------------------------------------------
@@ -342,7 +320,8 @@ const NAMED_COLORS: Record<string, string> = {
   slategray: '#708090',
 };
 
-const hex2 = (n: number) =>
+/** Two lower-case hex digits of a 0–255 channel (rounded, clamped). */
+export const hex2 = (n: number) =>
   Math.round(Math.max(0, Math.min(255, n)))
     .toString(16)
     .padStart(2, '0');

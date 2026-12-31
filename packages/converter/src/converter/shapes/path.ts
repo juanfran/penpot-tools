@@ -5,21 +5,16 @@ import { mergeStyles } from '../utils/style';
 import { decl } from '../decl';
 import { combinedTransformStyle, resolvePositionOutput } from '../visual/position';
 import { IDENTITY_MATRIX } from '../utils/transform';
-import { blendModeToStyle, opacityToStyle, hiddenToStyle } from '../visual/blend';
-import { blurToStyle } from '../visual/blur';
-import { shadowsToStyle } from '../visual/shadows';
-import { radiusToStyle } from '../visual/radius';
+import { baseStylesNoTransform } from '../visual/base';
 import { hexOpacityToCss } from '../utils/color';
 import { num } from '../utils/css';
 import { shapeBox } from '../utils/geometry';
 import { svgSizeAttrs } from './vector-svg';
 import { compactPathD, pathContentToD, svgNum } from '../utils/path-content';
-import { svgGradient } from '../utils/svg-gradient';
+import { gradientFrame, svgGradient } from '../utils/svg-gradient';
 import { pathSvgBox } from '../utils/path-box';
 
-function buildMarkerDef(capType: StrokeCap, color: string, id: string): string | null {
-  if (!capType || capType === 'round' || capType === 'square') return null;
-
+function buildMarkerDef(capType: StrokeCap | undefined, color: string, id: string): string | null {
   let inner: string;
   let viewBox: string;
   let refX: string;
@@ -127,13 +122,7 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   const ox = compactD !== null ? svgX : 0;
   const oy = compactD !== null ? svgY : 0;
   const n = compactD !== null ? svgNum : String;
-  const gradFrame =
-    compactD !== null
-      ? {
-          selrect: { ...shapeBox(shape), x: x - ox, y: y - oy },
-          transform: shape.transform,
-        }
-      : shape;
+  const gradFrame = gradientFrame(shape, ox, oy);
 
   let fillAttr: string;
   let defsInner = '';
@@ -212,23 +201,15 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
       linecap = linecapCap;
     }
 
-    if (strokeCapStart && strokeCapStart !== 'round' && strokeCapStart !== 'square') {
-      const markerId = `marker-${shape.id}-start`;
-      const markerDef = buildMarkerDef(strokeCapStart, markerColor, markerId);
-      if (markerDef) {
-        defsInner += markerDef;
-        markerStartAttr = `url(#${markerId})`;
-      }
-    }
-
-    if (strokeCapEnd && strokeCapEnd !== 'round' && strokeCapEnd !== 'square') {
-      const markerId = `marker-${shape.id}-end`;
-      const markerDef = buildMarkerDef(strokeCapEnd, markerColor, markerId);
-      if (markerDef) {
-        defsInner += markerDef;
-        markerEndAttr = `url(#${markerId})`;
-      }
-    }
+    const marker = (cap: StrokeCap | undefined, end: 'start' | 'end') => {
+      const markerId = `marker-${shape.id}-${end}`;
+      const markerDef = buildMarkerDef(cap, markerColor, markerId);
+      if (!markerDef) return undefined;
+      defsInner += markerDef;
+      return `url(#${markerId})`;
+    };
+    markerStartAttr = marker(strokeCapStart, 'start');
+    markerEndAttr = marker(strokeCapEnd, 'end');
   }
 
   const pathStyleParts: string[] = [];
@@ -237,18 +218,13 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   if (markerEndAttr) pathStyleParts.push(`marker-end:${markerEndAttr}`);
   const pathStyle = pathStyleParts.length ? pathStyleParts.join(';') : undefined;
 
-  // an imported SVG's fill-rule (evenodd: the holes of an icon) and clip-rule
-  const svgAttrs =
-    ((shape as unknown as Record<string, unknown>).svgAttrs as
-      | Record<string, string>
-      | undefined) ?? {};
-
   const pathEl = tag('path', {
     d: compactD ?? pathContentToD(shape.content),
     fill: fillAttr,
     'fill-opacity': fillOpacityAttr,
-    'fill-rule': svgAttrs['fillRule'],
-    'clip-rule': svgAttrs['clipRule'],
+    // an imported SVG's fill-rule (evenodd: the holes of an icon) and clip-rule
+    'fill-rule': shape.svgAttrs?.fillRule,
+    'clip-rule': shape.svgAttrs?.clipRule,
     stroke: strokeColor,
     'stroke-opacity': strokeOpacityAttr,
     'stroke-width': strokeWidthAttr,
@@ -261,11 +237,7 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   // because the viewBox is shifted by the same amount.
   const effectiveShape = {
     ...shape,
-    x: svgX,
-    y: svgY,
-    width: svgWidth,
-    height: svgHeight,
-    // `shapeBox` reads selrect first for paths, so it must carry the box too.
+    // `shapeBox` reads a path's box from selrect
     selrect: { ...shape.selrect, x: svgX, y: svgY, width: svgWidth, height: svgHeight },
   };
   const posStyle = resolvePositionOutput(effectiveShape, ctx);
@@ -275,14 +247,8 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   // applied (it would double-transform). Inside a transformed container only
   // its counter-transform is.
   const baseNoTransform = mergeStyles(
+    baseStylesNoTransform(shape),
     combinedTransformStyle(shape, ctx, IDENTITY_MATRIX),
-    opacityToStyle(shape.opacity),
-    blendModeToStyle(shape.blendMode),
-    hiddenToStyle(shape.hidden),
-    blurToStyle(shape.blur),
-    blurToStyle(shape.backgroundBlur),
-    radiusToStyle(shape),
-    shadowsToStyle(shape.shadow),
   );
 
   // The svg presentation attribute `overflow="visible"` is overridden by the

@@ -168,10 +168,7 @@ async function prepareSourceSwitch(
 > {
   const wanted = ops.filter((o) => o.op === 'set-source').map((o) => o['library']);
   if (!wanted.length) return undefined;
-  const c = ctx.client;
-  if (!c.getFileLibraries)
-    throw new Error('set-source: this Penpot client cannot list file libraries');
-  const all = await fileLibraries(c as Parameters<typeof fileLibraries>[0], file.id);
+  const all = await fileLibraries(ctx.client, file.id);
   const linked = all.filter((l) => !l.indirect).map((l) => ({ id: l.id, name: l.name }));
   const indirect = all.filter((l) => l.indirect).map((l) => ({ id: l.id, name: l.name }));
   for (const want of wanted) {

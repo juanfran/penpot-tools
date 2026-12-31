@@ -1,9 +1,9 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { getTokensStatus, planTokens, simulate } from '@penpot-tools/penpot-edit';
+import { getTokensStatus, isMultiSet, planTokens, simulate } from '@penpot-tools/penpot-edit';
 import { makeFile } from '@penpot-tools/penpot-edit/testing';
-import { isMultiSet, prefixMultiSet } from './commands/tokens.ts';
+import { prefixMultiSet } from './commands/tokens.ts';
 import { FIXTURES, harness, SECRET } from './test-helpers.ts';
 
 const DOC = join(FIXTURES, 'tokens.json');
@@ -44,9 +44,7 @@ describe('tokens sync', () => {
   it('updates changed values in place and never deletes without --prune', async () => {
     const { file, h } = setup();
     await h.run('tokens', 'sync', DOC, '--file', file.id);
-    const doc = JSON.parse(
-      JSON.stringify(await import(DOC, { with: { type: 'json' } }).then((m) => m.default)),
-    );
+    const doc = JSON.parse(readFileSync(DOC, 'utf8'));
     doc.core.color.brand.$value = '#0044cc';
     delete doc.core.space;
     delete doc.dark;

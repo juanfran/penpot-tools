@@ -220,9 +220,9 @@ async function trees(specs = SPECS) {
   const { objects, list } = cards(specs);
   const { html } = await convertShape(list, objects, { ...ctx, compact: true, format: false });
   const a = parseFragment(html)!;
-  applyExportPasses(a, objects, { format: 'html' });
+  applyExportPasses(a, objects, {});
   const b = parseFragment(html)!;
-  applyExportPasses(b, objects, { format: 'html' });
+  applyExportPasses(b, objects, {});
   const refs = referenceComponents(b, objects);
   return { objects, list, inline: serializeNodes(a), reference: serializeNodes(b), refs };
 }
@@ -274,6 +274,9 @@ describe('component references', () => {
     // the swapped copy fills the icon slot with its own layer
     expect(reference).toMatch(/<template data-p="icon"><div[^>]*data-id="icon-4"/);
     expect(reference).toMatch(/<div[^>]*data-use="Icon"[^>]*data-slot="icon"/);
+    // marks name their prop as the use does (kebab case)
+    expect(reference).toContain('data-style-prop="badge-style"');
+    expect(reference).toContain('data-show="show-badge"');
   });
 
   it('copies too small or too different to be worth a definition stay inline', async () => {
@@ -543,17 +546,9 @@ describe('component references: JSX names', () => {
     expect(html.code.match(/data-p-show-badge="false"/g)).toHaveLength(2);
   });
 
-  it('marks name their prop as the use does (kebab case), slot fillings too', async () => {
-    const { reference } = await trees();
-    expect(reference).toContain('data-style-prop="badge-style"');
-    expect(reference).toContain('data-show="show-badge"');
-    expect(reference).toContain('data-p-badge-style=');
-    expect(reference).toMatch(/<template data-p="icon">/);
-  });
-
   it('a repeated layer name is qualified by the layers above it before it is numbered', async () => {
     const { objects, list } = cards(SPECS);
-    // the value text also named "title", in another parent ("Stats")
+    // the value text is also named "title"
     for (let i = 0; i < SPECS.length; i++) {
       (objects[`value-${i}`] as { name: string }).name = 'title';
     }
@@ -573,6 +568,8 @@ describe('component references: JSX names', () => {
     expect(pascal('Ñandú')).toBe('Nandu');
     expect(camel('Título principal')).toBe('tituloPrincipal');
     expect(pascal('✕')).toBe('Icon');
+    expect(pascal('→ next')).toBe('Next');
+    expect(pascal('arrow-left')).toBe('ArrowLeft');
   });
 
   it('the JSX of every reference fixture compiles (esbuild)', async () => {

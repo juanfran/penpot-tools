@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Shadow } from '@penpot-tools/converter/types';
-import { parseColor } from '../build/css';
+import { parseColor, parsePx } from '../build/css';
 
 /**
  * Parse a single `box-shadow` entry into a Penpot Shadow. CSS box-shadow form:
@@ -9,7 +9,7 @@ import { parseColor } from '../build/css';
  *
  * Chrome's computed style serializes the color at the START (e.g. `rgba(0,0,0,
  * 0.4) 0px 4px 12px 0px`). Authored CSS usually puts it at the END. We accept
- * both — `strokes.ts` does the same for outer-stroke detection. Lengths arrive
+ * both. Lengths arrive
  * with a `px` suffix and may be negative (negative `spread` is the common
  * "soft contained shadow" pattern: `0 30px 60px -20px rgba(...)`).
  *
@@ -46,16 +46,10 @@ export function parseSingleBoxShadow(entry: string): Shadow | null {
   const lengths = lengthsPart.trim().split(/\s+/);
   if (lengths.length < 2) return null;
 
-  const px = (v: string | undefined): number | null => {
-    if (!v) return null;
-    const m = v.match(/^(-?\d+(?:\.\d+)?)px$/);
-    return m ? Number(m[1]) : null;
-  };
-
-  const offsetX = px(lengths[0]);
-  const offsetY = px(lengths[1]);
-  const blur = px(lengths[2]) ?? 0;
-  const spread = px(lengths[3]) ?? 0;
+  const offsetX = parsePx(lengths[0] ?? '');
+  const offsetY = parsePx(lengths[1] ?? '');
+  const blur = parsePx(lengths[2] ?? '') ?? 0;
+  const spread = parsePx(lengths[3] ?? '') ?? 0;
   if (offsetX === null || offsetY === null) return null;
 
   return {

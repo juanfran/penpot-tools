@@ -307,7 +307,6 @@ describe.skipIf(!enabled)('write_markup conformance (real Penpot)', () => {
     });
     await write(tokenPlan, 'token set');
     const { f, markup } = await zeroChange();
-    void base;
     const cta = byName(f, 'CTA');
     const tag = new RegExp(`<div data-id="${cta.id}"[^>]*>`).exec(markup)![0];
     const next = markup.replace(

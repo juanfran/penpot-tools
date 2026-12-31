@@ -1,4 +1,5 @@
-import type { FileChange, Shape, Uuid } from '@penpot-tools/converter/types';
+import type { Shape, Uuid } from '@penpot-tools/converter/types';
+import type { Change } from '@penpot-tools/penpot-model';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import type { TokenCatalog } from './tokens/link';
 import type { TypographyCatalog } from './build/typography';
@@ -13,7 +14,6 @@ export type { CatalogToken, TokenCatalog } from './tokens/link';
 export interface PickedComputedStyle {
   display: string;
   position: string;
-  transform: string;
   opacity: string;
   mixBlendMode: string;
   filter: string;
@@ -59,17 +59,9 @@ export interface PickedComputedStyle {
   letterSpacing: string;
   color: string;
   textAlign: string;
-  /**
-   * `text-transform` (uppercase / lowercase / capitalize / none). The browser
-   * applies the transform AT RENDER TIME — `Element.textContent` always
-   * returns the authored characters. We read this so the build step can
-   * pre-apply the transform to the stored text (Penpot's read converter
-   * doesn't honour `textTransform` either).
-   */
+  /** `text-transform`: stored on the leaf, with the authored characters (as Penpot does). */
   textTransform: string;
   flexGrow: string;
-  flexShrink: string;
-  flexBasis: string;
   width: string;
   height: string;
 
@@ -109,7 +101,6 @@ export interface PickedComputedStyle {
   objectFit?: string;
   objectPosition?: string;
   backgroundSize?: string;
-  backgroundPosition?: string;
   backgroundRepeat?: string;
   backgroundClip?: string;
   borderRightColor?: string;
@@ -178,35 +169,6 @@ export interface CssMatrix {
   f: number;
 }
 
-export type SemanticTag =
-  | 'div'
-  | 'span'
-  | 'header'
-  | 'footer'
-  | 'main'
-  | 'section'
-  | 'article'
-  | 'aside'
-  | 'nav'
-  | 'h1'
-  | 'h2'
-  | 'h3'
-  | 'h4'
-  | 'h5'
-  | 'h6'
-  | 'p'
-  | 'a'
-  | 'button'
-  | 'label'
-  | 'input'
-  | 'img'
-  | 'svg'
-  | 'ul'
-  | 'ol'
-  | 'li'
-  | 'form'
-  | string;
-
 export interface MeasuredRect {
   x: number;
   y: number;
@@ -225,7 +187,7 @@ export interface MeasuredNode {
   parentIndex: number | null;
   childIndices: number[];
 
-  semanticTag: SemanticTag;
+  semanticTag: string;
   /**
    * Layout (border) box with every CSS transform disabled, shifted so the
    * content's top-left sits at (0, 0). Transforms are in `transform` and are
@@ -248,14 +210,6 @@ export interface MeasuredNode {
    * the walker always fills it (absent only in hand-built fixtures).
    */
   authored?: Record<string, string>;
-  /**
-   * Untransformed dimensions (`offsetWidth`/`offsetHeight`). When the element
-   * has a CSS `transform`, `rect` is the axis-aligned bounding box of the
-   * rendered (rotated/scaled) shape — `offsetWidth/Height` give the element's
-   * natural size before the transform was applied.
-   */
-  offsetWidth: number;
-  offsetHeight: number;
   computedStyle: PickedComputedStyle;
 
   /**
@@ -303,9 +257,6 @@ export interface MeasuredNode {
    * like inline ones (`tokens/apply.ts`; inline wins per property).
    */
   ruleStyles?: string[];
-
-  /** Legacy: the `data-penpot-id` attribute (only honoured with `preserveIds`). */
-  preserveId?: string;
 
   /** Image source for `<img>` elements. */
   imageSrc?: string;
@@ -394,12 +345,7 @@ export interface BuildContext {
    * the page root; pass it when the parent is a group).
    */
   frameId?: Uuid;
-  /**
-   * Position of the root(s) in the parent's `shapes`. Omitted (default) =
-   * appended, i.e. painted ON TOP of every existing sibling.
-   */
-  index?: number;
-  /** Name applied to the top-level board created by `create_design_from_html`. */
+  /** Name applied to the top-level board. */
   rootName?: string;
   /**
    * Page-absolute position of the content's top-left corner. When omitted,
@@ -469,11 +415,6 @@ export interface BuildContext {
    */
   media?: Readonly<Record<string, MediaSize>>;
   /**
-   * Use `data-id="<uuid>"` (or legacy `data-penpot-id`) as the shape id.
-   * Malformed or duplicated ids get a fresh id and a warning.
-   */
-  preserveIds?: boolean;
-  /**
    * Penpot instance (e.g. `http://localhost:3450`). When set: the HTML is
    * measured with the instance's own font files, and every text gets
    * `positionData` and its auto-grow size from penpot-text's measurer, so
@@ -507,22 +448,16 @@ export interface BuildContext {
    * links its texts to it (`typographyRefId`); unknown names are warned.
    */
   typographies?: TypographyCatalog;
-  /** Optional @font-face CSS injected before measuring. */
-  fontsCss?: string;
   /**
-   * When `fontsCss` is omitted and there is no `penpotBaseUrl`, scan the HTML
-   * for `font-family` declarations and auto-fetch matching `@font-face` rules
+   * Without `penpotBaseUrl`, scan the HTML for `font-family` declarations and auto-fetch matching `@font-face` rules
    * from Google Fonts. Default true. `false` keeps measurement offline.
    */
   autoLoadFonts?: boolean;
-  /** Background of the headless document; only matters for measuring. */
-  background?: string;
   /**
    * Width of the headless viewport (default 2400): what a top-level block
    * without a width takes (warned), and the shrink-to-fit / `%` / `vw` limit.
    */
   maxWidth?: number;
-  maxHeight?: number;
 }
 
 /** What `buildShapesFromHtml` returns: shapes, no changes. */
@@ -542,15 +477,13 @@ export interface BuiltShapes {
   warnings: string[];
   /** The walker output the shapes were built from (indices match `nodeToShape`). */
   measured: MeasuredNode[];
-  /** Distinct token names referenced via `var(--...)`. */
-  referencedTokens: string[];
   /** Group shapes (send them in a `reg-objects` so Penpot recomputes their bounds). */
   groupIds: Uuid[];
 }
 
 export interface ChangeBundle {
   /** Penpot file changes to send to update-file. */
-  changes: FileChange[];
+  changes: Change[];
   /** Top-level shape created (board/frame). */
   rootShapeId: Uuid;
   /** All top-level shapes created (one unless `wrap: 'never'`). */
@@ -560,17 +493,11 @@ export interface ChangeBundle {
    * otherwise the top element's `data-name`, otherwise a sensible default.
    */
   rootShapeName: string;
-  /** Every shape created by this bundle, in document order. */
-  createdShapeIds: Uuid[];
   /** The shapes behind the `add-obj` changes. */
   shapes: Shape[];
   /** Warnings about CSS we couldn't translate (LLM should fix). */
   warnings: string[];
-  /** Distinct token names referenced via `var(--...)`. */
-  referencedTokens: string[];
 }
-
-export type CreatedShape = Shape;
 
 /** An uploaded image's size and type (`BuildContext.media`). */
 export interface MediaSize {

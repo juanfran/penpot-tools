@@ -20,10 +20,6 @@ const LABELS: Record<CommentVisibility, string> = {
   hidden: 'Hide comments',
 };
 
-function isVisibility(value: unknown): value is CommentVisibility {
-  return COMMENT_VISIBILITIES.includes(value as CommentVisibility);
-}
-
 /** Canvas toolbar control: which comment pins to show. */
 export function CommentsPicker({
   threads,
@@ -46,7 +42,7 @@ export function CommentsPicker({
     <Select
       value={visibility}
       onValueChange={(next) => {
-        if (isVisibility(next)) setVisibility(next);
+        if (next) setVisibility(next);
       }}
     >
       <SelectTrigger

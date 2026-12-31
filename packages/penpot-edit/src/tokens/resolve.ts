@@ -265,7 +265,8 @@ export function splitFontFamily(v: string): string[] {
 // ---------------------------------------------------------------------------
 
 /** px-valued types: unitless and `px` are px, `rem` converts with the base font size. */
-const PX_TYPES = new Set([
+/** Token types whose bare numbers are px. */
+export const PX_TYPES: ReadonlySet<string> = new Set([
   'sizing',
   'spacing',
   'dimensions',

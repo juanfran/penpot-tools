@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { restrictFileMode, writePrivateFile } from './private-file.ts';
+import { writePrivateFile } from './private-file.ts';
 import { getStateFilePath, updateStateFile, withLogin, type PenpotState } from './state-file.ts';
 
 const save = (state: PenpotState) => updateStateFile(() => state);
@@ -81,12 +81,6 @@ describe.runIf(posix)('state.json permissions', () => {
     const fresh = join(home, 'fresh', 'nested', 'state.json');
     await writePrivateFile(fresh, '{}');
     expect(await mode(join(home, 'fresh', 'nested'))).toBe(0o700);
-  });
-
-  it('restrictFileMode ignores missing and already-private files', async () => {
-    expect(await restrictFileMode(join(home, 'missing'))).toBe(false);
-    await writePrivateFile(join(home, 'p.json'), '{}');
-    expect(await restrictFileMode(join(home, 'p.json'))).toBe(false);
   });
 });
 

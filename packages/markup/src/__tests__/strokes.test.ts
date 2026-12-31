@@ -7,9 +7,9 @@ import { describe, expect, it } from 'vitest';
 import { makeFile, seed } from '@penpot-tools/penpot-edit/testing';
 import type { Change } from '@penpot-tools/penpot-model';
 import { planMarkupImport } from '../import.ts';
-import { MarkupError, planMarkupPatch } from '../patch.ts';
+import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
-import { frame, rect, sameSizeText, text, uuid } from './helpers.ts';
+import { frame, rect, sameSizeText, tagOf, text, uuid } from './helpers.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -60,7 +60,7 @@ function fileWith(strokes: Rec[]) {
 async function patch(strokes: Rec[], edit: (tag: string) => string) {
   const { file, ids } = fileWith(strokes);
   const m = await toEditableMarkup(file, [ids.b], { pageId: file.pageId });
-  const tag = new RegExp(`<div data-id="${ids.r}"[^>]*>`).exec(m)![0];
+  const tag = tagOf(m, ids.r);
   const plan = await planMarkupPatch({
     file,
     pageId: file.pageId,
@@ -142,7 +142,7 @@ describe('data-strokes', () => {
   it('refuses an entry it cannot read, naming what is wrong', async () => {
     await expect(
       patch([INNER], (t) => t.replace('data-name="R"', 'data-name="R" data-strokes="wide 2px"')),
-    ).rejects.toThrow(MarkupError);
+    ).rejects.toThrow(/"wide" is not an alignment/);
   });
 
   it('a new element of a patch and an import take them too', async () => {
@@ -282,7 +282,7 @@ describe('outline in a patch', () => {
       text({ id: t, name: 'T', x: 10, y: 10, parentId: b, frameId: b, text: 'Hi' }),
     ]);
     const m = await toEditableMarkup(file, [b], { pageId: file.pageId });
-    const tag = new RegExp(`<[a-z]+ data-id="${t}"[^>]*>`).exec(m)![0];
+    const tag = tagOf(m, t);
     const plan = await planMarkupPatch({
       file,
       pageId: file.pageId,

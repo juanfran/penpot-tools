@@ -4,10 +4,8 @@
  * still picks them up via `getBoundingClientRect()` returning 0×0 *and*
  * `textContent` returning their inner CSS / JS source — which then
  * materialises as a stray text shape on the canvas.
- *
- * Exported so it can be unit-tested without booting Playwright.
  */
-export const NON_RENDERABLE_TAGS = [
+const NON_RENDERABLE_TAGS = [
   'style',
   'script',
   'meta',
@@ -23,7 +21,6 @@ export const NON_RENDERABLE_TAGS = [
 export const STYLE_KEYS = [
   'display',
   'position',
-  'transform',
   'opacity',
   'mixBlendMode',
   'filter',
@@ -32,7 +29,6 @@ export const STYLE_KEYS = [
   'backgroundColor',
   'backgroundImage',
   'backgroundSize',
-  'backgroundPosition',
   'backgroundRepeat',
   'backgroundClip',
   'borderTopWidth',
@@ -109,8 +105,6 @@ export const STYLE_KEYS = [
   'objectFit',
   'objectPosition',
   'flexGrow',
-  'flexShrink',
-  'flexBasis',
   'width',
   'height',
   'minWidth',
@@ -149,8 +143,17 @@ export const AUTHORED_KEYS = [
 ] as const;
 
 /**
- * Source of the in-page DOM walker. This file is read as a string by the
- * headless driver and injected into the page via `page.evaluate(walkSource)`.
+ * Marks a `<style>` of default values a caller gives elements (the markup
+ * import's variants: `width: fit-content` so a set does not stretch them).
+ * It lays out like any sheet, and the walker reads its rules as authored
+ * values below every author rule and inline style (a class beats it), never
+ * as token sources.
+ */
+export const DEFAULTS_ATTR = 'data-penpot-defaults';
+
+/**
+ * Source of the in-page DOM walker. The headless driver injects it
+ * into the page with `page.evaluate(WALKER_SOURCE)`.
  *
  * It MUST be self-contained — no imports, no closure references — because it
  * runs in the browser context where TypeScript types are erased and our
@@ -164,15 +167,6 @@ export const AUTHORED_KEYS = [
  * because of its transform gets `position: relative` to stay one. The builder
  * re-applies each transform (around its origin) with penpot-geom.
  */
-/**
- * Marks a `<style>` of default values a caller gives elements (the markup
- * import's variants: `width: fit-content` so a set does not stretch them).
- * It lays out like any sheet, and the walker reads its rules as authored
- * values below every author rule and inline style (a class beats it), never
- * as token sources.
- */
-export const DEFAULTS_ATTR = 'data-penpot-defaults';
-
 export const WALKER_SOURCE = `
 (() => {
   const NON_RENDERABLE = ${JSON.stringify(NON_RENDERABLE_TAGS)};
@@ -520,10 +514,7 @@ export const WALKER_SOURCE = `
   // (no box, no margins) stack exactly like Penpot paragraphs do.
   function paragraphChildren(el, forced) {
     const kids = Array.from(el.children).filter((c) => NON_RENDERABLE.indexOf(c.tagName.toLowerCase()) === -1);
-    if (kids.length === 0) return null;
-    for (const c of Array.from(el.childNodes)) {
-      if (c.nodeType === 3 && (c.textContent || '').trim()) return null;
-    }
+    if (kids.length === 0 || hasLooseText(el)) return null;
     for (const k of kids) {
       const cs = getComputedStyle(k);
       if (cs.display !== 'block') return null;
@@ -776,7 +767,7 @@ export const WALKER_SOURCE = `
   // empty box with a background / border / shadow) is reported, never
   // dropped silently.
   const pseudoNotes = [];
-  function notePseudo(el, dataAttrs, tag) {
+  function notePseudo(el, tag) {
     const parts = [];
     for (const which of ['::before', '::after']) {
       let cs;
@@ -791,7 +782,7 @@ export const WALKER_SOURCE = `
       }
       const paints = [];
       const bg = cs.backgroundColor;
-      if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') paints.push('background ' + bg);
+      if (!isTransparent(bg)) paints.push('background ' + bg);
       if (cs.backgroundImage && cs.backgroundImage !== 'none') paints.push('a background image');
       const bw = ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(cs['border' + side + 'Width']) > 0 && cs['border' + side + 'Style'] !== 'none');
       if (bw) paints.push('a border');
@@ -803,8 +794,7 @@ export const WALKER_SOURCE = `
       parts.push(which + ' (an empty' + size + ' box with ' + paints.join(', ') + ')');
     }
     if (!parts.length) return;
-    const attrs = dataAttrs || {};
-    const name = attrs['data-name'] || el.getAttribute('data-name');
+    const name = el.getAttribute('data-name');
     const cls = el.classList && el.classList.length ? '.' + el.classList[0] : '';
     pseudoNotes.push((name ? '"' + name + '"' : '<' + tag + cls + '>') + ' ' + parts.join(' and '));
   }
@@ -850,8 +840,6 @@ export const WALKER_SOURCE = `
       childIndices: [],
       semanticTag: tag,
       rect,
-      offsetWidth: r.width,
-      offsetHeight: r.height,
       computedStyle: pickStyle(el),
       dataAttrs,
       inlineStyle,
@@ -876,8 +864,6 @@ export const WALKER_SOURCE = `
     node.authored = authoredOf(el);
     const ruleStyles = tokenRulesOf(el);
     if (ruleStyles) node.ruleStyles = ruleStyles;
-
-    if (dataAttrs['data-penpot-id']) node.preserveId = dataAttrs['data-penpot-id'];
 
     let isLeaf = false;
     if (tag === 'img') {
@@ -917,8 +903,8 @@ export const WALKER_SOURCE = `
       else if (walkedIndex.has(cb)) node.containingIndex = walkedIndex.get(cb);
     }
 
-    notePseudo(el, dataAttrs, tag);
-    if (isLeaf && node.textRuns) for (const d of Array.from(el.querySelectorAll('*'))) notePseudo(d, null, d.tagName.toLowerCase());
+    notePseudo(el, tag);
+    if (isLeaf && node.textRuns) for (const d of Array.from(el.querySelectorAll('*'))) notePseudo(d, d.tagName.toLowerCase());
 
     const myIndex = nodes.length;
     walkedIndex.set(el, myIndex);

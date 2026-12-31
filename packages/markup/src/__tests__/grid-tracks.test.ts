@@ -4,81 +4,26 @@
  * cells are re-placed (warned) and the layout pass puts them there.
  */
 import { describe, expect, it } from 'vitest';
-import { executeWrite, ReplicaStore, type ReplicaFile, type Uuid } from '@penpot-tools/penpot-edit';
-import {
-  FakePenpotClient,
-  frame,
-  makeFile,
-  rect,
-  seed,
-  uuid,
-} from '@penpot-tools/penpot-edit/testing';
+import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
+import { frame, makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
-import { sameSizeText } from './helpers.ts';
+import { sameSizeText, tagOf, writePlan } from './helpers.ts';
 
 type Rec = Record<string, any>;
 const fr = { type: 'flex', value: 1 };
 
-/** The grid, inside an `Outer` board when `outer` is set. */
+/** A 1×4 grid holding A–D, inside an `Outer` board when `outer` is set. */
 function scene(outer?: Uuid) {
-  const file = makeFile();
-  const g = uuid();
-  const parent = outer ? { parentId: outer, frameId: outer } : {};
-  const kids = ['A', 'B', 'C', 'D'].map(() => uuid());
-  const cells: Rec = {};
-  kids.forEach((k, i) => {
-    const id = uuid();
-    cells[id] = {
-      id,
-      row: 1,
-      column: i + 1,
-      rowSpan: 1,
-      columnSpan: 1,
-      position: 'manual',
-      alignSelf: 'auto',
-      justifySelf: 'auto',
-      shapes: [k],
-    };
-  });
-  const grid = frame({
-    id: g,
-    name: 'Stats',
-    x: 0,
-    y: 0,
-    width: 400,
-    height: 100,
-    layout: 'grid',
-    layoutGridDir: 'row',
-    layoutGridColumns: [fr, fr, fr, fr],
-    layoutGridRows: [{ type: 'fixed', value: 50 }],
-    layoutGridCells: cells,
-    layoutGap: { rowGap: 0, columnGap: 0 },
-    layoutPadding: { p1: 0, p2: 0, p3: 0, p4: 0 },
-    layoutAlignItems: 'start',
-    layoutJustifyItems: 'start',
-    ...parent,
-  });
-  const rects = kids.map((id, i) =>
-    rect({
-      id,
-      name: 'ABCD'[i]!,
-      x: i * 100,
-      y: 0,
-      width: 40,
-      height: 40,
-      parentId: g,
-      frameId: g,
-      layoutItemHSizing: 'fix',
-      layoutItemVSizing: 'fix',
-    }),
+  const names = ['A', 'B', 'C', 'D'];
+  const { file, g, ids } = gridScene(
+    1,
+    4,
+    names.map((n, i) => [n, 1, i + 1]),
+    { name: 'Stats', height: 100, ...(outer ? { outer } : {}) },
   );
-  const wrap = outer
-    ? [frame({ id: outer, name: 'Outer', x: 0, y: 0, width: 600, height: 300 })]
-    : [];
-  seed(file, file.pageId, [...wrap, grid, ...[...rects].reverse()]);
-  return { file, g, kids };
+  return { file, g, kids: names.map((n) => ids[n]!) };
 }
 
 async function patch(file: ReplicaFile & { pageId: Uuid }, g: Uuid, from: string, to: string) {
@@ -98,15 +43,17 @@ function gridScene(
   rows: number,
   cols: number,
   items: Array<[string, number, number, number?, number?]>,
+  opts: { name?: string; height?: number; outer?: Uuid } = {},
 ) {
+  const { name = 'Cards', height = 50 * rows, outer } = opts;
   const file = makeFile();
   const g = uuid();
   const ids: Record<string, Uuid> = {};
   const cells: Rec = {};
   const held = new Set<string>();
-  for (const [name, row, column, rowSpan = 1, columnSpan = 1] of items) {
+  for (const [item, row, column, rowSpan = 1, columnSpan = 1] of items) {
     const k = uuid();
-    ids[name] = k;
+    ids[item] = k;
     const id = uuid();
     cells[id] = {
       id,
@@ -140,11 +87,11 @@ function gridScene(
     }
   const grid = frame({
     id: g,
-    name: 'Cards',
+    name,
     x: 0,
     y: 0,
     width: 100 * cols,
-    height: 50 * rows,
+    height,
     layout: 'grid',
     layoutGridDir: 'row',
     layoutGridColumns: Array.from({ length: cols }, () => fr),
@@ -154,11 +101,12 @@ function gridScene(
     layoutPadding: { p1: 0, p2: 0, p3: 0, p4: 0 },
     layoutAlignItems: 'start',
     layoutJustifyItems: 'start',
+    ...(outer ? { parentId: outer, frameId: outer } : {}),
   });
-  const rects = items.map(([name, row, column]) =>
+  const rects = items.map(([item, row, column]) =>
     rect({
-      id: ids[name]!,
-      name,
+      id: ids[item]!,
+      name: item,
       x: (column - 1) * 100,
       y: (row - 1) * 50,
       width: 40,
@@ -169,7 +117,10 @@ function gridScene(
       layoutItemVSizing: 'fix',
     }),
   );
-  seed(file, file.pageId, [grid, ...[...rects].reverse()]);
+  const wrap = outer
+    ? [frame({ id: outer, name: 'Outer', x: 0, y: 0, width: 600, height: 300 })]
+    : [];
+  seed(file, file.pageId, [...wrap, grid, ...[...rects].reverse()]);
   return { file, g, ids };
 }
 
@@ -186,19 +137,7 @@ describe('patch: grid track count', () => {
     expect(plan.warnings.join('\n')).toMatch(
       /2 children lost their cell and were auto-placed: "C" row 1, column 3 → row 2, column 1; "D" row 1, column 4 → row 2, column 2/,
     );
-    const client = new FakePenpotClient([file]);
-    const store = new ReplicaStore(client);
-    const res = await executeWrite({
-      client,
-      store,
-      fileId: file.id,
-      plan,
-      journal: null,
-      lock: false,
-      validate: null,
-    });
-    expect(res.status, (res.warnings ?? []).join('\n')).toBe('written');
-    const after = await store.get(file.id);
+    const after = await writePlan(file, plan);
     const objs = pageObjects(after, file.pageId) as Record<string, Rec>;
     expect(objs[g]!['layoutGridColumns']).toHaveLength(2);
     expect(objs[g]!['layoutGridRows']).toHaveLength(2);
@@ -303,19 +242,7 @@ describe('patch: new children of a grid board', () => {
     file: ReplicaFile & { pageId: Uuid },
     plan: Awaited<ReturnType<typeof planMarkupPatch>>,
   ) {
-    const client = new FakePenpotClient([file]);
-    const store = new ReplicaStore(client);
-    const res = await executeWrite({
-      client,
-      store,
-      fileId: file.id,
-      plan,
-      journal: null,
-      lock: false,
-      validate: null,
-    });
-    expect(res.status, (res.warnings ?? []).join('\n')).toBe('written');
-    return pageObjects(await store.get(file.id), file.pageId) as Record<string, Rec>;
+    return pageObjects(await writePlan(file, plan), file.pageId) as Record<string, Rec>;
   }
   const cellOf = (objs: Record<string, Rec>, g: Uuid, id: Uuid) =>
     Object.values(objs[g]!['layoutGridCells'] as Record<string, Rec>).find((c) =>
@@ -373,24 +300,13 @@ describe('patch: new children of a grid board', () => {
     // one row: line -1 is line 2 (a new row), column line -2 is line 4
     expect(cellOf(objs, g, last['id'])).toMatchObject({ row: 2, column: 4 });
 
-    const { file, g: g2, kids } = scene();
-    const markup = await toEditableMarkup(file, [g2], { pageId: file.pageId });
-    const d = new RegExp(`<div data-id="${kids[3]}"[^>]*></div>`).exec(markup)![0];
-    const plan = await planMarkupPatch({
-      file,
-      pageId: file.pageId,
-      target: g2,
-      markup: markup.replace(
-        d,
-        `${d}<div data-name="S" style="grid-column:span 2;width:40px;height:40px;background:#000"></div>`,
-      ),
-      measureText: sameSizeText,
-    });
+    const s = await add(
+      '<div data-name="S" style="grid-column:span 2;width:40px;height:40px;background:#000"></div>',
+    );
     // auto placed where two free cells side by side are, as CSS
-    const objs2 = await run(file, plan);
-    const sId = Object.values(objs2).find((o) => o['name'] === 'S')!['id'];
-    expect(cellOf(objs2, g2, sId)).toMatchObject({ row: 2, column: 1, columnSpan: 2 });
-    expect(plan.warnings.join('\n')).not.toMatch(/span 2/);
+    const sId = Object.values(s.objs).find((o) => o['name'] === 'S')!['id'];
+    expect(cellOf(s.objs, s.g, sId)).toMatchObject({ row: 2, column: 1, columnSpan: 2 });
+    expect(s.warnings.join('\n')).not.toMatch(/span 2/);
   });
 
   it('a new element without placement takes the cell CSS auto-placement gives it', async () => {
@@ -496,7 +412,6 @@ describe('patch: new children of a grid board', () => {
   it('moving an existing element to another cell: as edit reorder {cell}', async () => {
     const { file, g, kids } = scene();
     const markup = await toEditableMarkup(file, [g], { pageId: file.pageId });
-    const tagOf = (k: Uuid) => new RegExp(`<div data-id="${k}"[^>]*>`).exec(markup)![0];
     const place = (tag: string, row: number, column: number) => {
       const to = tag
         .replace(/grid-row-start: *\d+/, `grid-row-start: ${row}`)
@@ -504,8 +419,8 @@ describe('patch: new children of a grid board', () => {
       expect(to).not.toBe(tag);
       return to;
     };
-    const a = tagOf(kids[0]!);
-    const b = tagOf(kids[1]!);
+    const a = tagOf(markup, kids[0]!);
+    const b = tagOf(markup, kids[1]!);
     const plan = await planMarkupPatch({
       file,
       pageId: file.pageId,

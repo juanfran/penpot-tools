@@ -9,15 +9,11 @@ import type { ConverterContext } from '@penpot-tools/converter';
 import { extractTokens, tokensToCss } from '@penpot-tools/converter/tokens';
 import type { Page, Shape } from '@penpot-tools/converter/types';
 import { writeRenderer, type ReplicaFile } from '@penpot-tools/penpot-edit';
-import { approximateCaveats, imageIdsOf, inlineImages, layersUnder } from './approx-images.ts';
+import { approximateCaveats, imageIdsOf, inlineImages, shapesUnder } from './approx-images.ts';
 import { imageUrlFor } from './penpot-api.ts';
 import { canRenderWithPenpot } from './render/capabilities.ts';
-import {
-  isPenpotRenderError,
-  prewarmPenpotRenderer,
-  renderWithPenpot,
-} from './render/penpot-render.ts';
-import type { PlanShape, RenderRegion } from './render/plan.ts';
+import { prewarmPenpotRenderer, renderWithPenpot } from './render/penpot-render.ts';
+import { isPenpotRenderError, type PlanShape, type RenderRegion } from './render/plan.ts';
 import type { EngineContext } from './runtime.ts';
 import {
   DEFAULT_SCREENSHOT_MAX_HEIGHT,
@@ -52,7 +48,6 @@ export interface ShotRequest {
 
 export interface Shot {
   output: ScreenshotOutput;
-  approximate: boolean;
   /** One line: who rendered it, size, why approximate. */
   caption: string;
 }
@@ -62,10 +57,6 @@ export function prewarmRenderer(ctx: EngineContext): void {
   void canRenderWithPenpot(ctx.baseUrl, ctx.token)
     .then((cap) => (cap.ok ? prewarmPenpotRenderer(ctx.baseUrl, ctx.token) : false))
     .catch(() => false);
-}
-
-function pngSize(buf: Buffer): { width: number; height: number } {
-  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
 /** Penpot's canvas colour when a page has no background of its own. */
@@ -200,7 +191,7 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
           ...(req.region ? { region: req.region } : {}),
           ...(req.crop && !req.region ? { pageRegion: req.crop } : {}),
         });
-        const { width, height } = pngSize(r.png);
+        const { width, height } = r;
         const notes = [...(r.fitNote ? [r.fitNote] : []), ...r.warnings];
         const shrunk = r.scale < (req.scale ?? 1) - 1e-6;
         const output: ScreenshotOutput = {
@@ -209,7 +200,6 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
           height: Math.round(r.region?.height ?? height / r.scale),
           fullWidth: Math.round(r.content.width),
           fullHeight: Math.round(r.content.height),
-          trimmed: false,
           ...(r.region ? { region: r.region } : {}),
           scale: r.scale,
           pixelWidth: width,
@@ -225,7 +215,6 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
               maxHeight: maxH,
             });
         const shot: Shot = {
-          approximate: false,
           output,
           caption:
             `Rendered by Penpot (${r.renderer} renderer, ${r.timings.totalMs} ms)` +
@@ -253,7 +242,6 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
     ? ''
     : sliceHint(output, { shrunk: shrunk && output.scale < 1, maxWidth: maxW, maxHeight: maxH });
   return {
-    approximate: true,
     output,
     caption:
       `APPROXIMATE preview (penpot-tools converter, not Penpot's renderer; ${reason}) — do not treat it as proof` +
@@ -275,7 +263,7 @@ async function converterShot(
   if (!page) throw new Error(`page ${req.pageId} not found`);
   const tokens = extractTokens(page.objects);
   // the preview page has no token: it is served the images fetched with it
-  const drawn = layersUnder(page.objects, req.ids.length === 1 ? req.ids : undefined);
+  const drawn = shapesUnder(page.objects, req.ids.length === 1 ? req.ids : undefined);
   const images = await inlineImages(req.ctx.token, imageIdsOf(drawn));
   const cctx: ConverterContext = {
     resolveImageUrl: imageUrlFor,
@@ -311,9 +299,7 @@ export function shotContent(
   image?: { base64: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' },
 ): McpContentBlock[] {
   const o = shot.output;
-  const size = o.trimmed
-    ? `${o.width}×${o.height} px, trimmed from ${o.fullWidth}×${o.fullHeight}`
-    : `${o.pixelWidth}×${o.pixelHeight} px`;
+  const size = `${o.pixelWidth}×${o.pixelHeight} px`;
   return [
     { type: 'text', text: `${what}: ${shot.caption} (${size})` },
     { type: 'image', data: image?.base64 ?? o.base64, mimeType: image?.mimeType ?? 'image/png' },

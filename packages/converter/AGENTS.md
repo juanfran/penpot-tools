@@ -12,7 +12,6 @@ packages/converter/src/
   converter/
     index.ts                # convertPage(), convertShape(), convertPageShapes()
     decl.ts                 # `decl.<prop>(value)` — single source of truth for every CSS declaration the converter emits
-    render.ts               # renderShape() — adds data-penpot-* attrs
     page.ts                 # renderPage()
     types.ts                # ConverterContext, ConvertResult, FontInfo
     tokens.ts               # extractTokens(), tokensToCss(), tokenToCssVarName()
@@ -20,7 +19,7 @@ packages/converter/src/
 
     shape-code.ts           # shapeToCode()/pageToCode(): code export (CSS classes / Tailwind) for the MCP get_html + viewer
     code-export.ts          # applyExportPasses()/dedupeIcons(): design-system passes of the code export (see "Code export")
-    shapes/                 # dispatch.ts + frame/rect/circle/group/text/image/path/bool/svg-raw; vector-svg.ts (compact icons)
+    shapes/                 # dispatch.ts (renderShape(), data-name / data-penpot-* attrs) + frame/rect/circle/group/text/image/path/bool/svg-raw; vector-svg.ts (compact icons)
     visual/                 # base/fills/strokes/shadows/radius/blur/blend/position
     layout/                 # flex/grid/layout-item
 
@@ -39,7 +38,6 @@ packages/converter/src/
     utils.ts                # import.meta.glob loader for fixture JSON
     preview.mts             # opens a fixture in the browser (pnpm preview <name>)
     *.json                  # fixture: raw Penpot page
-    *.expected.html         # fixture: current expected HTML fragment (used by preview)
     __screenshots__/        # visual-regression baselines (committed)
 ```
 
@@ -47,7 +45,7 @@ packages/converter/src/
 
 All styling is emitted as inline `style=` attributes.
 
-- `decl.<prop>(value)` (in `decl.ts`) returns a single `prop: value;` string. **Every** CSS declaration the converter emits goes through this registry — visual / layout / shape modules build their composite output by calling it instead of writing template literals. Adding a new property means extending `decl` and using it from the relevant module; consumers (MCP, html-to-penpot's tailwind mapper, future codegen) introspect `decl` / `SUPPORTED_PROPS` to know what CSS the converter ever produces.
+- `decl.<prop>(value)` (in `decl.ts`) returns a single `prop: value;` string. **Every** CSS declaration the converter emits goes through this registry — visual / layout / shape modules build their composite output by calling it instead of writing template literals. Adding a new property means extending `decl` and using it from the relevant module.
 - `mergeStyles(...parts)` joins CSS declaration strings. It splits each part by `;`, merges multiple `box-shadow` values into one comma-separated declaration, and merges multiple `transform` values with spaces.
 - `px(value)` formats a number as `"120px"`.
 
@@ -56,13 +54,11 @@ All styling is emitted as inline `style=` attributes.
 | Flag                      | Meaning                                                                                                                                                                                                                   |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `_parentIsLayout`         | Parent is flex/grid; child emits `width/height: 100%` (or injected px via `_parentLayoutItemStyles`)                                                                                                                      |
-| `_parentLayoutItemStyles` | Layout-item / grid-cell styles merged onto the child directly (replaces the old wrapper div)                                                                                                                              |
+| `_parentLayoutItemStyles` | Layout-item / grid-cell styles merged onto the child directly                                                                                                                                                             |
 | `_parentIsLayoutAutoW/H`  | Child emits explicit `width/height: Npx` instead of 100% (auto sizing, absolute items)                                                                                                                                    |
 | `_forceRelative`          | Emit `position: relative` (grid children, export root)                                                                                                                                                                    |
 | `_isCanvasTopLevel`       | Direct child of root frame; use `translate()` for position                                                                                                                                                                |
-| `_isChildOfRoot`          | Enables `position: fixed` for `fixedScroll` shapes                                                                                                                                                                        |
 | `_offsetX/_offsetY`       | Parent's page-absolute position for computing relative top/left                                                                                                                                                           |
-| `_pageBackground`         | Background color for root frame                                                                                                                                                                                           |
 | `_fontCollector`          | Map populated by text renderers                                                                                                                                                                                           |
 | `tokens`                  | `Map<tokenName, cssColor>` for design token → CSS var substitution                                                                                                                                                        |
 | `format`                  | When `false`, skip `oxfmt` formatting (required in the browser)                                                                                                                                                           |
@@ -94,13 +90,7 @@ Read a shape's position and size through `shapeBox` (`utils/geometry.ts`), never
 
 Penpot stores flex children in Z-order (back-to-front). For `row` and `column` directions the array is reversed before rendering. For `row-reverse` and `column-reverse` the array is used as-is (Penpot already stores them in visual order), and the CSS `flex-direction` emitted is `row` / `column` (not `-reverse`).
 
-## Flex / grid child sizing pattern
-
-Layout-item / grid-cell styles (sizing, margin, `align-self`, `z-index`, `grid-row/column-start`, `layoutItemAbsolute`) are merged directly onto the child's own `data-id` div via `ctx._parentLayoutItemStyles`. No wrapper div is emitted.
-
-```html
-<div data-id="…" data-type="frame" style="width: 240px; height: 50px; display: flex; …">…</div>
-```
+## Flex / grid child sizing
 
 `resolvePositionOutput` reads `_parentLayoutItemStyles` and skips emitting its own `width: 100%` / `height: 100%` when the layout-item styles already declare `width:` / `height:`. For `layoutItemAbsolute` items, `layoutItemSizingStyle` is skipped entirely and the child emits its own explicit px via the `autoW`/`autoH` path.
 
@@ -136,8 +126,7 @@ Always `border-radius: 50%;` regardless of whether width equals height.
 
 1. Add an entry in `decl.ts` with a typed value parameter. Use `Length` / `Box4` for length-shaped domains; raw `string` for values whose shape is too open to enumerate (gradients, transforms, font-family).
 2. Use `decl.<newProp>(...)` from the relevant visual / layout / shape module instead of writing a template literal.
-3. Cover the new entry in `decl.test.ts`.
-4. `SUPPORTED_PROPS` updates automatically.
+3. Cover the entry in `decl.test.ts` when it formats its value (px, rounding, `Box4`); one that prints it as given is covered by its module's tests.
 
 ## Code export (`shape-code.ts`, `ctx.compact`)
 

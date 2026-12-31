@@ -10,16 +10,18 @@
  */
 import { randomUUID } from 'node:crypto';
 import {
+  PENPOT_TEXT_DEFAULTS,
   buildTextContent,
   normalizeParagraphs,
+  parseFontWeight,
   penpotFontCatalog,
   resolveFont,
   type FontCatalog,
+  type ResolvedFont,
   type TextModel,
   type TextParagraphModel,
   type TextStyle,
 } from '@penpot-tools/penpot-text';
-import { applyTypographyToContent } from '@penpot-tools/html-to-penpot';
 import {
   parseColor,
   parseNumber,
@@ -125,9 +127,7 @@ export function readTextParagraphs(el: MElement, inherited: DeclMap = new Map())
     ...textDecls(parseStyle(el.attrs.get('style')), INHERITED_TEXT_PROPS),
   ]);
   const paras: TextParaM[] = [];
-  const hasBlocks = el.children.some(
-    (c) => c.type === 'element' && PARA_TAGS.has(c.tag) && !isInlineTag(c.tag),
-  );
+  const hasBlocks = el.children.some((c) => c.type === 'element' && PARA_TAGS.has(c.tag));
   if (!hasBlocks) {
     paras.push(...inlineParagraphs(el.children, base));
     return paras;
@@ -139,7 +139,7 @@ export function readTextParagraphs(el: MElement, inherited: DeclMap = new Map())
     loose = [];
   };
   for (const c of el.children) {
-    if (c.type === 'element' && PARA_TAGS.has(c.tag) && !isInlineTag(c.tag)) {
+    if (c.type === 'element' && PARA_TAGS.has(c.tag)) {
       flush();
       const pd = new Map([...base, ...textDecls(parseStyle(c.attrs.get('style')))]);
       paras.push(...inlineParagraphs(c.children, pd));
@@ -189,8 +189,7 @@ export function droppedRunStyles(el: MElement): string[] {
     for (const n of list) {
       if (n.type !== 'element') continue;
       const tag = n.tag.toLowerCase();
-      const where =
-        top && PARA_TAGS.has(tag) && !isInlineTag(tag) ? 'a paragraph' : 'an inline span';
+      const where = top && PARA_TAGS.has(tag) ? 'a paragraph' : 'an inline span';
       const style = parseStyle(n.attrs.get('style'));
       const bg = ['background', 'background-color', 'background-image'].find((p) => {
         const v = style.get(p);
@@ -252,20 +251,11 @@ export function textsEqual(a: TextParaM[], b: TextParaM[]): boolean {
     if (!declsEqual(pa.decls, pb.decls, PARAGRAPH_PROPS)) return false;
     const la = collapseParagraph(pa.leaves).filter((l) => l.text !== '');
     const lb = collapseParagraph(pb.leaves).filter((l) => l.text !== '');
-    if (la.length !== lb.length) {
-      // Same visible text and styles split differently (adjacent runs) is equal.
-      return mergeRuns(la) === mergeRuns(lb);
-    }
+    if (la.length !== lb.length) return false;
     return la.every(
       (l, j) => l.text === lb[j]!.text && declsEqual(l.decls, lb[j]!.decls, LEAF_PROPS),
     );
   });
-}
-
-function mergeRuns(leaves: TextLeafM[]): string {
-  return leaves
-    .map((l) => `${[...LEAF_PROPS].map((p) => l.decls.get(p) ?? '').join('|')}::${l.text}`)
-    .join('§');
 }
 
 // ---------------------------------------------------------------------------
@@ -288,9 +278,6 @@ export interface TextMapContext {
   normalLineHeights?: Array<{ para: Rec; explicit: boolean }>;
 }
 
-/** Penpot's default line height: the placeholder of a `normal` paragraph until it is measured. */
-export const PENPOT_DEFAULT_LINE_HEIGHT = 1.2;
-
 function px(v: string, ctx: TextMapContext, prop: string, fontSize?: number): number | null {
   const r = resolveVars(v, ctx);
   const n = parsePx(r);
@@ -299,14 +286,6 @@ function px(v: string, ctx: TextMapContext, prop: string, fontSize?: number): nu
   if (em && fontSize) return parseFloat(em[1]!) * fontSize;
   ctx.errors.push(`${ctx.label}: ${prop} "${v}" must be px`);
   return null;
-}
-
-function weightOf(v: string): string {
-  const s = v.trim().toLowerCase();
-  if (s === 'bold' || s === 'bolder') return '700';
-  if (s === 'normal') return '400';
-  if (s === 'lighter') return '300';
-  return String(parseNumber(s) ?? 400);
 }
 
 function lineHeightOf(v: string, fontSize: number, ctx: TextMapContext): number | 'normal' | null {
@@ -337,6 +316,12 @@ function colorFill(v: string, ctx: TextMapContext): Rec | null {
   return { fillColor: c.hex, fillOpacity: round(c.alpha) };
 }
 
+const decorationOf = (v: string) =>
+  /underline/.test(v) ? 'underline' : /line-through/.test(v) ? 'line-through' : 'none';
+
+const transformOf = (v: string) =>
+  v === 'uppercase' || v === 'lowercase' || v === 'capitalize' ? v : 'none';
+
 /** Neutral text style for a new text (penpot-text resolves fonts). */
 export function declsToTextStyle(decls: DeclMap, ctx: TextMapContext): TextStyle {
   const s: TextStyle = {};
@@ -349,7 +334,7 @@ export function declsToTextStyle(decls: DeclMap, ctx: TextMapContext): TextStyle
   const ff = decls.get('font-family');
   if (ff !== undefined) s.fontFamily = fontFamilyOf(ff, ctx);
   const fw = decls.get('font-weight');
-  if (fw !== undefined) s.fontWeight = weightOf(resolveVars(fw, ctx));
+  if (fw !== undefined) s.fontWeight = String(parseFontWeight(resolveVars(fw, ctx)));
   const fst = decls.get('font-style');
   if (fst !== undefined) s.fontStyle = /italic|oblique/.test(fst) ? 'italic' : 'normal';
   const lh = decls.get('line-height');
@@ -364,17 +349,9 @@ export function declsToTextStyle(decls: DeclMap, ctx: TextMapContext): TextStyle
     if (n !== null) s.letterSpacing = n;
   }
   const td = decls.get('text-decoration');
-  if (td !== undefined)
-    s.textDecoration = /underline/.test(td)
-      ? 'underline'
-      : /line-through/.test(td)
-        ? 'line-through'
-        : 'none';
+  if (td !== undefined) s.textDecoration = decorationOf(td);
   const tt = decls.get('text-transform');
-  if (tt !== undefined)
-    s.textTransform = (
-      ['uppercase', 'lowercase', 'capitalize'].includes(tt) ? tt : 'none'
-    ) as TextStyle['textTransform'];
+  if (tt !== undefined) s.textTransform = transformOf(tt);
   const c = decls.get('color');
   if (c !== undefined) {
     const f = colorFill(c, ctx);
@@ -650,7 +627,7 @@ function applyParagraphProp(
     const v = value === undefined ? 'normal' : lineHeightOf(value, size, ctx);
     if (v === null) return;
     // `normal` (written, or the declaration removed): measured by the planner.
-    const n = v === 'normal' ? PENPOT_DEFAULT_LINE_HEIGHT : v;
+    const n = v === 'normal' ? PENPOT_TEXT_DEFAULTS.lineHeight : v;
     if (v === 'normal') ctx.normalLineHeights?.push({ para, explicit: value !== undefined });
     para['lineHeight'] = String(n);
     for (const leaf of (para.children ?? []) as Node[])
@@ -706,18 +683,10 @@ function applyLeafProp(
       return;
     }
     case 'text-decoration':
-      leaf['textDecoration'] =
-        value === undefined
-          ? 'none'
-          : /underline/.test(value)
-            ? 'underline'
-            : /line-through/.test(value)
-              ? 'line-through'
-              : 'none';
+      leaf['textDecoration'] = value === undefined ? 'none' : decorationOf(value);
       return;
     case 'text-transform':
-      leaf['textTransform'] =
-        value && ['uppercase', 'lowercase', 'capitalize'].includes(value) ? value : 'none';
+      leaf['textTransform'] = value ? transformOf(value) : 'none';
       detachTypography(leaf, ctx, prop);
       return;
     case 'color': {
@@ -736,9 +705,9 @@ function applyLeafProp(
           : String(leaf['fontFamily'] ?? 'sourcesanspro');
       const weight =
         prop === 'font-weight'
-          ? weightOf(value ?? '400')
+          ? String(parseFontWeight(value ?? '400'))
           : all.get('font-weight')
-            ? weightOf(all.get('font-weight')!)
+            ? String(parseFontWeight(all.get('font-weight')!))
             : String(leaf['fontWeight'] ?? '400');
       const style =
         prop === 'font-style'
@@ -770,27 +739,12 @@ function applyLeafProp(
   return undefined;
 }
 
-function setFont(
-  leaf: Node,
-  r: {
-    fontId: string;
-    fontFamily: string;
-    fontVariantId: string;
-    fontWeight: string;
-    fontStyle: string;
-  },
-): void {
+function setFont(leaf: Node, r: ResolvedFont): void {
   leaf['fontId'] = r.fontId;
   leaf['fontFamily'] = r.fontFamily;
   leaf['fontVariantId'] = r.fontVariantId;
   leaf['fontWeight'] = r.fontWeight;
   leaf['fontStyle'] = r.fontStyle;
-}
-
-/** Apply a library typography to every leaf. */
-/** Penpot `apply-typography` on a text content (shared with the importer). */
-export function applyTypography(content: Rec, typo: Rec, fileId: string): Rec {
-  return applyTypographyToContent(content, typo, fileId);
 }
 
 export function removeTypography(content: Rec): Rec {

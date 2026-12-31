@@ -7,7 +7,7 @@
  * caller must delete the file with `deleteFixtureFile` afterwards.
  */
 import { randomUUID } from 'node:crypto';
-import { deflateSync } from 'node:zlib';
+import { crc32, deflateSync } from 'node:zlib';
 import { rawSave } from '../../../../packages/penpot-edit/src/testing/raw-save.ts';
 
 const ROOT = '00000000-0000-0000-0000-000000000000';
@@ -48,22 +48,12 @@ export interface FixtureFile {
 
 /** A solid-colour RGB PNG, built by hand (no image dependency). */
 export function solidPng(width: number, height: number, rgb: [number, number, number]): Buffer {
-  const crcTable = Array.from({ length: 256 }, (_, n) => {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    return c >>> 0;
-  });
-  const crc = (buf: Buffer) => {
-    let c = 0xffffffff;
-    for (const b of buf) c = crcTable[(c ^ b) & 0xff]! ^ (c >>> 8);
-    return (c ^ 0xffffffff) >>> 0;
-  };
   const chunk = (type: string, data: Buffer) => {
     const len = Buffer.alloc(4);
     len.writeUInt32BE(data.length);
     const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
     const sum = Buffer.alloc(4);
-    sum.writeUInt32BE(crc(body));
+    sum.writeUInt32BE(crc32(body));
     return Buffer.concat([len, body, sum]);
   };
   const ihdr = Buffer.alloc(13);
@@ -224,120 +214,72 @@ export async function createFixtureFile(
   const image = { id: imageId, x: 400, y: 100, width: 60, height: 40 };
   const media = await uploadPng(baseUrl, token, fileId, solidPng(8, 8, [255, 0, 255]));
 
-  const base = { strokes: [], proportionLock: false };
+  const add = (id: string, parent: string, obj: Record<string, unknown>) => ({
+    type: 'add-obj',
+    id,
+    pageId,
+    parentId: parent,
+    frameId: parent,
+    obj: { id, parentId: parent, frameId: parent, strokes: [], proportionLock: false, ...obj },
+  });
   const changes = [
-    {
-      type: 'add-obj',
-      id: boardId,
-      pageId,
-      parentId: ROOT,
-      frameId: ROOT,
-      obj: {
-        id: boardId,
-        name: 'Render probe',
-        type: 'frame',
-        parentId: ROOT,
-        frameId: ROOT,
-        ...geometry(board.x, board.y, board.width, board.height),
-        fills: [{ fillColor: '#FFFFFF', fillOpacity: 1 }],
-        ...base,
-        shapes: [rectId, textId, imageId],
-      },
-    },
-    {
-      type: 'add-obj',
-      id: rectId,
-      pageId,
-      parentId: boardId,
-      frameId: boardId,
-      obj: {
-        id: rectId,
-        name: 'Rotated',
-        type: 'rect',
-        parentId: boardId,
-        frameId: boardId,
-        ...geometry(rect.x, rect.y, rect.width, rect.height, rect.rotation),
-        fills: [{ fillColor: '#FF0000', fillOpacity: 1 }],
-        ...base,
-      },
-    },
-    {
-      type: 'add-obj',
-      id: textId,
-      pageId,
-      parentId: boardId,
-      frameId: boardId,
-      obj: {
-        id: textId,
-        name: 'Hello',
-        type: 'text',
-        parentId: boardId,
-        frameId: boardId,
-        ...geometry(text.x, text.y, text.width, text.height),
-        growType: 'fixed',
-        content: textContent('Hello', text.family, 'gfont-pacifico', 48, '#0000FF'),
-        fills: [],
-        ...base,
-      },
-    },
-    {
-      type: 'add-obj',
-      id: sideId,
-      pageId,
-      parentId: ROOT,
-      frameId: ROOT,
-      obj: {
-        id: sideId,
-        name: 'Side',
-        type: 'frame',
-        parentId: ROOT,
-        frameId: ROOT,
-        ...geometry(side.x, side.y, side.width, side.height),
-        fills: [{ fillColor: '#00AA00', fillOpacity: 1 }],
-        shadow: [
-          {
-            id: randomUUID(),
-            style: 'drop-shadow',
-            offsetX: side.shadow,
-            offsetY: side.shadow,
-            blur: 0,
-            spread: 0,
-            hidden: false,
-            color: { color: '#000000', opacity: 1 },
+    add(boardId, ROOT, {
+      name: 'Render probe',
+      type: 'frame',
+      ...geometry(board.x, board.y, board.width, board.height),
+      fills: [{ fillColor: '#FFFFFF', fillOpacity: 1 }],
+      shapes: [rectId, textId, imageId],
+    }),
+    add(rectId, boardId, {
+      name: 'Rotated',
+      type: 'rect',
+      ...geometry(rect.x, rect.y, rect.width, rect.height, rect.rotation),
+      fills: [{ fillColor: '#FF0000', fillOpacity: 1 }],
+    }),
+    add(textId, boardId, {
+      name: 'Hello',
+      type: 'text',
+      ...geometry(text.x, text.y, text.width, text.height),
+      growType: 'fixed',
+      content: textContent('Hello', text.family, 'gfont-pacifico', 48, '#0000FF'),
+      fills: [],
+    }),
+    add(sideId, ROOT, {
+      name: 'Side',
+      type: 'frame',
+      ...geometry(side.x, side.y, side.width, side.height),
+      fills: [{ fillColor: '#00AA00', fillOpacity: 1 }],
+      shadow: [
+        {
+          id: randomUUID(),
+          style: 'drop-shadow',
+          offsetX: side.shadow,
+          offsetY: side.shadow,
+          blur: 0,
+          spread: 0,
+          hidden: false,
+          color: { color: '#000000', opacity: 1 },
+        },
+      ],
+      shapes: [],
+    }),
+    add(imageId, boardId, {
+      name: 'Image',
+      type: 'rect',
+      ...geometry(image.x, image.y, image.width, image.height),
+      fills: [
+        {
+          fillOpacity: 1,
+          fillImage: {
+            id: media.id,
+            width: media.width,
+            height: media.height,
+            mtype: media.mtype,
+            keepAspectRatio: false,
           },
-        ],
-        ...base,
-        shapes: [],
-      },
-    },
-    {
-      type: 'add-obj',
-      id: imageId,
-      pageId,
-      parentId: boardId,
-      frameId: boardId,
-      obj: {
-        id: imageId,
-        name: 'Image',
-        type: 'rect',
-        parentId: boardId,
-        frameId: boardId,
-        ...geometry(image.x, image.y, image.width, image.height),
-        fills: [
-          {
-            fillOpacity: 1,
-            fillImage: {
-              id: media.id,
-              width: media.width,
-              height: media.height,
-              mtype: media.mtype,
-              keepAspectRatio: false,
-            },
-          },
-        ],
-        ...base,
-      },
-    },
+        },
+      ],
+    }),
   ];
   await rawSave((method, body) => rpc<{ rejected?: unknown }>(baseUrl, token, method, body), {
     id: fileId,

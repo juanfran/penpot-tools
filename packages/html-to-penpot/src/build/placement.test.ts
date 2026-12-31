@@ -7,7 +7,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 
 describe('placeFreeSpot', () => {
   it('puts the first board at the origin of an empty page', () => {
-    expect(placeFreeSpot({ [ROOT]: { id: ROOT, type: 'frame', shapes: [] } }, 100, 100)).toEqual({
+    expect(placeFreeSpot({ [ROOT]: { id: ROOT, type: 'frame', shapes: [] } })).toEqual({
       x: 0,
       y: 0,
     });
@@ -32,14 +32,11 @@ describe('placeFreeSpot', () => {
       // A child of a board does not count (its parent does).
       [id(3)]: { id: id(3), parentId: id(1), selrect: { x: 5000, y: 0, width: 10, height: 10 } },
     };
-    expect(placeFreeSpot(objects, 300, 300)).toEqual({ x: 620, y: -10 });
+    expect(placeFreeSpot(objects)).toEqual({ x: 620, y: -10 });
   });
 
-  it('works from a plain list without a root entry', () => {
-    expect(
-      placeFreeSpot([{ id: id(1), parentId: ROOT, x: 0, y: 0, width: 10, height: 10 }], 5, 5, {
-        gap: 20,
-      }),
-    ).toEqual({ x: 30, y: 0 });
+  it('works from objects without a root entry', () => {
+    const only = { id: id(1), parentId: ROOT, x: 0, y: 0, width: 10, height: 10 };
+    expect(placeFreeSpot({ [id(1)]: only }, { gap: 20 })).toEqual({ x: 30, y: 0 });
   });
 });

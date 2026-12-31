@@ -13,13 +13,15 @@ const converter = fileURLToPath(new URL('../../packages/converter/src/', import.
 const src = fileURLToPath(new URL('./src/', import.meta.url));
 
 const config = defineConfig({
+  // oxfmt imports these plugins only when an option asks for them; they are not installed.
+  build: { rolldownOptions: { external: [/^(@prettier\/|(@[\w-]+\/)?prettier-)plugin-/] } },
   resolve: {
     tsconfigPaths: true,
     // Vitest's own Vite does not read tsconfig paths (the app's plugins did): the same map
     ...(process.env['VITEST']
       ? {
           alias: [
-            { find: /^[#@]\/(.*)$/, replacement: `${src}$1` },
+            { find: /^#\/(.*)$/, replacement: `${src}$1` },
             { find: /^@penpot-tools\/penpot-types$/, replacement: `${converter}penpot.types.ts` },
             {
               find: /^@penpot-tools\/converter$/,

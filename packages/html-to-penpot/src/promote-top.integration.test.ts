@@ -1,14 +1,6 @@
 /**
- * Property-card session regression: an outer wrapper with bg/radius/shadow
- * holding several absolutely-positioned children should land in Penpot as a
- * SINGLE board carrying the wrapper's chrome — not a synthetic white frame
- * around it that swallowed the user's design intent.
- *
- * Pre-fix the converter always emitted a synthetic "New design" frame around
- * the user's tree, hardcoding white fill and stripping the wrapper's
- * background/radius/shadow. The user's screenshot showed a flat white card
- * because their cream wrapper sat invisibly inside the synthetic frame after
- * Penpot's reg-objects collapsed the synthetic to fit children-only bounds.
+ * A single top-level container is the board itself, with its own fill,
+ * radius and shadow; only several top-level elements get a synthetic board.
  */
 import { describe, expect, it } from 'vitest';
 import type { Uuid } from '@penpot-tools/converter/types';
@@ -17,27 +9,20 @@ import { htmlToChanges } from './index';
 const PAGE_ID = '00000000-0000-0000-0000-000000000001' as Uuid;
 const PAGE_ROOT_ID = '00000000-0000-0000-0000-000000000000';
 
-interface AnyShape {
-  id: string;
-  name?: string;
-  type?: string;
-  parentId?: string;
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
-  fills?: Array<{ fillColor?: string; fillOpacity?: number }>;
+type Obj = Record<string, unknown> & {
+  x: number;
+  y: number;
   shadow?: unknown[];
-  r1?: number;
-  r2?: number;
-  r3?: number;
-  r4?: number;
-}
+};
 
-function shapesFromBundle(changes: Array<unknown>): AnyShape[] {
-  return changes
-    .filter((c) => (c as { type: string }).type === 'add-obj')
-    .map((c) => (c as unknown as { obj: AnyShape }).obj);
+async function build(html: string, rootName?: string) {
+  const built = await htmlToChanges(html, { pageId: PAGE_ID, rootName });
+  const shapes = built.shapes as unknown as Obj[];
+  return {
+    ...built,
+    tops: shapes.filter((s) => s['parentId'] === PAGE_ROOT_ID),
+    byName: (name: string) => shapes.find((s) => s['name'] === name)!,
+  };
 }
 
 const CARD_HTML = `<div data-name="property-card" style="position:relative; width:560px; height:720px; background:#FAF7F2; border-radius:18px; box-shadow:0 24px 48px rgba(26,26,26,0.12); box-sizing:border-box;">
@@ -58,63 +43,54 @@ const CARD_HTML = `<div data-name="property-card" style="position:relative; widt
 
 describe('integration — property-card root promotion', () => {
   it('promotes the single top-level container to the board', async () => {
-    const { changes, rootShapeId, rootShapeName } = await htmlToChanges(CARD_HTML, {
-      pageId: PAGE_ID,
-    });
-    const shapes = shapesFromBundle(changes);
+    const { tops, rootShapeId, rootShapeName } = await build(CARD_HTML);
 
     // Exactly one shape with parentId = page root: the user's wrapper. No
     // synthetic frame in front of it.
-    const tops = shapes.filter((s) => s.parentId === PAGE_ROOT_ID);
     expect(tops).toHaveLength(1);
-    expect(tops[0]!.name).toBe('property-card');
-    expect(tops[0]!.id).toBe(rootShapeId);
+    expect(tops[0]!['name']).toBe('property-card');
+    expect(tops[0]!['id']).toBe(rootShapeId);
     expect(rootShapeName).toBe('property-card');
   }, 20_000);
 
   it('preserves the wrapper background, radius, shadow, and dimensions', async () => {
-    const { changes } = await htmlToChanges(CARD_HTML, { pageId: PAGE_ID });
-    const wrapper = shapesFromBundle(changes).find((s) => s.name === 'property-card')!;
+    const { byName } = await build(CARD_HTML);
+    const wrapper = byName('property-card');
 
-    expect(wrapper.type).toBe('frame');
-    expect(wrapper.width).toBe(560);
-    expect(wrapper.height).toBe(720);
-    expect(wrapper.fills).toEqual(
+    expect(wrapper['type']).toBe('frame');
+    expect(wrapper['width']).toBe(560);
+    expect(wrapper['height']).toBe(720);
+    expect(wrapper['fills']).toEqual(
       expect.arrayContaining([expect.objectContaining({ fillColor: '#faf7f2' })]),
     );
-    expect(wrapper.r1).toBe(18);
+    expect(wrapper['r1']).toBe(18);
     expect(wrapper.shadow).toBeDefined();
     expect(wrapper.shadow!.length).toBeGreaterThanOrEqual(1);
   }, 20_000);
 
   it('keeps absolute children at their authored x/y inside the wrapper', async () => {
-    const { changes } = await htmlToChanges(CARD_HTML, { pageId: PAGE_ID });
-    const shapes = shapesFromBundle(changes);
-    const wrapper = shapes.find((s) => s.name === 'property-card')!;
-    const hero = shapes.find((s) => s.name === 'hero-image')!;
-    const pill = shapes.find((s) => s.name === 'address-pill')!;
-    const cta = shapes.find((s) => s.name === 'cta')!;
+    const { byName } = await build(CARD_HTML);
+    const wrapper = byName('property-card');
+    const hero = byName('hero-image');
+    const pill = byName('address-pill');
+    const cta = byName('cta');
 
     // Children are page-absolute; subtract wrapper origin to recover the
     // per-card-edge offset the LLM authored (40px breathing room).
-    expect(hero.x! - wrapper.x!).toBe(40);
-    expect(hero.y! - wrapper.y!).toBe(40);
-    expect(pill.x! - wrapper.x!).toBe(300);
-    expect(pill.y! - wrapper.y!).toBe(24);
-    expect(cta.x! - wrapper.x!).toBe(344);
-    expect(cta.y! - wrapper.y!).toBe(628);
+    expect(hero.x - wrapper.x).toBe(40);
+    expect(hero.y - wrapper.y).toBe(40);
+    expect(pill.x - wrapper.x).toBe(300);
+    expect(pill.y - wrapper.y).toBe(24);
+    expect(cta.x - wrapper.x).toBe(344);
+    expect(cta.y - wrapper.y).toBe(628);
   }, 20_000);
 
   it('uses caller-provided rootName as the board layer name', async () => {
     // Explicit `rootName` (the MCP `name` parameter) overrides the top
     // element's `data-name` — the LLM sometimes wants a board named
     // independently from the layer authored in HTML.
-    const { changes, rootShapeName } = await htmlToChanges(CARD_HTML, {
-      pageId: PAGE_ID,
-      rootName: 'Property listing — Orchard',
-    });
-    const wrapper = shapesFromBundle(changes).find((s) => s.parentId === PAGE_ROOT_ID)!;
-    expect(wrapper.name).toBe('Property listing — Orchard');
+    const { tops, rootShapeName } = await build(CARD_HTML, 'Property listing — Orchard');
+    expect(tops[0]!['name']).toBe('Property listing — Orchard');
     expect(rootShapeName).toBe('Property listing — Orchard');
   }, 20_000);
 
@@ -123,19 +99,14 @@ describe('integration — property-card root promotion', () => {
     // needed so they share a parent on the page.
     const html = `<div data-name="A" style="width:100px; height:100px; background:#000;"></div>
                   <div data-name="B" style="width:100px; height:100px; background:#0F0; margin-left:120px;"></div>`;
-    const { changes, rootShapeName } = await htmlToChanges(html, {
-      pageId: PAGE_ID,
-      rootName: 'Pair',
-    });
-    const shapes = shapesFromBundle(changes);
-    const tops = shapes.filter((s) => s.parentId === PAGE_ROOT_ID);
+    const { tops, byName, rootShapeName } = await build(html, 'Pair');
     expect(tops).toHaveLength(1);
-    expect(tops[0]!.name).toBe('Pair');
+    expect(tops[0]!['name']).toBe('Pair');
     expect(rootShapeName).toBe('Pair');
     // The synthetic board contains the two siblings.
-    const a = shapes.find((s) => s.name === 'A')!;
-    const b = shapes.find((s) => s.name === 'B')!;
-    expect(a.parentId).toBe(tops[0]!.id);
-    expect(b.parentId).toBe(tops[0]!.id);
+    const a = byName('A');
+    const b = byName('B');
+    expect(a['parentId']).toBe(tops[0]!['id']);
+    expect(b['parentId']).toBe(tops[0]!['id']);
   }, 20_000);
 });

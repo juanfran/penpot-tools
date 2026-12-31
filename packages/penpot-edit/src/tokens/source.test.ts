@@ -16,30 +16,13 @@ import { planTokens, type TokenOp } from './ops.ts';
 import { resolveTokens } from './resolve.ts';
 import { effectiveStatus } from './status.ts';
 import { effectiveTokensLib, rememberTokenSource, tokenSourceProblem } from './source.ts';
-import { withTokens } from './testing.ts';
+import { DARK, LIGHT, OWN, tokenSourceKit, withTokens } from './testing.ts';
 import { withTokenResync } from './resync.ts';
 
-const LIGHT = '#ffffff';
-const DARK = '#111111';
-const OWN = '#7b2222';
-
 function kit() {
-  const lib = makeFile();
-  lib.name = 'Brand DS';
-  const libIds = withTokens(
-    lib,
-    { light: { bg: ['color', LIGHT] }, dark: { bg: ['color', DARK] } },
-    { themes: { 'Mode/Light': ['light'], 'Mode/Dark': ['dark'] }, activeThemes: ['Mode/Light'] },
-  );
-  const file = makeFile();
-  file.name = 'App';
-  const ownIds = withTokens(file, { local: { bg: ['color', OWN] } }, { activeSets: ['local'] });
-  const r = rect({ name: 'Card', fills: [{ fillColor: OWN, fillOpacity: 1 }] });
-  (r as unknown as Record<string, unknown>)['appliedTokens'] = { fill: 'bg' };
-  seed(file, file.pageId, [r]);
-  rememberTokenSource(file, lib);
-  const linked = [{ id: lib.id, name: lib.name }];
-  return { lib, file, libIds, ownIds, rectId: r.id, linked };
+  const k = tokenSourceKit();
+  rememberTokenSource(k.file, k.lib);
+  return { ...k, linked: [{ id: k.lib.id, name: k.lib.name }] };
 }
 
 const data = (f: ReplicaFile) => f.data as unknown as Record<string, unknown>;

@@ -23,6 +23,7 @@ export {
   normalizeTokenValue,
   parseFontWeightToken,
   splitFontFamily,
+  PX_TYPES,
   TokenResolveError,
   type ResolvedToken,
   type ResolvedValue,
@@ -95,6 +96,7 @@ export {
   type ThemeRef,
 } from './ops.ts';
 export {
+  isMultiSet,
   readDtcg,
   type DtcgDocument,
   type DtcgReadOptions,

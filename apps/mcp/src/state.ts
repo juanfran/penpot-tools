@@ -1,6 +1,7 @@
 import { readFileSync, statSync, type Stats } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import {
+  DEFAULT_PENPOT_URL,
   getStateFilePath,
   type PenpotSelection as McpSelection,
   type PenpotState,
@@ -258,10 +259,13 @@ export async function requireWriteToken(fileId?: string): Promise<string> {
   return token;
 }
 
-/** Penpot base URL: `PENPOT_BASE_URL`, else the saved login, else design.penpot.app. */
-export function getStateBaseUrl(): string {
-  const base =
-    process.env['PENPOT_BASE_URL'] ?? readStateSync().baseUrl ?? 'https://design.penpot.app';
+/**
+ * Penpot instance to talk to: `PENPOT_BASE_URL`, else the saved login's,
+ * else design.penpot.app. Read on every call so a new login takes effect
+ * without restarting the MCP.
+ */
+export function getPenpotBase(): string {
+  const base = process.env['PENPOT_BASE_URL'] ?? readStateSync().baseUrl ?? DEFAULT_PENPOT_URL;
   return base.replace(/\/+$/, '');
 }
 
@@ -278,7 +282,7 @@ async function getJson(
   path: string,
   opts: ProbeOptions,
 ): Promise<{ status: number; body: unknown } | { error: string }> {
-  const base = (opts.baseUrl ?? getStateBaseUrl()).replace(/\/+$/, '');
+  const base = (opts.baseUrl ?? getPenpotBase()).replace(/\/+$/, '');
   const fetchFn = opts.fetch ?? globalThis.fetch;
   try {
     const res = await fetchFn(`${base}${path}`, {
@@ -370,7 +374,7 @@ export async function getTokenInfo(
 ): Promise<TokenInfo | null> {
   const resolved = await resolveToken();
   if (!resolved) return null;
-  const baseUrl = (opts.baseUrl ?? getStateBaseUrl()).replace(/\/+$/, '');
+  const baseUrl = (opts.baseUrl ?? getPenpotBase()).replace(/\/+$/, '');
   const info: TokenInfo = {
     source: resolved.source,
     baseUrl,
@@ -558,7 +562,7 @@ export async function connectedAs(): Promise<string> {
   const info = await getTokenInfo().catch(() => null);
   const p = info?.profile;
   const who = [p?.fullname && `"${p.fullname}"`, p?.email && `<${p.email}>`].filter(Boolean);
-  return `${who.length ? `${who.join(' ')} on ` : ''}${info?.baseUrl ?? getStateBaseUrl()}`;
+  return `${who.length ? `${who.join(' ')} on ` : ''}${info?.baseUrl ?? getPenpotBase()}`;
 }
 
 /** Remember what an error answer revealed about the token, so later calls fail fast. */
@@ -572,18 +576,4 @@ export function noteTokenAnswer(token: string, status: number, body: unknown): v
 export function _resetTokenCaches(): void {
   detectedKinds.clear();
   editPermCache.clear();
-}
-
-// ---------------------------------------------------------------------------
-// Selection
-// ---------------------------------------------------------------------------
-
-export async function requireSelection(): Promise<McpSelection> {
-  const state = await readState();
-  if (!state.selection) {
-    throw new Error(
-      'No active selection: nothing is open in the penpot-tools viewer. Pass fileId/pageId (list_files lists the files).',
-    );
-  }
-  return state.selection;
 }
