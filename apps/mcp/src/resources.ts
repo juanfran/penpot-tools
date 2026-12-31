@@ -168,10 +168,10 @@ not show, or when a refusal names it.
 | Intent | Do |
 | --- | --- |
 | New screen or component | \`write_markup\` import: plain HTML |
-| Change text, colour, size… of layers | \`edit\` with \`set\`, by selector or id (\`find\` gives ids; no need to read their markup) |
+| Change text, colour, size… (\`set\`), move, duplicate, delete, group | \`edit\`, by selector or id (\`find\` gives ids; no markup needed) |
 | Add, remove, reorder inside a board | \`get_html({shapeId, editable:true})\` → \`write_markup\` patch |
-| Move, duplicate, delete, rename, group | \`edit\` |
 | A colour or word everywhere | \`edit\` \`replace-color\` {from, to} / \`replace-text\` {find, replace}; \`allPages:true\` = the whole file |
+| Drawn layers into copies | \`components\` \`replace\` {selector, component} |
 | Screens made of components | \`data-component\` in markup; \`list_assets({kind:'components', query})\` finds them |
 | Tokens | \`tokens\`; in markup \`var(--color-brand, #0af)\` (dots of the name → dashes) |
 | Check | \`screenshot:true\` on the write; \`lint\`; \`get_screenshot\` |
@@ -199,7 +199,7 @@ Inline styles or a \`<style>\` block; no Tailwind, scripts or external CSS. On t
 <div data-main="Icon / Save" style="display:flex;width:24px;height:24px"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M4 4h16v16H4z" fill="var(--color-brand, #0af)"/></svg></div>
 <div data-variants="Button" style="display:flex;gap:16px;padding:16px">
   <div data-main data-variant="Type=Primary, Size=Large" style="display:flex;padding:12px 24px;background:var(--color-brand, #0af)"><span data-name="Label">Save</span></div>
-  <div data-main data-variant="Type=Secondary, Size=Large" style="display:flex;padding:12px 24px;border:1px solid #0af"><span data-name="Label">Save</span></div>
+  <div data-main data-variant="Type=Ghost, Size=Large" style="display:flex;padding:12px 24px"><span data-name="Label">Save</span></div>
 </div>
 <div data-name="Card" style="width:320px;padding:24px;display:flex;flex-direction:column;gap:12px">
   <h2 data-name="Title" data-typography="Title / M">Coffee</h2>
@@ -224,7 +224,7 @@ Send the first line of what you read (\`<!-- penpot … -->\`) and only the elem
 
 ## Every write
 
-\`undo({writeId})\` reverts it. Read its warnings. A refused one (\`isError\`) wrote nothing and says what to fix. Layer ids are shown as their last 8 characters.
+\`undo({writeId})\` reverts it. Read its warnings. A refused one (\`isError\`) wrote nothing and says what to fix.
 
 ## Topics, only if needed (\`guide({topic})\`)
 
@@ -511,7 +511,7 @@ Find one: \`list_assets({kind:'components', query:'button'})\`. Make them, and t
 Existing layers, \`components({ops})\` (fields: \`penpot://ops/components\`; \`id\` = a copy, \`component\` = name or id):
 
 - create {ids, name} · combine-as-variants {ids, name, properties} · add-variant {component} · set-variant-property {component, property, value} · rename / delete {component}
-- instantiate {component, variant, parent, index} · override {id, layer, text | props} · switch-variant {id, property, value} · swap {id, component} · reset / detach {id}
+- instantiate {component, variant, parent, index} · override {id, layer, text | props} · switch-variant {id, property, value} · swap {id, component} · replace {ids | selector, component, variant, keepSize}: drawn layers become copies in place, with their words · reset / detach {id}
 - update-main {id}: the copy's changes go to its main.
 `;
 
@@ -622,6 +622,7 @@ Placement: \`penpot://guide/layout\`.
 | reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
 | update-main | \`id\` (copy root): its values go into its main and its overrides are cleared; the main's other copies follow (Penpot's "Update main component"). A library's main (the copy's component is a linked library's): send the op alone in its call; it writes the library first (the main; token-bound attributes keep the library's token values), then this file (the copy's overrides cleared, the copies of that component synced): two writeIds, undo the library's first, then this file's; if this file's write is refused the library's stays written (said, with how to revert it); the library's other users get its update notice. Someone else's change to the copy since your read refuses it (nothing written in either file). Structure goes up too, as Penpot: a layer only the copy has (a swapped nested copy) is added to the main, one only the main has is removed (from its other copies too; over 50 removed layers takes \`confirm: true\`; so does any library layer the copy lacks without a swap: the copy is probably behind, \`library pull-updates\` first), a reordered one is moved (its own overrides go up on a second update-main); each is warned |
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
+| replace | \`ids\` or \`selector\` (drawn layers, each with its content), \`component\`, \`variant\`, \`keepSize\`: a copy where each was (see below) |
 | switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` (several: \`data-variant\` in write_markup) |
 | rename / delete / restore | \`component\` (+ \`name\`); delete: its id or whole \`path / name\`; of a variant set, one variant by id or \`variant\` (the set alone is refused, its variants listed; the whole set: edit delete with \`force\`) |
 | duplicate | \`component\`, \`name\` (default: the same, as Penpot): a NEW component, its main cloned 50 px right of the original's (assets panel Duplicate; \`edit duplicate\` of a main makes a copy instead). A variant: a new variant of its set (as add-variant). A library's component: in that library (fileId) |
@@ -633,6 +634,18 @@ Placement: \`penpot://guide/layout\`.
 | rename-variant-set | \`component\`, \`name\` |
 
 Property names and values cannot hold \`,\` or \`=\` (max 60 chars): Penpot drops them (a warning gives the stored form); \`property\` finds it by either spelling.
+
+replace turns drawings into copies: \`{op:'replace', selector:{name:'btn *', type:'group'}, component:'Button', variant:'Kind=Primary'}\`.
+Each copy takes the drawing's place, order, constraints or layout item
+settings, interactions and (outside a main) its id; the name is the
+component's. The drawing's words go to the copy's texts: same layer name
+first, else reading order. The component gives everything else, its size too:
+\`keepSize: true\` keeps the drawn size, a layout item that fills still
+fills. Warned, counted: another size or colour (a red button may want another
+variant: one op for each), words without a place, texts of the component the
+drawing did not have, images and nested copies left out. With a selector,
+mains, copies and layers inside a copy are passed over. To make the component
+from one of the drawings: \`create\` from it first, then replace the others.
 
 swap and switch-variant carry the old copy's overrides to the layers that
 correspond (same main name and parent path; else, for paint and swapped

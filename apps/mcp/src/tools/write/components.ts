@@ -36,6 +36,7 @@ import {
   planResetOverrides,
   planRestoreComponent,
   planSetVariantPropertyValue,
+  planReplaceWithCopy,
   planSwap,
   planSwitchVariant,
   propertyIndex,
@@ -76,6 +77,8 @@ interface OpOut {
   variantId?: string;
   /** Canonical set summary (`Set: Prop=A|B, …`) for set-making ops. */
   summary?: string;
+  /** `replace`: the drawn layers that gave way (asked for: no `confirm`). */
+  replaced?: string[];
 }
 
 const LIB_OPS = new Set([
@@ -83,6 +86,7 @@ const LIB_OPS = new Set([
   'reset',
   'detach',
   'swap',
+  'replace',
   'switch-variant',
   'update-main',
 ]);
@@ -166,7 +170,8 @@ export function registerComponentsTool(server: McpServer): void {
           op['selector'] !== undefined
             ? selectorMatches(cur, i, pageId, op['selector'])
             : undefined;
-        if (match) scoped.push(match);
+        // of a replace its own line says it: what it matched is copies by then
+        if (match && op.op !== 'replace') scoped.push(match);
         // expect (bulk safety): checked on the layers the op reaches
         let expected: string | undefined;
         try {
@@ -215,8 +220,11 @@ export function registerComponentsTool(server: McpServer): void {
       });
       const plan = steps.length === 1 ? steps[0]!(file) : composePlans(file, steps);
       // confirm: what the whole plan removes (a swap's / switch's replaced copy content aside)
+      const gaveWay = new Set(outs.flatMap((o) => o?.replaced ?? []));
       const removal = removalCheck(
-        removedLayers(plan.diff, objectsOf(file, pageId) as never, pageId),
+        removedLayers(plan.diff, objectsOf(file, pageId) as never, pageId).filter(
+          (id) => !gaveWay.has(id),
+        ),
         ops,
         args.dryRun,
       );
@@ -558,6 +566,26 @@ function planOne(
         keepTouched: op['keepOverrides'] !== false,
       });
       return { plan: p, out: { componentId: c.componentId, ids: [id] } };
+    }
+    case 'replace': {
+      const c = componentOf(file, libraries, op, outs);
+      const p = planReplaceWithCopy(file, libraries, {
+        pageId,
+        ids: shapeIds(file, pageId, op, outs),
+        componentId: c.componentId,
+        libraryFileId: c.fileId,
+        keepSize: op['keepSize'] === true,
+        skip: op['selector'] !== undefined,
+      });
+      return {
+        plan: p,
+        out: {
+          componentId: c.componentId,
+          ids: p.copyIds,
+          summary: p.summary,
+          replaced: p.replaced,
+        },
+      };
     }
     case 'switch-variant': {
       const id = copyTarget(file, libraries, pageId, op, outs, true);
