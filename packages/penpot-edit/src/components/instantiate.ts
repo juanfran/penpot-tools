@@ -38,11 +38,9 @@ import {
   inCopy,
   isFrame,
   isVariantContainer,
-  libraryMap,
   ROOT_ID,
   subtreePreorder,
   type ComponentRecord,
-  type Libraries,
   type Objects,
   type Rec,
   type ShapeRecord,
@@ -185,8 +183,8 @@ export function cloneComponent(
   component: ComponentRecord,
   opts: InstantiateOptions & {
     forceFrameId?: Uuid;
-    /** Raw `add-obj` index, bypassing the visual placement (`'append'`: none). */
-    layerIndex?: number | 'append';
+    /** No `add-obj` index (last child), bypassing the visual placement. */
+    append?: boolean;
     /** The caller places the copy in its grid cell (swap): no grid warning here. */
     gridCellByCaller?: boolean;
   },
@@ -262,8 +260,7 @@ export function cloneComponent(
     created.push(n);
   }
 
-  const index =
-    opts.layerIndex === 'append' ? undefined : (opts.layerIndex ?? insertionIndex(parent, opts));
+  const index = opts.append ? undefined : insertionIndex(parent, opts);
   const [root, ...rest] = created;
   b.emit({
     type: 'add-obj',
@@ -333,5 +330,3 @@ export function planInstantiate(
   // the editor re-resolves the new copy's tokens against this file
   return { ...withCopyTokens(file, b.finish(), [rootId]), copyId: rootId };
 }
-
-export { libraryMap, type Libraries };

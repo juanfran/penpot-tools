@@ -35,10 +35,10 @@ export {
   planResetOverrides,
   planDetach,
   replaceTextKeepingStyle,
-  UPDATABLE_ATTRS,
   type OverrideOptions,
 } from './overrides.ts';
 export { planSwap, type SwapOptions } from './swap.ts';
+export { UPDATABLE_ATTRS } from './sync.ts';
 export { planUpdateLibraryMain, planUpdateMain, type UpdateLibraryMainPlan } from './sync.ts';
 export {
   planCombineAsVariants,

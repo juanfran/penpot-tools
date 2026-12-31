@@ -597,7 +597,6 @@ describe('PenpotClient.updateFile', () => {
       revn: 7,
       previousRevn: 6,
       saved: true,
-      repaired: false,
       lagged: [other],
     });
     expect(r.allLagged).toHaveLength(2);

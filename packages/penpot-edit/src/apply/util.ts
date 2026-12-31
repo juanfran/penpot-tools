@@ -4,6 +4,7 @@
  * Penpot's `app.common.data` (`insert-at-index`, `without-obj`) and
  * `app.common.files.helpers` (`append-at-the-end`, `get-children-ids`).
  */
+import type { ObjOperation } from '@penpot-tools/penpot-model';
 import type { Shape, Uuid } from '../types.ts';
 
 export const ROOT_ID = '00000000-0000-0000-0000-000000000000' as Uuid;
@@ -44,6 +45,16 @@ export function appendAtTheEnd<T>(list: readonly T[], items: readonly T[]): T[] 
   for (const item of items) if (!out.includes(item)) out.push(item);
   return out;
 }
+
+/** The attributes a `mod-obj`'s `set` / `assign` operations write. */
+export function opAttrs(ops: readonly ObjOperation[]): string[] {
+  return ops.flatMap((o) =>
+    o.type === 'set' ? [o.attr] : o.type === 'assign' ? Object.keys(o.value) : [],
+  );
+}
+
+/** Two decimals, for sizes in warnings. */
+export const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export function withoutNils<T>(list: readonly (T | null | undefined)[]): T[] {
   return list.filter((x): x is T => x !== null && x !== undefined);

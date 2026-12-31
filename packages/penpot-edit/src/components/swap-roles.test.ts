@@ -47,7 +47,7 @@ function apply(file: ReplicaFile, plan: WritePlan): ReplicaFile {
 }
 
 /**
- * An icon as the trial built them: `Icon / <name>` (24×24) > board `<name>`
+ * An icon as an agent built it in a real design run: `Icon / <name>` (24×24) > board `<name>`
  * > `paths` glyphs named "path", strokes tokenized, scale constraints.
  */
 function icon(name: string, x: number, paths: number, size = 24): Shape[] {
@@ -123,7 +123,7 @@ function statKit() {
   });
   file = apply(file, nested);
   ids['mainIcon'] = nested.copyId;
-  // the slot in the main: 18 px, accent (the trial's `width:18px;color:var(--color-accent)`)
+  // the slot in the main: 18 px, accent (as that run wrote it: `width:18px;color:var(--color-accent)`)
   file = apply(file, planOverride(file, nested.copyId, { width: 18, height: 18 }));
   let o = objectsOf(file, pageId);
   const glyph = kids(o, kids(o, nested.copyId)[0]!['id'])[0]!;
@@ -434,7 +434,7 @@ describe('override color (currentColor on a copy)', () => {
     expect(half!['appliedTokens'] ?? {}).toEqual({});
     expect(full!['appliedTokens']).toEqual({ strokeColor: 'color.accent' });
     expect(plan.warnings).toEqual([
-      `"Icon / Swell": {color.accent} not linked to 1 layer(s) with translucent paint: translucent, not linked (a colour token would set the paint's opacity to 100%; a token with that alpha links); the colour was used`,
+      `"Icon / Swell": {color.accent} not linked to 1 layer(s) with translucent paint (a colour token would set its opacity to 100%; a token with that alpha links); the colour was used`,
     ]);
   });
 });

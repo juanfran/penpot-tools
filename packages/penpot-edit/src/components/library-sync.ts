@@ -27,15 +27,8 @@
  *    position data; a reference to a typography the library no longer has
  *    is detached.
  *
- * Deliberate differences (docs/penpot-deviations.md): each pass reads the
- * file as the previous one left it (Penpot computes the colour and
- * typography passes on the file before the component pass, so a copy whose
- * main switched colours gets the old one back, touched); the typography
- * pass does not mark copies touched (Penpot's, on that stale content plus
- * the merged `modifiedAt`, touches every copy text in the typography); a
- * text node referencing another file's typography is left alone (Penpot's
- * pass detaches it); shapes kept inside deleted components of the file are
- * not synced (warned).
+ * Deliberate differences: the Library sync rows of docs/penpot-deviations.md.
+ * Each pass reads the file as the previous one left it (Penpot does not).
  *
  * The cascade the editor runs after the sync commit (copies nested in the
  * file's own mains changed → their copies synced, flex boards laid out, the
@@ -335,51 +328,40 @@ const withoutNils = (o: Rec): Rec =>
 /** One colour holder (`fill`, `stroke`, a shadow's / grid's `color`) after the sync, or the same object. */
 type Sync = (item: Rec) => Rec;
 
-function colorSyncers(lib: ReplicaFile, counter: { detached: number }) {
+function colorSyncers(lib: ReplicaFile, r: LibrarySyncReport) {
   const colors = ((lib.data as unknown as Rec)['colors'] ?? {}) as Record<string, LibColor>;
-  const fill: Sync = (f) => {
-    if (f['fillColorRefFile'] !== lib.id) return f;
-    const c = colors[f['fillColorRefId'] as string];
-    if (!c) {
-      counter.detached++;
-      const { fillColorRefId: _i, fillColorRefFile: _f, ...rest } = f;
-      return rest;
-    }
-    return withoutNils({
-      ...f,
-      fillColor: c.color,
-      fillOpacity: c.opacity,
-      fillColorGradient: c.gradient,
-      fillImage: c.image,
-    });
-  };
-  const stroke: Sync = (s) => {
-    if (s['strokeColorRefFile'] !== lib.id) return s;
-    const c = colors[s['strokeColorRefId'] as string];
-    if (!c) {
-      counter.detached++;
-      const { strokeColorRefId: _i, strokeColorRefFile: _f, ...rest } = s;
-      return rest;
-    }
-    return withoutNils({
-      ...s,
-      strokeColor: c.color,
-      strokeOpacity: c.opacity,
-      strokeColorGradient: c.gradient,
-      strokeImage: c.image,
-    });
-  };
+  /** Attributes `refId` / `refFile` name the library colour; `attrs`: attribute → what it takes of it. */
+  const syncer =
+    (refId: string, refFile: string, attrs: Record<string, keyof LibColor>): Sync =>
+    (item) => {
+      if (item[refFile] !== lib.id) return item;
+      const c = colors[item[refId] as string];
+      if (!c) {
+        r.detached++;
+        const { [refId]: _i, [refFile]: _f, ...rest } = item;
+        return rest;
+      }
+      const taken = Object.entries(attrs).map(([attr, from]) => [attr, c[from]]);
+      return withoutNils({ ...item, ...Object.fromEntries(taken) });
+    };
+  const fill = syncer('fillColorRefId', 'fillColorRefFile', {
+    fillColor: 'color',
+    fillOpacity: 'opacity',
+    fillColorGradient: 'gradient',
+    fillImage: 'image',
+  });
+  const stroke = syncer('strokeColorRefId', 'strokeColorRefFile', {
+    strokeColor: 'color',
+    strokeOpacity: 'opacity',
+    strokeColorGradient: 'gradient',
+    strokeImage: 'image',
+  });
   /** A shadow's colour: `{color, opacity, gradient?, refId, refFile}`. */
-  const shadowColor: Sync = (col) => {
-    if (col['refFile'] !== lib.id) return col;
-    const c = colors[col['refId'] as string];
-    if (!c) {
-      counter.detached++;
-      const { refId: _i, refFile: _f, ...rest } = col;
-      return rest;
-    }
-    return withoutNils({ ...col, color: c.color, opacity: c.opacity, gradient: c.gradient });
-  };
+  const shadowColor = syncer('refId', 'refFile', {
+    color: 'color',
+    opacity: 'opacity',
+    gradient: 'gradient',
+  });
   /**
    * A grid's colour: Penpot reads its reference from `id` / `fileId`
    * (`grid->color`) and detaches `refId` / `refFile` (which it never has).
@@ -389,7 +371,7 @@ function colorSyncers(lib: ReplicaFile, counter: { detached: number }) {
     const c = colors[col['id'] as string];
     if (!c) {
       if (!('refId' in col) && !('refFile' in col)) return col;
-      counter.detached++;
+      r.detached++;
       const { refId: _i, refFile: _f, ...rest } = col;
       return rest;
     }
@@ -418,8 +400,7 @@ function mapAllNodes(content: unknown, f: (node: Rec) => Rec): unknown {
 }
 
 function syncColors(b: PlanBuilder, lib: ReplicaFile, r: LibrarySyncReport, t: Tracked): void {
-  const counter = { detached: 0 };
-  const s = colorSyncers(lib, counter);
+  const s = colorSyncers(lib, r);
   const textNode = (n: Rec): Rec => {
     let out = n;
     if (Array.isArray(n['fills'])) out = { ...out, fills: mapList(n['fills'], s.fill) };
@@ -463,7 +444,6 @@ function syncColors(b: PlanBuilder, lib: ReplicaFile, r: LibrarySyncReport, t: T
       if (b.setAttrs(pageId, shape.id as Uuid, patch)) t.colors.add(shape.id as string);
     }
   }
-  r.detached += counter.detached;
 }
 
 // ---------------------------------------------------------------------------

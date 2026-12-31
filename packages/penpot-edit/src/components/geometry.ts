@@ -5,7 +5,7 @@
  */
 import type { Change } from '@penpot-tools/penpot-model';
 import { moveShape, translate, type StoredGeometry } from '@penpot-tools/penpot-geom';
-import { deepEqual, getParentIds } from '../apply/util.ts';
+import { deepEqual, getChildrenIds, getParentIds } from '../apply/util.ts';
 import { GeometryEdit, type GeometryHost } from '../ops/geometry.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanBuilder } from './builder.ts';
@@ -28,6 +28,27 @@ function builderHost(b: PlanBuilder, pageId: Uuid): GeometryHost {
     describe: (id) => `"${String(b.shape(pageId, id)?.name ?? id)}"`,
     emit: (...changes: Change[]) => b.emit(...changes),
   };
+}
+
+/** Move `id` and its subtree by (dx, dy); path content moves too, a text's does not change. */
+export function moveSubtree(
+  b: PlanBuilder,
+  pageId: Uuid,
+  id: Uuid,
+  dx: number,
+  dy: number,
+  opts: { ignoreTouched?: boolean } = {},
+): void {
+  for (const sid of [id, ...getChildrenIds(b.objects(pageId), id)]) {
+    const s = b.shape(pageId, sid)!;
+    const m = movedShape(s, dx, dy);
+    const patch: Rec = {};
+    for (const k of ['selrect', 'points', 'x', 'y', 'content', 'positionData']) {
+      if (m[k] !== undefined && (k !== 'content' || s.type === 'path' || s.type === 'bool'))
+        patch[k] = m[k];
+    }
+    b.setAttrs(pageId, sid, patch, opts);
+  }
 }
 
 /**

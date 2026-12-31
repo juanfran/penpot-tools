@@ -185,7 +185,7 @@ export function tokenGroups(shape: ShapeRecord, newApplied: unknown, v221 = fals
 
 const FLOAT_PRECISION = 0.001;
 
-function closeNum(a: unknown, b: unknown, precision: number): boolean {
+export function closeNum(a: unknown, b: unknown, precision = FLOAT_PRECISION): boolean {
   return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < precision;
 }
 

@@ -75,7 +75,7 @@ export function parsePenpotFlags(configJs: string): string | undefined {
   return /penpotFlags\s*=\s*(["'])(.*?)\1/.exec(configJs)?.[2];
 }
 
-/** A `?wasm=` override or `PENPOT_EDITOR_RENDERER`: `wasm`, `svg`, else undefined (auto). */
+/** `PENPOT_EDITOR_RENDERER`: `wasm`, `svg` (or `cljs`), else undefined (auto). */
 export function parseRendererOverride(v: string | undefined): EditorRenderer | undefined {
   const s = v?.trim().toLowerCase();
   if (s === 'wasm' || s === 'svg') return s;

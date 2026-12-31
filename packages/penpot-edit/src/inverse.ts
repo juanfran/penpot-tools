@@ -50,6 +50,7 @@ import {
   ROOT_ID,
   type Objects,
   type ShapeRecord,
+  opAttrs,
 } from './apply/util.ts';
 import type { ReplicaFile, TokenSetModel, TokensLibModel, TokenThemeModel, Uuid } from './types.ts';
 
@@ -339,11 +340,7 @@ function prepModObj(pre: ReplicaFile, c: ModObjChange): Finish {
   const cref = ref(c);
   const shape = containerObjects(pre, c)?.[c.id];
   if (!shape) return () => [];
-  const attrs: string[] = [];
-  for (const op of c.operations) {
-    const keys = op.type === 'set' ? [op.attr] : op.type === 'assign' ? Object.keys(op.value) : [];
-    for (const k of keys.map(toCamel)) if (!attrs.includes(k)) attrs.push(k);
-  }
+  const attrs = [...new Set(opAttrs(c.operations).map(toCamel))];
   const prev = new Map(attrs.map((a) => [a, clone(shape[a])]));
   const prevTouched = clone(shape.touched);
   const prevRemote = shape.remoteSynced;

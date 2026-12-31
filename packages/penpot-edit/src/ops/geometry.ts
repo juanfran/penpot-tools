@@ -47,7 +47,7 @@ import {
   type Matrix,
   type StoredGeometry,
 } from '@penpot-tools/penpot-geom';
-import { inComponentCopy, type ShapeRecord } from '../apply/util.ts';
+import { inComponentCopy, round2, type ShapeRecord } from '../apply/util.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
 import { scaleContent } from './scale-content.ts';
@@ -122,8 +122,6 @@ function asStored(s: ShapeRecord): StoredGeometry {
 function isContainer(s: ShapeRecord): boolean {
   return s.type === 'frame' || s.type === 'group' || s.type === 'bool';
 }
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 function hasLayout(s: ShapeRecord | undefined): boolean {
   return s?.['layout'] === 'flex' || s?.['layout'] === 'grid';

@@ -14,7 +14,7 @@
  */
 import type { Change } from '@penpot-tools/penpot-model';
 import { groupGeometry, moveShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
-import { inComponentCopy, ROOT_ID, type ShapeRecord } from '../apply/util.ts';
+import { inComponentCopy, ROOT_ID, round2, type ShapeRecord } from '../apply/util.ts';
 import { getComponent, normalizePathName, splitGroupName } from '../components/model.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
@@ -575,13 +575,12 @@ function warnOverlaps(ctx: PlanContext, created: readonly Uuid[]): void {
       );
     });
     if (!over.length) continue;
-    const r = (n: number) => Math.round(n * 100) / 100;
     const names = over
       .slice(0, 5)
       .map((o) => `"${String(o.name)}" ${o.id}`)
       .join(', ');
     ctx.warn(
-      `duplicate "${String(s.name)}" ${id} landed at ${r(a.x)},${r(a.y)} ${r(a.width)}×${r(a.height)}, over top-level board${over.length > 1 ? 's' : ''} ${names}${over.length > 5 ? ` and ${over.length - 5} more` : ''}; a free spot: edit {op:"move", ids:"${id}", x:${Math.ceil(right + 50)}, y:${r(a.y)}, relativeTo:"page"}`,
+      `duplicate "${String(s.name)}" ${id} landed at ${round2(a.x)},${round2(a.y)} ${round2(a.width)}×${round2(a.height)}, over top-level board${over.length > 1 ? 's' : ''} ${names}${over.length > 5 ? ` and ${over.length - 5} more` : ''}; a free spot: edit {op:"move", ids:"${id}", x:${Math.ceil(right + 50)}, y:${round2(a.y)}, relativeTo:"page"}`,
     );
   }
 }

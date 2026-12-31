@@ -29,8 +29,6 @@ import {
   isInstanceHead,
   isMainInstance,
   isVariantContainer,
-  libraryMap,
-  locateShape,
   mergePathItem,
   normalizePathName,
   pageObjects,
@@ -297,16 +295,12 @@ export function planCreateComponent(
 // --- main → copies propagation (the slice of Penpot's component sync we need) ---
 
 /**
- * After a main shape's `attrs` changed, give every copy of it (in this file,
- * any page, through nested chains) the new value unless the copy has that
- * attr's sync group touched — what Penpot's component sync does when the
- * editor saves a main. Only for the attrs our planners change on mains.
+ * After a main shape's name changed, give every copy of it (in this file,
+ * any page, through nested chains) the new one unless the copy has its
+ * name group touched — what Penpot's component sync does when the editor
+ * saves a main.
  */
-export function propagateToCopies(
-  b: PlanBuilder,
-  mainId: Uuid,
-  attrs: Record<string, string>,
-): void {
+function propagateToCopies(b: PlanBuilder, mainId: Uuid): void {
   const frontier: Uuid[] = [mainId];
   const seen = new Set<Uuid>(frontier);
   const valueOf = (id: Uuid): Rec | undefined => {
@@ -329,12 +323,8 @@ export function propagateToCopies(
           : s.shapeRef;
         if (copied !== ref || seen.has(s.id as Uuid)) continue;
         seen.add(s.id as Uuid);
-        const touched = touchedOf(s);
-        const patch: Rec = {};
-        for (const [attr, group] of Object.entries(attrs)) {
-          if (!touched.includes(group)) patch[attr] = origin[attr];
-        }
-        b.setAttrs(pid, s.id as Uuid, patch, { ignoreTouched: true });
+        if (!touchedOf(s).includes('name-group'))
+          b.setAttrs(pid, s.id as Uuid, { name: origin.name }, { ignoreTouched: true });
         frontier.push(s.id as Uuid);
       }
     }
@@ -391,7 +381,7 @@ export function planRenameComponent(
   }
   b.emit(modComponent(c, { name, path }));
   b.setAttrs(c.mainInstancePage, c.mainInstanceId, { name: clean });
-  propagateToCopies(b, c.mainInstanceId, { name: 'name-group' });
+  propagateToCopies(b, c.mainInstanceId);
   b.rootIds.push(c.mainInstanceId);
   b.warn(
     'copies in other files that use this library get the new name when Penpot syncs them (on open, after accepting the library update)',
@@ -488,7 +478,6 @@ export function planDuplicateComponent(
   const newCompId = opts.newComponentId ?? (randomUUID() as Uuid);
   const order = subtreePreorder(objects, main.id as Uuid);
   const ids = new Map(order.map((id) => [id, randomUUID() as Uuid]));
-  const inverted = new Map([...ids].map(([a, n]) => [n, a]));
   // mains of other components inside this one (legacy files)
   const nestedMains = new Set(
     order.filter(
@@ -504,14 +493,9 @@ export function planDuplicateComponent(
     n.frameId = ids.get(objects[id]!.frameId as Uuid) ?? (objects[id]!.frameId as Uuid);
     if (Array.isArray(n['shapes']))
       n['shapes'] = (n['shapes'] as Uuid[]).map((x) => ids.get(x) ?? x);
-    const origin = inverted.get(n.id as Uuid)!;
-    if (nestedMains.has(origin)) delete n['mainInstance'];
-    if (
-      [...parentsOf(objects, origin), objects[origin]].some(
-        (p) => p && nestedMains.has(p.id as Uuid),
-      )
-    )
-      n['shapeRef'] = origin;
+    if (nestedMains.has(id)) delete n['mainInstance'];
+    if ([...parentsOf(objects, id), objects[id]].some((p) => p && nestedMains.has(p.id as Uuid)))
+      n['shapeRef'] = id;
     return n;
   });
   for (const s of shapes)
@@ -562,7 +546,7 @@ export function renameVariantSetInto(
   const r = variantSetRename(b.scratch, pageId, variantId, clean);
   for (const n of r.names) b.setAttrs(pageId, n.id, { name: n.name });
   b.emit(...r.components);
-  for (const n of r.names.slice(1)) propagateToCopies(b, n.id, { name: 'name-group' });
+  for (const n of r.names.slice(1)) propagateToCopies(b, n.id);
   b.rootIds.push(variantId);
 }
 
@@ -783,5 +767,3 @@ export function planRestoreComponent(
   b.rootIds.push(c.mainInstanceId);
   return b.finish();
 }
-
-export { libraryMap, locateShape };

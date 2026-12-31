@@ -14,6 +14,7 @@
  */
 import type { Change } from '@penpot-tools/penpot-model';
 import { toCamel } from '@penpot-tools/penpot-model';
+import { round2 } from '../apply/util.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 
 const BOUND_ATTRS = new Set([
@@ -26,7 +27,6 @@ const BOUND_ATTRS = new Set([
 ]);
 
 type Rec = Record<string, unknown>;
-const r = (n: number) => Math.round(n * 100) / 100;
 
 /** Warning lines for min / max sizes the write left on an axis that fits its content. */
 export function ignoredBoundWarnings(post: ReplicaFile, changes: readonly Change[]): string[] {
@@ -65,15 +65,15 @@ export function ignoredBoundWarnings(post: ReplicaFile, changes: readonly Change
         let bound: string | undefined;
         let want = size;
         if (Number.isFinite(min) && min > size + 0.5) {
-          bound = `min-${dim} ${r(min)}`;
+          bound = `min-${dim} ${round2(min)}`;
           want = min;
         } else if (Number.isFinite(max) && max > 0 && max < size - 0.5) {
-          bound = `max-${dim} ${r(max)}`;
+          bound = `max-${dim} ${round2(max)}`;
           want = max;
         }
         if (!bound || !Number.isFinite(size)) continue;
         out.push(
-          `"${String(s['name'])}" ${id} fits its content (${r(size)} ${dim === 'width' ? 'wide' : 'high'}): its ${bound} is stored but not applied, since Penpot up to 2.20 ignores min / max sizes on an axis sized by its content (2.21 applies them). For that ${dim}, fix it: edit {op:"resize", ids:"${id}", ${dim}:${r(want)}} (markup: ${dim}:${r(want)}px)`,
+          `"${String(s['name'])}" ${id} fits its content (${round2(size)} ${dim === 'width' ? 'wide' : 'high'}): its ${bound} is stored but not applied, since Penpot up to 2.20 ignores min / max sizes on an axis sized by its content (2.21 applies them). For that ${dim}, fix it: edit {op:"resize", ids:"${id}", ${dim}:${round2(want)}} (markup: ${dim}:${round2(want)}px)`,
         );
       }
     }

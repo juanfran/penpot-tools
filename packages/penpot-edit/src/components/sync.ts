@@ -30,7 +30,7 @@ import {
   type Matrix,
   type StoredGeometry,
 } from '@penpot-tools/penpot-geom';
-import { closeAttrs, resolveSyncGroup, syncAttrs, SYNC_ATTRS } from '../apply/touched.ts';
+import { closeAttrs, closeNum, resolveSyncGroup, syncAttrs, SYNC_ATTRS } from '../apply/touched.ts';
 import {
   mergeOverrides,
   textOverrides,
@@ -108,10 +108,6 @@ export const updatableAttrs = (v221: boolean): readonly string[] =>
 const FLIP_ATTRS = new Set(['flipX', 'flipY']);
 export const FLEX_CHILD_ATTRS = SWAP_KEEP_ATTRS.filter((a) => a !== 'interactions');
 const DRIFTING = new Set(['x', 'y', 'width', 'height', 'selrect', 'points']);
-
-function closeNum(a: unknown, b: unknown): boolean {
-  return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 0.001;
-}
 
 /** Penpot `position-data-close?`: entry by entry, numbers with tolerance, the rest exact. */
 function positionDataClose(a: unknown, b: unknown): boolean {

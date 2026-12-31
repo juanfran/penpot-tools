@@ -152,6 +152,13 @@ export function parentsOf(objects: Objects, id: Uuid): ShapeRecord[] {
     .filter((x): x is ShapeRecord => !!x);
 }
 
+/** `id` and its ancestors (nearest first), without the root frame. */
+function selfAndParents(objects: Objects, id: Uuid): ShapeRecord[] {
+  return [objects[id], ...parentsOf(objects, id)].filter(
+    (x): x is ShapeRecord => !!x && x.id !== ROOT_ID,
+  );
+}
+
 /** Penpot `has-any-copy-parent?`. */
 export function hasCopyParent(objects: Objects, id: Uuid): boolean {
   return parentsOf(objects, id).some(inCopy);
@@ -159,26 +166,15 @@ export function hasCopyParent(objects: Objects, id: Uuid): boolean {
 
 /** Penpot `get-instance-root`: nearest shape (self included) with `componentRoot`. */
 export function instanceRoot(objects: Objects, id: Uuid): ShapeRecord | undefined {
-  let cur: ShapeRecord | undefined = objects[id];
-  const seen = new Set<string>();
-  while (cur && cur.id !== ROOT_ID && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    if (isInstanceRoot(cur)) return cur;
-    cur = objects[cur.parentId as Uuid];
-  }
-  return undefined;
+  return selfAndParents(objects, id).find(isInstanceRoot);
 }
 
 /** Penpot `find-component-main` (only-direct-child? = true). */
 export function findComponentMain(objects: Objects, id: Uuid): ShapeRecord | undefined {
-  let cur: ShapeRecord | undefined = objects[id];
-  const seen = new Set<string>();
-  while (cur && cur.id !== ROOT_ID && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    if (cur.parentId === undefined || cur.parentId === null) return cur;
-    if (isMainInstance(cur)) return cur;
-    if (isInstanceHead(cur)) return undefined;
-    cur = objects[cur.parentId as Uuid];
+  for (const s of selfAndParents(objects, id)) {
+    if (s.parentId === undefined || s.parentId === null) return s;
+    if (isMainInstance(s)) return s;
+    if (isInstanceHead(s)) return undefined;
   }
   return undefined;
 }
@@ -193,36 +189,24 @@ export function inAnyComponent(objects: Objects, shape: ShapeRecord | undefined)
 
 /** Heads that are ancestors of `id` (self included), top-down (Penpot `get-parent-heads`). */
 export function parentHeads(objects: Objects, id: Uuid): ShapeRecord[] {
-  const chain = [objects[id], ...parentsOf(objects, id)].filter(
-    (x): x is ShapeRecord => !!x && x.id !== ROOT_ID,
-  );
-  return chain.filter(isInstanceHead).reverse();
+  return selfAndParents(objects, id).filter(isInstanceHead).reverse();
 }
 
 /** Nearest head (self included) of the copy `id` belongs to (Penpot `get-head-shape`). */
 export function headShape(objects: Objects, id: Uuid): ShapeRecord | undefined {
-  let cur: ShapeRecord | undefined = objects[id];
-  const seen = new Set<string>();
-  while (cur && cur.id !== ROOT_ID && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    if (isInstanceHead(cur)) return cur;
-    if (!inCopy(cur)) return undefined;
-    cur = objects[cur.parentId as Uuid];
+  for (const s of selfAndParents(objects, id)) {
+    if (isInstanceHead(s)) return s;
+    if (!inCopy(s)) return undefined;
   }
   return undefined;
 }
 
 /** Penpot `get-component-shape`: the top copy root (or copy head nested in a main). */
 export function componentShape(objects: Objects, id: Uuid): ShapeRecord | undefined {
-  let cur: ShapeRecord | undefined = objects[id];
-  const seen = new Set<string>();
-  while (cur && cur.id !== ROOT_ID && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    if (isInstanceRoot(cur)) return cur;
-    if (!inCopy(cur)) return undefined;
-    const parent: ShapeRecord | undefined = objects[cur.parentId as Uuid];
-    if (isInstanceHead(cur) && !inCopy(parent)) return cur;
-    cur = parent;
+  for (const s of selfAndParents(objects, id)) {
+    if (isInstanceRoot(s)) return s;
+    if (!inCopy(s)) return undefined;
+    if (isInstanceHead(s) && !inCopy(objects[s.parentId as Uuid])) return s;
   }
   return undefined;
 }

@@ -502,7 +502,11 @@ export function withGaps(s: Rec, props: Rec): Rec {
   };
 }
 
-const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
+/**
+ * Layers a colour recolours: Penpot's plain shapes (an icon's paths, dots,
+ * bools). Hidden ones too (they match once shown, as CSS `currentColor`).
+ */
+export const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
 
 /**
  * An imported `<svg>` is a paint-less clipping board around its vector

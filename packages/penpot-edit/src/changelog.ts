@@ -12,7 +12,7 @@
  *   (`diffReplicas`);
  * - another session's `lagged` rows replayed during our own write: the
  *   entities each row names are compared before / after it is applied
- *   (`foreignRowTouches`).
+ *   (`applyForeignRow`).
  *
  * `executeWrite({ basedOn })` asks it what changed since the revision the
  * caller read, and refuses the parts of a plan that rely on an attribute

@@ -1,7 +1,7 @@
 /** Human-sized summary of what a list of shape changes does (`WritePlan.diff`). */
 import { samePathContent, type PathContentInput } from '@penpot-tools/penpot-geom';
 import type { Change } from '@penpot-tools/penpot-model';
-import { getParentIds, ROOT_ID, type Objects } from './apply/util.ts';
+import { getParentIds, opAttrs, ROOT_ID, type Objects } from './apply/util.ts';
 import { displayNamespace } from './plugin-data.ts';
 import type { DiffEntry, DiffNote, ReplicaFile, Uuid } from './types.ts';
 
@@ -113,15 +113,7 @@ export function diffOf(
         if (before[c.id]) put(entry('deleted', c.id));
         break;
       case 'mod-obj':
-        put(
-          entry(
-            'modified',
-            c.id,
-            c.operations.flatMap((o) =>
-              o.type === 'set' ? [o.attr] : o.type === 'assign' ? Object.keys(o.value) : [],
-            ),
-          ),
-        );
+        put(entry('modified', c.id, opAttrs(c.operations)));
         break;
       case 'mov-objects':
         for (const id of c.shapes) put(entry('moved', id));

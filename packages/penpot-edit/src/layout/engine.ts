@@ -29,6 +29,7 @@ import {
   ROOT_ID,
   type Objects,
   type ShapeRecord,
+  opAttrs,
 } from '../apply/util.ts';
 import { PlanBuilder } from '../components/builder.ts';
 import { layerPath } from '../diff.ts';
@@ -104,15 +105,6 @@ export interface LayoutPassResult {
 
 function objectsOf(file: ReplicaFile, pageId: Uuid | undefined): Objects {
   return ((pageId && file.data.pagesIndex[pageId]?.objects) ?? {}) as Objects;
-}
-
-function opAttrs(ops: readonly ObjOperation[]): string[] {
-  const out: string[] = [];
-  for (const o of ops) {
-    if (o.type === 'set') out.push(o.attr);
-    else if (o.type === 'assign') out.push(...Object.keys(o.value));
-  }
-  return out;
 }
 
 /** The layout board (through groups) a shape with parent `parentId` sits in, in `objects`. */

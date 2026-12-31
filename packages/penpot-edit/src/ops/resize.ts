@@ -1,9 +1,8 @@
+import { round2 } from '../apply/util.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
 import { GeometryEdit } from './geometry.ts';
 import type { ResizeOp } from './types.ts';
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** `resize` of one layer. A sizing key in `props` (what the same op sets) is kept. */
 export function resizeLayer(
