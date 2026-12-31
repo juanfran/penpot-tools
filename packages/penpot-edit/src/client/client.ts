@@ -11,6 +11,8 @@
  *     decoding, so over JSON they silently store strings (mod-obj `set`
  *     values, mov-objects `shapes`, add-page `page`). `wire: 'json'` keeps
  *     the JSON body as a fallback.
+ *   - Penpot ≥ 2.21 saves with `update-file-v2`, older ones with
+ *     `update-file` (save-command.ts).
  *   - feature flags are negotiated per file (features.ts).
  *   - every request carries `x-client: penpot-tools/<version>` (Penpot's
  *     `client-header-check` middleware 403s requests without it when that
@@ -27,6 +29,7 @@ import {
   stringify as stringifyTransit,
   type Change,
   encodeUpdateFileBody,
+  encodeUpdateFileV2Body,
   noteStoredShapeAttrs,
   toCamel,
   toKebab,
@@ -40,6 +43,15 @@ import { PenpotApiError, PenpotNetworkError, type PenpotErrorBody } from './erro
 import { assertDecodedFileData } from './file-data.ts';
 import { fetchCommand } from './routes.ts';
 import { featuresFromError, isKnownFeature, KNOWN_FEATURES, NEVER_DECLARE } from './features.ts';
+import {
+  commandAfter,
+  isContractRefusal,
+  OVERRIDES_MIGRATION,
+  PenpotTooNewError,
+  PenpotUpgradedError,
+  type SaveCommand,
+  type SaveV2Result,
+} from './save-command.ts';
 import { sniffImageType, type ImageType } from './media.ts';
 import { dtcgFromFile, tokensLibFromTransit } from './tokens.ts';
 import {
@@ -263,6 +275,8 @@ interface FileInfo {
   revn?: number;
   vern?: number;
   etag?: string;
+  /** Migrations the file had when it was read. */
+  migrations?: string[];
   /** Shape id → type, from the last read plus what we added since. */
   shapeTypes?: Map<string, ShapeType>;
   /** Page id → the shape ids `shapeTypes` holds for it (a deleted page drops them). */
@@ -292,6 +306,8 @@ export class PenpotClient implements PenpotWriteClient {
   private readonly teamUnknown = new Map<Uuid, Set<string>>();
   /** Partial-save support: forced by the options, else probed once on demand. */
   private partialSavesProbe: Promise<boolean> | undefined;
+  /** What this instance saves with, once it refused the other command. */
+  private saveCommand: SaveCommand | undefined;
   /** `get-file-tokens` exists (Penpot ≥ 2.20); learned from its first 404. */
   private fileTokensRpc = true;
   /** The instance's `penpotFlags` (kept once read). */
@@ -546,6 +562,8 @@ export class PenpotClient implements PenpotWriteClient {
     if (typeof raw['teamId'] === 'string') file.teamId = raw['teamId'] as Uuid;
     if (raw['isShared'] === true) file.isShared = true;
     info.fileFeatures = Array.isArray(raw['features']) ? (raw['features'] as string[]) : undefined;
+    if (Array.isArray(raw['migrations'])) file.migrations = raw['migrations'] as string[];
+    info.migrations = file.migrations;
     info.projectId = file.projectId ?? info.projectId;
     info.teamId = file.teamId ?? info.teamId;
     if (info.teamId && info.demanded?.size) {
@@ -596,7 +614,11 @@ export class PenpotClient implements PenpotWriteClient {
    *   - a `revn` newer than stored → `revn-conflict`; a different `vern`
    *     → `vern-conflict` (409). Both throw {@link PenpotApiError};
    *   - with `commits`, Penpot keeps the longest valid prefix and reports
-   *     the rest in `rejected` (no throw).
+   *     the rest in `rejected` (no throw);
+   *   - `changes` are all or nothing: one that fails throws, nothing saved.
+   *
+   * Penpot ≥ 2.21 saves with `update-file-v2` (save-command.ts), which does
+   * not say what others saved meanwhile: `unlisted` then has the revisions.
    */
   async updateFile(args: UpdateFileArgs): Promise<PenpotUpdateResult> {
     const sessionId = args.sessionId ?? randomUUID();
@@ -645,6 +667,8 @@ export class PenpotClient implements PenpotWriteClient {
       .filter((id) => !rejectedIds.has(id));
     const saved = rejected === undefined || acceptedCommitIds.length > 0;
     const previousRevn = raw.revn;
+    const unlisted: [number, number] | undefined =
+      raw.unlisted && raw.revn > args.revn ? [args.revn + 1, raw.revn] : undefined;
     const maxLagged = allLagged.reduce((m, l) => Math.max(m, l.revn), previousRevn);
     const revn = saved ? Math.max(maxLagged, previousRevn + 1) : previousRevn;
 
@@ -676,6 +700,8 @@ export class PenpotClient implements PenpotWriteClient {
     };
     if (rejected) result.rejected = rejected;
     if (emulated) result.emulatedCommits = true;
+    if (unlisted) result.unlisted = unlisted;
+    if (raw.relinked) result.relinked = true;
     return result;
   }
 
@@ -788,12 +814,97 @@ export class PenpotClient implements PenpotWriteClient {
     return this.partialSavesProbe;
   }
 
-  private sendUpdate(
-    wire: 'transit' | 'json',
-    head: { fileId: Uuid; sessionId: string; revn: number; vern: number; features: string[] },
-    body: { changes: Change[] } | { commits: Commit[] },
-    shapeType: (id: string) => ShapeType | undefined,
-  ): Promise<RawUpdate> {
+  /**
+   * Save with the instance's command: the one it did not refuse before, else
+   * the one the file's migrations tell. A refusal of the command saved
+   * nothing, so the same changes go once more with the other one.
+   */
+  private async sendUpdate(...args: SendArgs): Promise<RawUpdate> {
+    const [, { fileId }] = args;
+    const info = this.info(fileId);
+    const converted = info.migrations?.includes(OVERRIDES_MIGRATION);
+    const send = async (command: SaveCommand) => {
+      if (command === 'update-file') return this.sendV1(...args);
+      if (converted === false) {
+        info.etag = undefined;
+        throw new PenpotUpgradedError(fileId);
+      }
+      return this.sendV2(...args);
+    };
+    const command = this.saveCommand ?? (converted ? 'update-file-v2' : 'update-file');
+    try {
+      return await send(command);
+    } catch (e) {
+      const next = commandAfter(command, e);
+      if (!next) throw isContractRefusal(command, e) ? new PenpotTooNewError(this.baseUrl, e) : e;
+      this.saveCommand = next;
+      return await send(next).catch((again: unknown) => {
+        throw isContractRefusal(next, again) ? new PenpotTooNewError(this.baseUrl, again) : again;
+      });
+    }
+  }
+
+  private async sendV2(...[wire, head, body, shapeType]: SendArgs): Promise<RawUpdate> {
+    const commits: Commit[] = 'commits' in body ? body.commits : [{ changes: body.changes }];
+    const params = {
+      id: head.fileId,
+      sessionId: head.sessionId,
+      revn: head.revn,
+      vern: head.vern,
+      features: head.features,
+      commits: commits.map((c) => ({
+        commitId: c.commitId ?? randomUUID(),
+        baseRevn: head.revn,
+        changes: c.changes,
+      })),
+    };
+    const res =
+      wire === 'transit'
+        ? await this.rpc<SaveV2Result>('update-file-v2', undefined, {
+            transit: true,
+            rawBody: encodeUpdateFileV2Body(params, { shapeType }),
+            accept: 'json',
+          })
+        : await this.rpc<SaveV2Result>('update-file-v2', {
+            ...params,
+            commits: params.commits.map((c) => ({
+              ...c,
+              undoGroup: null,
+              tags: [],
+              changes: c.changes.map(toJsonWire),
+            })),
+          });
+    const { rejected, repair } = res;
+    if (rejected && !('commits' in body)) {
+      throw new PenpotApiError('update-file-v2', 400, {
+        ...rejected.error,
+        code: rejected.error.code ?? undefined,
+        hint: rejected.error.hint ?? undefined,
+        ...(rejected.preexistingDamage ? { preexistingDamage: true } : {}),
+      });
+    }
+    if (!rejected && !res.written?.length)
+      throw new Error('Penpot update-file-v2 did not say it saved anything: read the file again');
+    return {
+      revn: res.revn,
+      unlisted: true,
+      ...(res.mediaRelinked ? { relinked: true } : {}),
+      lagged: repair
+        ? [
+            {
+              id: repair.id,
+              revn: repair.revn,
+              fileId: head.fileId,
+              sessionId: REPAIR_SESSION_ID,
+              changes: repair.changes,
+            },
+          ]
+        : [],
+      ...(rejected ? { rejected: { ...rejected, failedCommitId: rejected.commitIds[0]! } } : {}),
+    };
+  }
+
+  private sendV1(...[wire, head, body, shapeType]: SendArgs): Promise<RawUpdate> {
     const commits = 'commits' in body ? body.commits : undefined;
     if (wire === 'transit') {
       const text = encodeUpdateFileBody(
@@ -1146,7 +1257,21 @@ function collectShapeTypes(
   return out;
 }
 
-type RawUpdate = { revn: number; lagged?: LaggedEntry[]; rejected?: RejectedCommits };
+type RawUpdate = {
+  revn: number;
+  lagged?: LaggedEntry[];
+  rejected?: RejectedCommits;
+  /** `lagged` does not have what others saved (`update-file-v2`). */
+  unlisted?: true;
+  relinked?: boolean;
+};
+
+type SendArgs = [
+  wire: 'transit' | 'json',
+  head: { fileId: Uuid; sessionId: string; revn: number; vern: number; features: string[] },
+  body: { changes: Change[] } | { commits: Commit[] },
+  shapeType: (id: string) => ShapeType | undefined,
+];
 
 /** Codes Penpot raises before applying any change: never a commit's fault. */
 const NOT_A_COMMIT_FAILURE = new Set([

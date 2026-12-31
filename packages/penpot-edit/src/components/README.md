@@ -134,11 +134,38 @@ attribute of every shape and component record).
 ## Touched groups in short
 
 `touched` is a set of sync groups (`fill-group`, `name-group`,
-`content-group`, `text-content-text`, `geometry-group`, …) plus swap slots
-(`swap-slot-<uuid>`). The backend computes it for `set` / `assign` without
+`content-group`, `text-content-text`, `geometry-group`, …) plus swaps
+(below). The backend computes it for `set` / `assign` without
 `ignoreTouched` (verified live); planners use `ignoreTouched` exactly where
 Penpot does (instantiate, sync/reset, variant switch, swap bookkeeping) and
 `set-touched` / `set-remote-synced` where Penpot does.
+
+### Two override formats
+
+Penpot 2.21 converts every file it reads (migration
+`0045-convert-component-overrides`), once: overrides written the old way
+afterwards stay as they are, its validation refuses them and its sync does
+not see them. So `isPenpot221File` (the migration in the file's own
+`migrations`; `PlanBuilder.v221`) decides what the planners and the applier
+write, per file. Layers are read by what they hold, in either format.
+
+|                               | 2.19 / 2.20                                             | 2.21                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| swapped copy                  | `swap-slot-<id>`, `shapeRef` → its own component's main | `swap-group`, `shapeRef` → the main's child it replaces, its position (`swap-position.ts`, `findContentRef`); its component's own again: no group |
+| constraints of a swapped copy | its own component's                                     | its position's, unless it overrides them (`takeConstraints`)                                                                                      |
+| swap in a main                | a slot too                                              | no group: only a nested copy inside a copy is swapped                                                                                             |
+| text override                 | `text-content-text` / `-attribute` / `-structure`       | `text-content-text` and one group per style (`text-content-size`, `-fills`, …), always with `content-group` (`apply/text-overrides.ts`)           |
+| flip                          | not synced                                              | `flip-group`; a flip in place overrides nothing else                                                                                              |
+| reset a swap                  | resets the copy that holds it                           | the swapped copy alone takes its position's component back, same id                                                                               |
+
+The turn or flip of a layer, or of a whole copy, is an override in every
+version (Penpot `check-delta`, on the copy root's own axes). A sync places what
+the main says in the copy's orientation (`placement.ts`). Before 2.21 the
+geometry group covers both; in 2.21 a layer may override only one: its own flip
+goes on top of the main's geometry, and the main's flip mirrors in place a
+geometry of its own.
+
+A switch or keep-touched swap carries no flip override (2.21 does; warned there, not on 2.19 / 2.20).
 
 ## Component sync (main → copies)
 
@@ -344,6 +371,5 @@ PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
 - Copies in other files are synced only on request: `planLibrarySync` in
   each consumer file (see Library sync), as the editor when its library
   update is accepted.
-- Component sync: a copy rotated relative to its main gets translated, not
-  rotated, geometry (warned); grid cells are taken from the main unless
+- Component sync: grid cells are taken from the main unless
   `layout-grid-cells` is touched.

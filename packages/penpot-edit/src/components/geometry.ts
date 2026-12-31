@@ -15,6 +15,7 @@ import { childIds, ComponentError, type Rec, type ShapeRecord } from './model.ts
 function builderHost(b: PlanBuilder, pageId: Uuid): GeometryHost {
   return {
     pageId,
+    v221: b.v221,
     shape: (id) => b.shape(pageId, id),
     need: (id) => {
       const s = b.shape(pageId, id);

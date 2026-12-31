@@ -32,8 +32,10 @@ import {
   componentContainer,
   frameIdFor,
   getComponent,
+  hasCopyParent,
   hasLayout,
   inAnyComponent,
+  inCopy,
   isFrame,
   isVariantContainer,
   libraryMap,
@@ -316,6 +318,16 @@ export function planInstantiate(
     );
   }
   const b = new PlanBuilder(file);
+  const into = b.shape(
+    opts.pageId,
+    (opts.parentId ??
+      b.shape(opts.pageId, (opts.above ?? opts.below) as Uuid)?.parentId ??
+      ROOT_ID) as Uuid,
+  );
+  if (into && (inCopy(into) || hasCopyParent(b.objects(opts.pageId), into.id as Uuid)))
+    throw new ComponentError(
+      `"${String(into.name)}" ${into.id} is inside a component copy: its structure cannot change (place the copy in the main, or detach the copy first)`,
+    );
   const { rootId } = cloneComponent(b, library, component, opts);
   b.rootIds.push(rootId);
   // the editor re-resolves the new copy's tokens against this file

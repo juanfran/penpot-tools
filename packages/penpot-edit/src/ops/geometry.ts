@@ -60,7 +60,7 @@ import type { Anchor } from './types.ts';
  */
 export type GeometryHost = Pick<
   PlanContext,
-  'pageId' | 'need' | 'shape' | 'children' | 'ancestors' | 'warn' | 'describe' | 'emit'
+  'pageId' | 'need' | 'shape' | 'children' | 'ancestors' | 'warn' | 'describe' | 'emit' | 'v221'
 > & {
   /** The page's ruler guides, so board guides follow their board (omit: they stay). */
   pageGuides?: () => Record<string, Guide> | undefined;
@@ -444,6 +444,8 @@ export class GeometryEdit {
       const ignoreGeom = inComponentCopy(before) && this.keepsPlaceInCopy(id);
       const ops = Object.entries(patch)
         .filter(([k, v]) => JSON.stringify(before[k] ?? null) !== JSON.stringify(v ?? null))
+        // 2.21 reads "no flip" said another way as a flip override on a copy
+        .filter(([k, v]) => !(ctx.v221 && (k === 'flipX' || k === 'flipY') && !v && !before[k]))
         .map(([attr, val]) => ({
           type: 'set' as const,
           attr,
@@ -495,31 +497,53 @@ export class GeometryEdit {
     return out;
   }
 
-  /** Penpot `check-delta`: same position (±1px), size and orientation relative to the copy root. */
+  /** Penpot `check-delta` (2.19 to 2.21): same position (±1px), size and orientation in the copy. */
   private keepsPlaceInCopy(id: Uuid): boolean {
     const ctx = this.ctx;
     const rootId = [id, ...ctx.ancestors(id)].find((a) => {
       const s = ctx.shape(a);
-      return !!s && s.componentRoot === true;
+      return (
+        !!s &&
+        (s.componentRoot === true || (!!s.componentId && !ctx.shape(s.parentId as Uuid)?.shapeRef))
+      );
     });
     if (!rootId) return false;
-    const b = ctx.need(id);
-    const a = this.current(id);
-    const rb = ctx.need(rootId);
-    const ra = this.current(rootId);
-    const sel = (s: ShapeRecord) =>
-      s.selrect as unknown as { x: number; y: number; width: number; height: number };
-    const dx = sel(a).x - sel(ra).x - (sel(b).x - sel(rb).x);
-    const dy = sel(a).y - sel(ra).y - (sel(b).y - sel(rb).y);
-    const rot = (s: ShapeRecord) => Number(s.rotation ?? 0);
-    return (
-      Math.abs(dx) < 1 &&
-      Math.abs(dy) < 1 &&
-      Math.abs(sel(a).width - sel(b).width) < 1e-6 &&
-      Math.abs(sel(a).height - sel(b).height) < 1e-6 &&
-      Math.abs(rot(a) - rot(ra) - (rot(b) - rot(rb))) < 1e-6
-    );
+    return samePlace(ctx.need(id), this.current(id), ctx.need(rootId), this.current(rootId));
   }
+}
+
+/**
+ * Position and orientation are read on the copy root's own axes: a copy turned
+ * or flipped whole leaves its layers alone, and the turn or flip of a layer,
+ * the root too, is an override.
+ */
+function samePlace(
+  before: ShapeRecord,
+  after: ShapeRecord,
+  rootBefore: ShapeRecord,
+  rootAfter: ShapeRecord,
+): boolean {
+  const none = matrix(1, 0, 0, 1, 0, 0);
+  const place = (s: ShapeRecord, root: ShapeRecord) => {
+    const back = (root['transformInverse'] as Matrix | undefined) ?? none;
+    const own = (s['transform'] as Matrix | undefined) ?? none;
+    const c = centerOf(s);
+    const r = centerOf(root);
+    const [x, y] = [c.x - r.x, c.y - r.y];
+    const at = { x: back.a * x + back.c * y, y: back.b * x + back.d * y };
+    return { at, turn: s.id === root.id ? own : multiply(back, own) };
+  };
+  const p = place(before, rootBefore);
+  const q = place(after, rootAfter);
+  const size = (s: ShapeRecord) => s.selrect as unknown as { width: number; height: number };
+  const close = (x: number, y: number) => Math.abs(x - y) <= 1e-3;
+  return (
+    Math.abs(p.at.x - q.at.x) < 1 &&
+    Math.abs(p.at.y - q.at.y) < 1 &&
+    close(size(before).width, size(after).width) &&
+    close(size(before).height, size(after).height) &&
+    (['a', 'b', 'c', 'd'] as const).every((k) => close(p.turn[k], q.turn[k]))
+  );
 }
 
 type AxisMap = (

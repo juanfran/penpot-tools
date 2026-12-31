@@ -23,6 +23,7 @@ import {
   getComponent,
   hasCopyParent,
   hasLayout,
+  hasSwapGroup,
   instanceRoot,
   isFrame,
   isInstanceHead,
@@ -322,7 +323,11 @@ export function propagateToCopies(
     for (const pid of b.scratch.data.pages) {
       const objs = b.objects(pid);
       for (const s of Object.values(objs)) {
-        if (s.shapeRef !== ref || seen.has(s.id as Uuid)) continue;
+        // a head swapped in the 2.21 format copies its own component's main
+        const copied = hasSwapGroup(s)
+          ? getComponent(b.scratch, s.componentId as Uuid)?.mainInstanceId
+          : s.shapeRef;
+        if (copied !== ref || seen.has(s.id as Uuid)) continue;
         seen.add(s.id as Uuid);
         const touched = touchedOf(s);
         const patch: Rec = {};

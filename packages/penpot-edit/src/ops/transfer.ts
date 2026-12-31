@@ -38,6 +38,7 @@ import type { Change } from '@penpot-tools/penpot-model';
 import { moveShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
 import { resolveFont, type FontCatalog } from '@penpot-tools/penpot-text';
 import { inComponentCopy, ROOT_ID, type ShapeRecord } from '../apply/util.ts';
+import { hasSwapGroup, normalTouched } from '../components/model.ts';
 import { uniqueName } from '../pages/pages.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
@@ -271,6 +272,18 @@ export function transfer(
       n.shapeRef = map(n.shapeRef) as ShapeRecord['shapeRef'];
     if (n.componentId && !isMain(n) && !libs.has(compFileOf(n))) unlinkedCopies.add(compFileOf(n));
     if (!root && n.componentId && !isMain(n) && inSetComponent(x)) delete n.componentRoot;
+    if (root && hasSwapGroup(n)) {
+      // out of the copy it is swapped in, it copies its own component's main
+      const main = compFileOf(s) === sourceFile.id && components[String(s.componentId)];
+      if (!main)
+        src.fail(
+          `${src.describe(x)} is a swapped copy of a library's component inside another copy: copy the outer copy, or place the component there with components instantiate`,
+        );
+      n.shapeRef = main['mainInstanceId'] as ShapeRecord['shapeRef'];
+      const touched = normalTouched(n);
+      if (touched.length) n.touched = touched;
+      else delete n.touched;
+    }
   }
 
   /** `x` is part of a copy (its head at or above it) of a component regenerated here. */

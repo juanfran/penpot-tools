@@ -8,6 +8,7 @@
 import { liveObjects, shareFile } from '../clone-file.ts';
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
+import { isPenpot221File } from '../client/save-command.ts';
 import { diffOf, withDiffNotes } from '../diff.ts';
 import { invertChangesWithReport } from '../inverse.ts';
 import { ALL_ATTRS, captureEntityPrecondition } from '../preconditions.ts';
@@ -18,6 +19,8 @@ const asChange = (c: unknown) => c as Change;
 
 export class PlanBuilder {
   readonly scratch: ReplicaFile;
+  /** The file's override format (README "Two override formats"). */
+  readonly v221: boolean;
   readonly changes: Change[] = [];
   readonly warnings: string[] = [];
   readonly rootIds: Uuid[] = [];
@@ -26,6 +29,7 @@ export class PlanBuilder {
 
   constructor(readonly file: ReplicaFile) {
     this.scratch = shareFile(file);
+    this.v221 = isPenpot221File(file);
   }
 
   objects(pageId: Uuid): Objects {

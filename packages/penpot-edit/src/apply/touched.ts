@@ -7,6 +7,7 @@
  * to the main. Spec: `sync-attrs` in Penpot's `types/component.cljc` and
  * `set-shape-attr` in `types/container.cljc`, re-expressed here as data.
  */
+import { changedGroups, TOKEN_TEXT_GROUPS } from './text-overrides.ts';
 import { deepEqual, inComponentCopy, type ShapeRecord } from './util.ts';
 
 type Group = string;
@@ -102,9 +103,29 @@ export const SYNC_ATTRS: Readonly<Record<string, Group | GroupByType>> = {
   layoutItemAlignSelf: 'layout-item-align-self',
 };
 
+/** `SYNC_ATTRS` of Penpot 2.21: the flips sync, the deprecated attributes do not. */
+const SYNC_ATTRS_221: Readonly<Record<string, Group | GroupByType>> = (() => {
+  const { strokeWidth: _w, fillColor: _c, fillOpacity: _o, ...rest } = SYNC_ATTRS;
+  return {
+    ...rest,
+    flipX: 'flip-group',
+    flipY: 'flip-group',
+    contentScale: 'geometry-group',
+  };
+})();
+
+/** The table of a file: `v221` = `isPenpot221File`. */
+export function syncAttrs(v221: boolean): typeof SYNC_ATTRS {
+  return v221 ? SYNC_ATTRS_221 : SYNC_ATTRS;
+}
+
 /** Penpot `resolve-sync-group`. */
-export function resolveSyncGroup(shapeType: string | undefined, attr: string): Group | undefined {
-  const g = SYNC_ATTRS[attr];
+export function resolveSyncGroup(
+  shapeType: string | undefined,
+  attr: string,
+  table: typeof SYNC_ATTRS = SYNC_ATTRS,
+): Group | undefined {
+  const g = table[attr];
   if (g === undefined) return undefined;
   if (typeof g === 'string') return g;
   return shapeType ? g[shapeType] : undefined;
@@ -188,16 +209,21 @@ export function tokenAttrToShapeAttr(tokenAttr: string): string {
 }
 
 /** Penpot `get-token-groups`: groups touched by applying/unapplying tokens. */
-export function tokenGroups(shape: ShapeRecord, newApplied: unknown): Set<Group> {
+export function tokenGroups(shape: ShapeRecord, newApplied: unknown, v221 = false): Set<Group> {
   const oldA = (shape.appliedTokens ?? {}) as Record<string, unknown>;
   const newA = (newApplied ?? {}) as Record<string, unknown>;
   const changed = TOKEN_ATTR_KEYS.filter((k) => !deepEqual(oldA[k], newA[k]));
   const groups = new Set<Group>();
   for (const k of changed) {
+    if (v221 && shape.type === 'text' && k in TOKEN_TEXT_GROUPS) {
+      for (const g of [...TOKEN_TEXT_GROUPS[k]!, 'content-group']) groups.add(g);
+      continue;
+    }
     const g = resolveSyncGroup(shape.type, tokenAttrToShapeAttr(k));
     if (g) groups.add(g);
   }
   if (
+    !v221 &&
     shape.type === 'text' &&
     groups.size > 0 &&
     changed.some((k) => TOKEN_ATTRS_IN_TEXT_CONTENT.has(k))
@@ -355,6 +381,8 @@ export function textContentDiffType(a: unknown, b: unknown): Set<string> {
 export interface SetAttrOptions {
   ignoreTouched?: boolean;
   ignoreGeometry?: boolean;
+  /** The file is in the 2.21 format (`isPenpot221File`): its groups. */
+  v221?: boolean;
 }
 
 /**
@@ -370,18 +398,26 @@ export function setShapeAttr(
   opts: SetAttrOptions = {},
 ): void {
   const type = shape.type;
-  const group = resolveSyncGroup(type, attr);
+  const v221 = opts.v221 === true;
+  const group = resolveSyncGroup(type, attr, syncAttrs(v221));
   const prev = shape[attr];
   const ignore = opts.ignoreTouched === true || attr === 'positionData';
   const isGeometry =
-    (group === 'geometry-group' || (group === 'content-group' && type === 'path')) &&
+    (group === 'geometry-group' ||
+      group === 'flip-group' ||
+      (group === 'content-group' && type === 'path')) &&
     attr !== 'width' &&
     attr !== 'height';
   const equal = isGeometry ? closeAttrs(attr, val, prev, 1) : closeAttrs(attr, val, prev);
 
-  const groups = attr === 'appliedTokens' ? tokenGroups(shape, val) : new Set<string>();
-  if (group && !equal) {
+  const groups = attr === 'appliedTokens' ? tokenGroups(shape, val, v221) : new Set<string>();
+  if (group && !equal && v221 && type === 'text' && attr === 'content') {
+    if (inComponentCopy(shape) && !ignore)
+      for (const g of changedGroups(prev, val)) groups.add(g).add(group);
+  } else if (group && !equal) {
     groups.add(group);
+    // taken out of its layout's flow, it keeps the place the layout gave it
+    if (v221 && attr === 'layoutItemAbsolute' && val === true) groups.add('geometry-group');
     if (type === 'text' && attr === 'content') {
       for (const d of textContentDiffType(prev, val)) groups.add(d);
     }

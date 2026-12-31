@@ -8,6 +8,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
+import { rawSave } from '../../../../packages/penpot-edit/src/testing/raw-save.ts';
 
 const ROOT = '00000000-0000-0000-0000-000000000000';
 
@@ -338,7 +339,7 @@ export async function createFixtureFile(
       },
     },
   ];
-  await rpc(baseUrl, token, 'update-file', {
+  await rawSave((method, body) => rpc<{ rejected?: unknown }>(baseUrl, token, method, body), {
     id: fileId,
     revn: file.revn,
     vern: file.vern ?? 0,
