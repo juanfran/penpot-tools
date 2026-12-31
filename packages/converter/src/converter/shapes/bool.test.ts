@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { renderBool } from './bool';
-import type { BoolShape, Uuid, HexColor } from '../../penpot.types';
+import type { BoolShape, Gradient, Uuid, HexColor } from '../../penpot.types';
 import type { ConverterContext } from '../types';
 
 const ctx: ConverterContext = {
@@ -120,6 +120,32 @@ describe('renderBool', () => {
 
   it('includes display: none when hidden', () => {
     expect(renderBool(makeBool({ hidden: true }), ctx)).toContain('display: none;');
+  });
+
+  it('draws gradient fills and strokes, placed on the path', () => {
+    const gradient: Gradient = {
+      type: 'linear',
+      startX: 0,
+      startY: 0.5,
+      endX: 1,
+      endY: 0.5,
+      width: 1,
+      stops: [
+        { color: '#ff0000' as HexColor, opacity: 1, offset: 0 },
+        { color: '#0000ff' as HexColor, opacity: 1, offset: 1 },
+      ],
+    };
+    const html = renderBool(
+      makeBool({
+        fills: [{ fillColorGradient: gradient, fillOpacity: 0.5 }],
+        strokes: [{ strokeColorGradient: gradient, strokeWidth: 2 }],
+      }),
+      ctx,
+    );
+    expect(html).toContain('fill="url(#fill-grad-bool-1)" fill-opacity="0.5"');
+    expect(html).toContain('stroke="url(#stroke-grad-bool-1)"');
+    // page coordinates, as the path data its translate moves
+    expect(html).toContain('gradientTransform="matrix(100 0 0 100 10 45)"');
   });
 });
 
