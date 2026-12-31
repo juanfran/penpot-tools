@@ -144,6 +144,26 @@ describe('boolean', () => {
     );
   });
 
+  it('a boolean is stored as the version of the file computes it', () => {
+    const run = (migrations: string[]) => {
+      const f = { ...makeFile(), migrations };
+      const a = rect({ name: 'a', x: 300, y: 400, width: 20, height: 20 });
+      const b = rect({ name: 'b', x: 380, y: 400, width: 20, height: 20 });
+      const g = groupOf([a, b], { name: 'G' });
+      a.parentId = g.id;
+      b.parentId = g.id;
+      seed(f, f.pageId, [g, a, b]);
+      const plan = planEdit(f, {
+        pageId: f.pageId,
+        ops: [{ op: 'boolean', ids: g.id, type: 'intersection' }],
+      });
+      return obj(roundTrip(f, plan), f.pageId, g.id).selrect;
+    };
+    // the shapes do not meet: at the page's origin before 2.21, else where the group was
+    expect(run([])).toMatchObject({ x: 0, y: 0 });
+    expect(run(['0045-convert-component-overrides'])).toMatchObject({ x: 349.995, y: 409.995 });
+  });
+
   it('turns a group into a bool (group-to-bool)', () => {
     const s = scene();
     const plan = planEdit(s.f, {

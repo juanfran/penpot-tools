@@ -129,6 +129,7 @@ function roundedRectPath(
   r2: number,
   r3: number,
   r4: number,
+  before221: boolean,
 ): PathSegment[] {
   const p1 = P(x, y + r1);
   const p2 = P(x + r1, y);
@@ -146,8 +147,8 @@ function roundedRectPath(
   if (!same(p5, p6)) out.push(cornerArc(p5, p6, 'bottom-right', r3));
   out.push(lineTo(p7));
   if (!same(p7, p8)) out.push(cornerArc(p7, p8, 'bottom-left', r4));
-  // closed, so a stroke joins at the first corner too (Penpot >= 2.21; older ones end with a line)
-  out.push({ command: 'close-path' });
+  // closed, so a stroke joins at the first corner too
+  out.push(before221 ? lineTo(p1) : { command: 'close-path' });
   return out;
 }
 
@@ -166,7 +167,7 @@ function fixRadius4(w: number, h: number, r: [number, number, number, number]) {
   return f < 1 ? r.map((v) => v * f) : r;
 }
 
-function rectPath(s: PathSourceShape): PathSegment[] {
+function rectPath(s: PathSourceShape, before221: boolean): PathSegment[] {
   const x = s.x ?? 0;
   const y = s.y ?? 0;
   const w = s.width ?? 0;
@@ -179,12 +180,12 @@ function rectPath(s: PathSourceShape): PathSegment[] {
       const f = Math.min(1, zeroDiv(w, 2 * r1), zeroDiv(h, 2 * r1));
       rr = f < 1 ? r1 * f : r1;
     }
-    return roundedRectPath(x, y, w, h, rr, rr, rr, rr);
+    return roundedRectPath(x, y, w, h, rr, rr, rr, rr, before221);
   }
   const rs = r.every((v) => v != null)
     ? fixRadius4(w, h, r as [number, number, number, number])
     : r.map((v) => v ?? 0);
-  return roundedRectPath(x, y, w, h, rs[0]!, rs[1]!, rs[2]!, rs[3]!);
+  return roundedRectPath(x, y, w, h, rs[0]!, rs[1]!, rs[2]!, rs[3]!, before221);
 }
 
 /** `m` with the shape's flips applied. */
@@ -208,12 +209,14 @@ function center(s: PathSourceShape): Point {
  * included), circles, images and texts (their box) in page coordinates;
  * paths as stored; groups and boards as the concatenation of their
  * children's; bools recomputed from their children. `null` for what is no
- * path (`svg-raw`).
+ * path (`svg-raw`). `before221`: as Penpot < 2.21, which left a rect's
+ * outline open.
  */
 export function shapePathContent(
   s: PathSourceShape,
   lookup: ShapeLookup,
   report?: BoolContentReport,
+  before221 = false,
 ): PathSegment[] | null {
   switch (s.type) {
     case 'path':
@@ -222,7 +225,7 @@ export function shapePathContent(
     case 'frame':
       return (s.shapes ?? []).flatMap((id) => {
         const k = lookup(id);
-        return (k && shapePathContent(k, lookup, report)) ?? [];
+        return (k && shapePathContent(k, lookup, report, before221)) ?? [];
       });
     case 'bool':
       return toFloat32Content(
@@ -231,7 +234,7 @@ export function shapePathContent(
           (s.shapes ?? [])
             .map(lookup)
             .filter((k): k is PathSourceShape => !!k)
-            .map((k) => shapePathContent(k, lookup, report))
+            .map((k) => shapePathContent(k, lookup, report, before221))
             .filter((c): c is PathSegment[] => c !== null),
           report,
         ),
@@ -243,7 +246,7 @@ export function shapePathContent(
       const base = toFloat32Content(
         s.type === 'circle'
           ? circlePath(s.x ?? 0, s.y ?? 0, s.width ?? 0, s.height ?? 0)
-          : rectPath(s),
+          : rectPath(s, before221),
       );
       return toFloat32Content(transformPathContent(base, around(shapeTransform(s), center(s))));
     }
@@ -259,18 +262,19 @@ function boolKindOf(s: PathSourceShape): BoolKind {
 
 /**
  * `calc-bool-content`: the bool of the visible children that are not
- * `svg-raw`, bottom first. Float32, as stored.
+ * `svg-raw`, bottom first. Float32, as stored. `before221`: {@link shapePathContent}.
  */
 export function boolShapeContent(
   bool: PathSourceShape,
   lookup: ShapeLookup,
   report?: BoolContentReport,
+  before221 = false,
 ): PathSegment[] {
   const contents: PathSegment[][] = [];
   for (const id of bool.shapes ?? []) {
     const k = lookup(id);
     if (!k || k.hidden === true || k.type === 'svg-raw') continue;
-    const c = shapePathContent(k, lookup, report);
+    const c = shapePathContent(k, lookup, report, before221);
     if (c) contents.push(c);
   }
   return toFloat32Content(boolContent(boolKindOf(bool), contents, report));
@@ -284,12 +288,13 @@ export interface PathShapeGeometry {
 /**
  * `update-geometry`: selrect and points of a path-like shape from its
  * content, keeping its transform (rotation) around its current centre. Empty
- * content (a boolean whose shapes do not meet) keeps that centre too: Penpot
- * < 2.21 sent it to the page's origin.
+ * content (a boolean whose shapes do not meet) keeps that centre too;
+ * `before221`: it goes to the page's origin, as Penpot < 2.21 stores it.
  */
 export function pathShapeGeometry(
   s: PathSourceShape,
   content: readonly PathSegment[],
+  before221 = false,
 ): PathShapeGeometry {
   const transform = shapeTransform(s);
   const inverse = multiply(
@@ -299,7 +304,10 @@ export function pathShapeGeometry(
   const c = rectCenter(s.selrect ?? pathSelrect(content));
   const base = transformPathContent(content, around(inverse, c));
   const tIn = around(transform, c);
-  const box = base.length ? pathSelrect(base) : makeSelrect(c.x - 0.005, c.y - 0.005, 0.01, 0.01);
+  const box =
+    base.length || before221
+      ? pathSelrect(base)
+      : makeSelrect(c.x - 0.005, c.y - 0.005, 0.01, 0.01);
   const points = rectToPoints(box).map((p) => applyToPoint(tIn, p)) as Points;
   const pc = pointsCenter(points);
   const back = around(inverse, pc);

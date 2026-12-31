@@ -14,6 +14,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
+import { isPenpot221File } from '../client/index.ts';
 import { invertChanges } from '../inverse.ts';
 import { frame, group, rect, ROOT_ID, uuid } from '../testing/fixtures.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
@@ -377,19 +378,16 @@ describe.skipIf(!enabled)('applier conformance (real backend)', () => {
     const board = (before.data.pagesIndex[pageId]!.objects as Record<string, { shapes: Uuid[] }>)[
       ids['board']!
     ]!;
-    const outcome = await updateFile(before, [
-      ch({
-        type: 'reorder-children',
-        pageId,
-        parentId: ids['board'],
-        shapes: [...board.shapes].reverse(),
-      }),
-      ch({ type: 'mov-objects', pageId, parentId: ROOT_ID, shapes: [board.shapes[0]] }),
-    ]).then(
-      () => 'accepted' as const,
-      (e: unknown) => e,
-    );
-    if (outcome !== 'accepted') expect(String(outcome)).toMatch(/invalid-move/);
+    const v221 = isPenpot221File(before);
+    for (const [change, refused] of [
+      [{ type: 'reorder-children', parentId: ids['board'], shapes: [...board.shapes].reverse() }],
+      [{ type: 'mov-objects', parentId: ROOT_ID, shapes: [board.shapes[0]] }, v221],
+    ] as Array<[Record<string, unknown>, boolean?]>) {
+      const now = await readFile(fileId, features);
+      const save = updateFile(now, [ch({ ...change, pageId })]);
+      if (refused) await expect(save).rejects.toThrow(/invalid-move/);
+      else expect((await save).rejected).toBeUndefined();
+    }
     const after = await readFile(fileId, features);
     expect(
       (after.data.pagesIndex[pageId]!.objects as Record<string, { shapes: Uuid[] }>)[ids['board']!]!

@@ -30,6 +30,7 @@ import { toCamel } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
 import { pluginDataTarget } from './apply/library.ts';
 import { setMaskSelrect, updateBoolShape, updateGroupSelrect } from './apply/geometry.ts';
+import { isPenpot221File } from './client/save-command.ts';
 import { containerObjects, movObjectsInvalidReason, type ContainerRef } from './apply/shapes.ts';
 import { closeAttrs } from './apply/touched.ts';
 import {
@@ -490,7 +491,7 @@ function groupConsistent(file: ReplicaFile, cref: ContainerRef, id: Uuid): boole
   if (group.type === 'bool') {
     // content stored by the WASM editor (its own algorithm) is not what
     // `reg-objects` recomputes: restore it as it was
-    updateBoolShape(probe, objects);
+    updateBoolShape(probe, objects, isPenpot221File(file));
     return sameContent(probe['content'], group['content']);
   }
   if (probe.maskedGroup) setMaskSelrect(probe, kids[0]);

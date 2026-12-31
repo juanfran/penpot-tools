@@ -197,6 +197,24 @@ describe('Penpot 2.21 (update-file-v2)', () => {
     await expect(c.updateFile({ ...args, changes: [mov] })).rejects.toThrow('; and 1 more');
   });
 
+  it('a refused move names the layers Penpot did not find, not their new parent', async () => {
+    const { c } = v221({
+      reject: () =>
+        ({
+          type: 'validation',
+          code: 'invalid-move',
+          hint: 'move cannot be applied',
+          details: [
+            { code: 'invalid-move', parentId: PAGE, shapeIds: [SHAPE], reason: 'shape-not-found' },
+          ],
+        }) as never,
+    });
+    await c.getFile(FILE);
+    await expect(c.updateFile({ ...args, changes: [mov] })).rejects.toThrow(
+      `invalid-move at layer ${SHAPE} (shape-not-found)`,
+    );
+  });
+
   it('an answer that says nothing was written is not a success', async () => {
     const { c, server } = v221();
     await c.getFile(FILE);

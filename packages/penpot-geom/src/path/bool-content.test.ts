@@ -57,6 +57,9 @@ describe('shapes as paths', () => {
 
   it('rect (radius clamped) and ellipse outlines', () => {
     expect(serializePathData(shapePathContent(rect, lookup)!)).toBe('M0,0L100,0L100,100L0,100Z');
+    expect(serializePathData(shapePathContent(rect, lookup, undefined, true)!)).toBe(
+      'M0,0L100,0L100,100L0,100L0,0',
+    );
     const rounded = shapePathContent({ ...rect, r1: 80, r2: 80, r3: 80, r4: 80 }, lookup)!;
     // two 80px radii on a 100px side are scaled down to 50
     expect(rounded[1]).toMatchObject({ command: 'curve-to', params: { x: 50, y: 0 } });
@@ -86,5 +89,7 @@ describe('shapes as paths', () => {
     expect(g.selrect.x).toBeCloseTo(310, 1);
     expect(g.selrect.y).toBeCloseTo(420, 1);
     expect(g.selrect.width).toBeCloseTo(0.01);
+    const before = pathShapeGeometry({ id: 'b', type: 'bool', selrect: at } as never, [], true);
+    expect(before.selrect).toMatchObject({ x: 0, y: 0 });
   });
 });

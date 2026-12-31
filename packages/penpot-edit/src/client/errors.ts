@@ -57,7 +57,11 @@ function problems(details: unknown): string {
   const lines = (details as Record<string, unknown>[])
     .filter((d) => typeof d?.['code'] === 'string')
     .map((d) => {
-      const at = d['shapeId'] ?? d['parentId'];
+      // a refused move: the layers it could not find, or the parent
+      const moved = d['reason'] === 'shape-not-found' && Array.isArray(d['shapeIds']);
+      const at = moved
+        ? (d['shapeIds'] as unknown[]).slice(0, 3).join(', ')
+        : (d['shapeId'] ?? d['parentId']);
       const why = d['reason'] ?? d['hint'];
       return `${String(d['code'])}${at ? ` at layer ${String(at)}` : ''}${why ? ` (${String(why)})` : ''}`;
     });

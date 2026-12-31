@@ -144,6 +144,11 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
         at(ox, rect({ x: 0, y: 0, width: 50, height: 50 })),
         at(ox, rect({ x: 50, y: 0, width: 50, height: 50 })),
       ],
+      // one visible shape
+      (ox) => [
+        at(ox, rect({ x: 0, y: 0, width: 50, height: 50 })),
+        at(ox, rect({ x: 25, y: 25, width: 50, height: 50, hidden: true } as never)),
+      ],
       // degenerate: identical, near-coincident, touching, tangent, self-crossing
       (ox) => [
         at(ox, rect({ x: 0, y: 0, width: 100, height: 100 })),
@@ -228,8 +233,8 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
     for (const id of bools) {
       const b = objs[id]!;
       const report: { inexact?: boolean } = {};
-      const local = boolShapeContent(b as never, lookup, report);
-      const geo = pathShapeGeometry(b as never, local);
+      const local = boolShapeContent(b as never, lookup, report, !v221);
+      const geo = pathShapeGeometry(b as never, local, !v221);
       // coincident curves: not reproducible bit for bit, flagged (the replica re-reads)
       if (report.inexact) {
         inexact.push(`${String(b['name'])} #${bools.indexOf(id)}`);
@@ -241,8 +246,6 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
         problems.push(`${String(b['name'])} #${bools.indexOf(id)}: content\n  ${a}\n  ${l}`);
       const out: string[] = [];
       const sr = b['selrect'] as Rec;
-      // empty: Penpot < 2.21 sends it to the page's origin
-      if (!local.length && !v221) continue;
       for (const k of ['x', 'y', 'width', 'height'] as const)
         if (Math.abs((sr[k] as number) - geo.selrect[k]) > 1e-3) out.push(`selrect.${k}`);
       if (out.length) problems.push(`${String(b['name'])}: ${out.join(', ')}`);
@@ -307,6 +310,67 @@ describe.skipIf(!CONF.enabled)('type changes in one session (no re-read between 
       await fs.rm(dir, { recursive: true, force: true });
     }
   }, 120_000);
+});
+
+describe.skipIf(!CONF.enabled)('undo of a boolean after reading the file again', () => {
+  it('shapes that do not meet, and a single visible shape', async () => {
+    const client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
+    const dir = mkdtempSync(join(tmpdir(), 'penpot-bool-empty-'));
+    const journal = new Journal({ dir: join(dir, 'journal') });
+    const lock = { dir: join(dir, 'locks') };
+    const fileId = (
+      await client.createFile(CONF.projectId as Uuid, `bool-empty-${new Date().toISOString()}`)
+    ).id;
+    try {
+      const store = () => new ReplicaStore(client);
+      const pageId = (await client.getFile(fileId)).data.pages[0]!;
+      const groups = [{ x: 380 }, { x: 310, hidden: true }].map((second, i) => {
+        const kids = [
+          rect({ name: 'a', x: 300, y: 400 + 100 * i, width: 20, height: 20 }),
+          rect({ name: 'b', y: 400 + 100 * i, width: 20, height: 20, ...second } as never),
+        ];
+        const g = groupOf(kids, { name: `G${i}` });
+        for (const k of kids) k.parentId = g.id;
+        return [g, ...kids];
+      });
+      const seed = await executeWrite({
+        client,
+        store: store(),
+        fileId,
+        journal: null,
+        lock: false,
+        plan: raw(addAll(pageId, groups.flat())),
+      });
+      expect(seed.status).toBe('written');
+      const types = async () => {
+        const objs = (await client.getFile(fileId)).data.pagesIndex[pageId]!.objects;
+        return groups.map(([g]) => objs[g!.id]!.type);
+      };
+      const plan = planEdit(await store().get(fileId), {
+        pageId,
+        ops: [
+          { op: 'boolean', ids: groups[0]![0]!.id, type: 'intersection' },
+          { op: 'boolean', ids: groups[1]![0]!.id, type: 'union' },
+        ] as never,
+      });
+      const r = await executeWrite({ client, store: store(), fileId, journal, lock, plan });
+      expect(r.status, JSON.stringify(r.warnings)).toBe('written');
+      expect(await types()).toEqual(['bool', 'bool']);
+      const u = await executeUndo({
+        client,
+        store: store(),
+        fileId,
+        journal,
+        lock,
+        writeId: r.writeId!,
+      });
+      expect(u.status, JSON.stringify(u.failedPreconditions ?? u.warnings)).toBe('written');
+      expect(await types()).toEqual(['group', 'group']);
+    } finally {
+      await client.deleteFile(fileId).catch(() => undefined);
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe.skipIf(!CONF.enabled)('undo of an approximate boolean', () => {
