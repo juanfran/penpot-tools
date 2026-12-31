@@ -36,12 +36,12 @@ import {
   compose,
   DEFAULT_BOT,
   ensureProject,
-  frontendVersion,
   REPO,
   seedBot,
   tokenIsBot,
   waitForPenpot,
 } from './lib/penpot-instance.mjs';
+import { frontendInfo } from '../packages/penpot-edit/src/testing/conformance-env.ts';
 
 const PORT = process.env.PPV_PORT ?? '9101';
 const VERSION = process.env.PPV_PENPOT_VERSION ?? '2.19.5';
@@ -100,23 +100,19 @@ function settings(inst) {
 }
 
 async function cmdDevFrontend() {
-  const version = await frontendVersion(BASE);
+  const { version, devBuild } = await frontendInfo(BASE);
   if (!version) die(`no Penpot frontend at ${BASE}; run \`penpot-docker.mjs up\` first`);
-  const devBuild = () =>
-    fetch(`${BASE}/js/cljs-runtime/cljs.core.js`, { method: 'HEAD' }).then(
-      (r) => r.ok,
-      () => false,
-    );
-  if (await devBuild()) {
+  if (devBuild) {
     console.log(`DEV FRONTEND already in place (${version})`);
     return;
   }
-  const out = buildDevFrontend(version, process.env.PENPOT_DEV_FRONTEND_DIR);
+  const out = buildDevFrontend(version);
   const cp = compose(C, ['cp', `${path.join(out, 'js')}/.`, 'penpot-frontend:/var/www/app/js/'], {
     stdio: ['ignore', 'ignore', 'inherit'],
   });
   if (cp.status !== 0) die('could not copy the development build into penpot-frontend');
-  if (!(await devBuild())) die('the development build is not served after the copy');
+  if (!(await frontendInfo(BASE)).devBuild)
+    die('the development build is not served after the copy');
   console.log(`DEV FRONTEND ${version} (${path.relative(REPO, out)})`);
 }
 
@@ -134,7 +130,7 @@ async function cmdUp(flag) {
   const inst = await ensureSeed();
   inst.conformanceProjectId = await ensureProject(BASE, inst.token, inst.teamId, TEST_PROJECT_NAME);
   writeInstance(inst);
-  const front = await frontendVersion(BASE);
+  const front = await frontendInfo(BASE);
   if (process.env.GITHUB_ENV) {
     // Mask before anything could print it, then hand it to later steps.
     console.log(`::add-mask::${inst.token}`);
@@ -144,7 +140,7 @@ async function cmdUp(flag) {
     fs.appendFileSync(process.env.GITHUB_ENV, lines + '\n');
   }
   console.log(
-    `READY ${BASE} (Penpot ${VERSION}, frontend ${front ?? '?'}, team ${inst.teamId}, project ${inst.conformanceProjectId})`,
+    `READY ${BASE} (Penpot ${VERSION}, frontend ${front.version ?? '?'}, team ${inst.teamId}, project ${inst.conformanceProjectId})`,
   );
   if (flag) await cmdDevFrontend();
 }

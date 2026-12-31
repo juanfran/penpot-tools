@@ -8,21 +8,27 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-// Waiting and seeding are shared with scripts/penpot-docker.mjs (CI conformance).
-import { seedBot, tokenIsBot, waitForPenpot } from '../../../../scripts/lib/penpot-instance.mjs';
+// Shared with scripts/penpot-docker.mjs (CI conformance).
+import {
+  compose as dockerCompose,
+  DEFAULT_BOT as BOT,
+  login,
+  rpc as penpotRpc,
+  seedBot,
+  tokenIsBot,
+  waitForPenpot,
+} from '../../../../scripts/lib/penpot-instance.mjs';
 
 const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = path.resolve(SKILL_DIR, '../../..');
 const MCP_DIR = path.join(REPO, 'apps/mcp');
 const MCP_BIN = path.join(MCP_DIR, 'bin/mcp.mjs');
-const COMPOSE_FILE = path.join(SKILL_DIR, 'scripts/compose.yaml');
 const PROJECT = 'penpot-verify';
 const PORT = process.env.PPV_PORT ?? '9101';
 const VERSION = process.env.PPV_PENPOT_VERSION ?? '2.19.5';
 const BASE = `http://localhost:${PORT}`;
 const VERIFY_DIR = path.resolve(process.env.PPV_DIR ?? path.join(REPO, 'tmp/verify'));
 const INSTANCE_FILE = path.join(VERIFY_DIR, '.instance.json');
-const BOT = { fullname: 'Verify Bot', email: 'verify@example.com', password: 'Verify-penpot-123!' };
 
 const req = createRequire(path.join(MCP_DIR, 'package.json'));
 
@@ -48,13 +54,8 @@ function clearOutputs(...files) {
   for (const f of files) fs.rmSync(f, { force: true });
 }
 
-function compose(args, opts = {}) {
-  return spawnSync('docker', ['compose', '-p', PROJECT, '-f', COMPOSE_FILE, ...args], {
-    encoding: 'utf8',
-    env: { ...process.env, PPV_PORT: PORT, PPV_PENPOT_VERSION: VERSION },
-    ...opts,
-  });
-}
+const compose = (args, opts) =>
+  dockerCompose({ project: PROJECT, port: PORT, version: VERSION }, args, opts);
 
 function instance() {
   if (!fs.existsSync(INSTANCE_FILE)) die('no seeded instance; run `ppv up` first');
@@ -76,33 +77,7 @@ function nextSeq(dir) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function rpc(method, params = {}, { token, cookie, raw } = {}) {
-  const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
-  if (token) headers.Authorization = `Token ${token}`;
-  if (cookie) headers.Cookie = `auth-token=${cookie}`;
-  const res = await fetch(`${BASE}/api/main/methods/${method}`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(params),
-  });
-  if (raw) return res;
-  const text = await res.text();
-  if (!res.ok) throw new Error(`${method} → HTTP ${res.status}: ${text.slice(0, 500)}`);
-  return text ? JSON.parse(text) : null;
-}
-
-async function login() {
-  const res = await rpc(
-    'login-with-password',
-    { email: BOT.email, password: BOT.password },
-    { raw: true },
-  );
-  if (!res.ok) throw new Error(`login failed: HTTP ${res.status} ${await res.text()}`);
-  const cookies = res.headers.getSetCookie?.() ?? [res.headers.get('set-cookie') ?? ''];
-  const hit = cookies.map((c) => /auth-token=([^;]+)/.exec(c)).find(Boolean);
-  if (!hit) throw new Error('login returned no auth-token cookie');
-  return hit[1];
-}
+const rpc = (method, params, opts) => penpotRpc(BASE, method, params, opts);
 
 function loadPlaywright() {
   return req('playwright');
@@ -312,7 +287,6 @@ async function mcpClient(dir) {
   );
   const inst = instance();
   const env = { ...process.env };
-  delete env.PENPOT_TOKEN;
   Object.assign(env, {
     PENPOT_BASE_URL: BASE,
     PENPOT_TOKEN: inst.token,
@@ -513,7 +487,7 @@ async function cmdRender(runId, shapeName, label) {
   const file = await getFile(inst, run.fileId);
   const objects = pageOf(file, run.pageId).objects;
   const shape = findByName(objects, shapeName);
-  const cookie = await login();
+  const cookie = await login(BASE);
   const errors = [];
   await withBrowser(async (browser) => {
     const context = await browser.newContext({
@@ -735,7 +709,7 @@ async function cmdEditor(runId) {
   clearOutputs(out, summaryFile);
   // Revision before opening: the editor itself may write texts on open.
   const { revn } = await getFile(instance(), run.fileId);
-  const cookie = await login();
+  const cookie = await login(BASE);
   const errors = [];
   const consoleErrors = [];
   let errorScreen = null;
@@ -901,6 +875,18 @@ async function cmdAudit(runId, specArg, label = 'after', only) {
     if (!root) throw new Error(`root "${spec.root}" missing`);
     return findByName(Object.fromEntries(tree.map((x) => [x.id, x])), name);
   };
+  /** The layer called `name`; when there is none, `id` fails and null comes back. */
+  const layerFor = (id, name) => {
+    try {
+      return inRoot(name);
+    } catch (e) {
+      check(id, false, e.message);
+      return null;
+    }
+  };
+  /** The library item called `name`, with or without its path. */
+  const named = (list, name) =>
+    list.find((x) => x.name === name || `${x.path ? x.path + ' / ' : ''}${x.name}` === name);
 
   if (root && g.rootOnTop !== false) {
     const parent = objects[root.parentId];
@@ -964,13 +950,8 @@ async function cmdAudit(runId, specArg, label = 'after', only) {
   }
 
   for (const exp of spec.layers ?? []) {
-    let s;
-    try {
-      s = inRoot(exp.name);
-    } catch (e) {
-      check(`layer.${exp.name}`, false, e.message);
-      continue;
-    }
+    const s = layerFor(`layer.${exp.name}`, exp.name);
+    if (!s) continue;
     for (const [attr, want] of Object.entries(exp.attrs ?? {})) {
       const got = s[attr];
       const ok = canon(got) === canon(want);
@@ -1056,13 +1037,8 @@ async function cmdAudit(runId, specArg, label = 'after', only) {
     );
   }
   for (const ap of t.applied ?? []) {
-    let s;
-    try {
-      s = inRoot(ap.layer);
-    } catch (e) {
-      check(`tokens.applied.${ap.layer}.${ap.attr}`, false, e.message);
-      continue;
-    }
+    const s = layerFor(`tokens.applied.${ap.layer}.${ap.attr}`, ap.layer);
+    if (!s) continue;
     const got = s.appliedTokens?.[ap.attr];
     check(
       `tokens.applied.${ap.layer}.${ap.attr}`,
@@ -1089,9 +1065,7 @@ async function cmdAudit(runId, specArg, label = 'after', only) {
   const comps = Object.values(file.data?.components ?? {}).filter((c) => !c.deleted);
   const c = spec.components ?? {};
   for (const want of c.defined ?? []) {
-    const comp = comps.find(
-      (x) => x.name === want.name || `${x.path ? x.path + ' / ' : ''}${x.name}` === want.name,
-    );
+    const comp = named(comps, want.name);
     check(
       `components.defined.${want.name}`,
       comp,
@@ -1109,13 +1083,8 @@ async function cmdAudit(runId, specArg, label = 'after', only) {
     }
   }
   for (const inst of c.instances ?? []) {
-    let s;
-    try {
-      s = inRoot(inst.layer);
-    } catch (e) {
-      check(`components.instance.${inst.layer}`, false, e.message);
-      continue;
-    }
+    const s = layerFor(`components.instance.${inst.layer}`, inst.layer);
+    if (!s) continue;
     const comp = comps.find((x) => x.id === s.componentId);
     const variantOf = (x) =>
       (x?.variantProperties ?? []).map((p) => `${p.name}=${p.value}`).join(', ');
@@ -1136,18 +1105,11 @@ async function cmdAudit(runId, specArg, label = 'after', only) {
 
   const typos = Object.values(file.data?.typographies ?? {});
   for (const want of spec.typographies ?? []) {
-    const ty = typos.find(
-      (x) => x.name === want.name || `${x.path ? x.path + ' / ' : ''}${x.name}` === want.name,
-    );
+    const ty = named(typos, want.name);
     check(`typographies.defined.${want.name}`, ty, ty ? `typography ${ty.id}` : 'missing');
     for (const layer of want.usedBy ?? []) {
-      let s;
-      try {
-        s = inRoot(layer);
-      } catch (e) {
-        check(`typographies.used.${want.name}.${layer}`, false, e.message);
-        continue;
-      }
+      const s = layerFor(`typographies.used.${want.name}.${layer}`, layer);
+      if (!s) continue;
       const refs = textLeaves(s.content).map((l) => l.typographyRefId);
       const ok = ty && refs.length > 0 && refs.every((r) => r === ty.id);
       check(
@@ -1159,9 +1121,7 @@ async function cmdAudit(runId, specArg, label = 'after', only) {
   }
   const colors = Object.values(file.data?.colors ?? {});
   for (const want of spec.colors ?? []) {
-    const col = colors.find(
-      (x) => x.name === want.name || `${x.path ? x.path + ' / ' : ''}${x.name}` === want.name,
-    );
+    const col = named(colors, want.name);
     check(`colors.defined.${want.name}`, col, col ? `color ${col.color}` : 'missing');
   }
 

@@ -77,7 +77,7 @@ export async function login(base, bot = DEFAULT_BOT) {
     { raw: true },
   );
   if (!res.ok) throw new Error(`login failed: HTTP ${res.status} ${await res.text()}`);
-  const cookies = res.headers.getSetCookie?.() ?? [res.headers.get('set-cookie') ?? ''];
+  const cookies = res.headers.getSetCookie();
   const hit = cookies.map((c) => /auth-token=([^;]+)/.exec(c)).find(Boolean);
   if (!hit) throw new Error('login returned no auth-token cookie');
   return hit[1];
@@ -123,13 +123,4 @@ export async function ensureProject(base, token, teamId, name) {
   const hit = projects.find((p) => p.name === name && !p.deletedAt);
   if (hit) return hit.id;
   return (await rpc(base, 'create-project', { teamId, name }, { token })).id;
-}
-
-/** Build tag the frontend announces in `index.html` (`2.19.5-…`; `develop` on the devenv). */
-export async function frontendVersion(base) {
-  const html = await fetch(`${base}/`).then(
-    (r) => r.text(),
-    () => '',
-  );
-  return /config\.js\?version=([^"'&]+)/.exec(html)?.[1];
 }
