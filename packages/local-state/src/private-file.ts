@@ -44,21 +44,18 @@ export async function writePrivateFile(path: string, contents: string): Promise<
     await rm(tmp, { force: true }).catch(() => undefined);
     throw err;
   }
-  await chmod(path, FILE_MODE);
 }
 
 /**
- * Tighten an existing file to 0600 if group or others can access it. Returns
- * true when it changed something. Missing files are ignored.
+ * Tighten an existing file to 0600 if group or others can access it.
+ * Missing files are ignored.
  */
-export async function restrictFileMode(path: string): Promise<boolean> {
-  if (process.platform === 'win32') return false;
+export async function restrictFileMode(path: string): Promise<void> {
+  if (process.platform === 'win32') return;
   try {
     const info = await stat(path);
-    if ((info.mode & 0o077) === 0) return false;
-    await chmod(path, FILE_MODE);
-    return true;
+    if ((info.mode & 0o077) !== 0) await chmod(path, FILE_MODE);
   } catch {
-    return false;
+    // missing: nothing to tighten
   }
 }
