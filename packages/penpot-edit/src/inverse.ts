@@ -546,7 +546,8 @@ function prepRegObjects(
     if (groupConsistent(original, cref, g)) recomputeAtEnd(cref, g);
     else explicit.add(g);
   }
-  const placed = new Set([...explicit].filter((g) => keepsItsPlace(pre, objects[g]!)));
+  const before = containerObjects(original, cref);
+  const placed = new Set([...explicit].filter((g) => keepsItsPlace(original, before![g]!)));
   const prev = new Map(
     [...explicit].map((g) => [
       g,

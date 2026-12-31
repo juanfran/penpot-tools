@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { boolShapeContent, parsePathContent } from '@penpot-tools/penpot-geom';
 import { applyChanges } from '../apply/index.ts';
+import { invertChangesWithReport } from '../inverse.ts';
 import type { Uuid } from '../types.ts';
 import { PlanError } from './context.ts';
 import { planEdit } from './plan.ts';
@@ -186,6 +187,23 @@ describe('boolean', () => {
         const f2 = roundTrip(f, first);
         roundTrip(f2, planEdit(f2, { pageId: f.pageId, ops: [next as never] }));
       }
+      // two in one write: exact too, so nothing to warn about
+      const f3 = roundTrip(
+        f,
+        planEdit(f, {
+          pageId: f.pageId,
+          ops: [{ op: 'boolean', ids: g.id, type: 'intersection' }],
+        }),
+      );
+      const both = planEdit(f3, {
+        pageId: f.pageId,
+        ops: [
+          { op: 'boolean', ids: g.id, type: 'union' },
+          { op: 'move', ids: b.id, dx: -10 },
+        ],
+      });
+      roundTrip(f3, both);
+      expect(invertChangesWithReport(f3, both.changes).inexact).toEqual([]);
     },
   );
 
