@@ -1,5 +1,5 @@
-export type ColorFormat = 'hex' | 'rgb' | 'hsl' | 'oklch';
-export type UnitFormat = 'px' | 'rem' | 'em';
+export type ColorFormat = (typeof COLOR_FORMATS)[number];
+export type UnitFormat = (typeof UNIT_FORMATS)[number];
 
 export const COLOR_FORMATS = ['hex', 'rgb', 'hsl', 'oklch'] as const;
 export const UNIT_FORMATS = ['px', 'rem', 'em'] as const;
@@ -43,14 +43,19 @@ function parseAlpha(raw: string | undefined): number {
   return raw.endsWith('%') ? parseFloat(raw) / 100 : parseFloat(raw);
 }
 
-function parseRgbColor(s: string): RGBA | null {
-  const m = /^rgba?\(([^)]+)\)$/i.exec(s);
-  if (!m) return null;
-  const parts = m[1]
+/** The three or four arguments of a colour function, or null when `call` does not match. */
+function colorArgs(call: RegExp, s: string): string[] | null {
+  const parts = call
+    .exec(s)?.[1]
     .replace(/\//g, ',')
     .split(/[\s,]+/)
     .filter(Boolean);
-  if (parts.length < 3 || parts.length > 4) return null;
+  return parts && (parts.length === 3 || parts.length === 4) ? parts : null;
+}
+
+function parseRgbColor(s: string): RGBA | null {
+  const parts = colorArgs(/^rgba?\(([^)]+)\)$/i, s);
+  if (!parts) return null;
   return {
     r: parseChannel(parts[0]),
     g: parseChannel(parts[1]),
@@ -97,13 +102,8 @@ function rgbToHsl(r: number, g: number, b: number): { h: number; s: number; l: n
 }
 
 function parseHslColor(s: string): RGBA | null {
-  const m = /^hsla?\(([^)]+)\)$/i.exec(s);
-  if (!m) return null;
-  const parts = m[1]
-    .replace(/\//g, ',')
-    .split(/[\s,]+/)
-    .filter(Boolean);
-  if (parts.length < 3 || parts.length > 4) return null;
+  const parts = colorArgs(/^hsla?\(([^)]+)\)$/i, s);
+  if (!parts) return null;
   const h = parseFloat(parts[0]);
   const sat = parseFloat(parts[1]) / 100;
   const lig = parseFloat(parts[2]) / 100;
@@ -161,13 +161,8 @@ function parseOklchPart(raw: string, scale: number): number {
 }
 
 function parseOklchColor(s: string): RGBA | null {
-  const m = /^oklch\(([^)]+)\)$/i.exec(s);
-  if (!m) return null;
-  const parts = m[1]
-    .replace(/\//g, ',')
-    .split(/[\s,]+/)
-    .filter(Boolean);
-  if (parts.length < 3 || parts.length > 4) return null;
+  const parts = colorArgs(/^oklch\(([^)]+)\)$/i, s);
+  if (!parts) return null;
   const L = parseOklchPart(parts[0], 1);
   const C = parseOklchPart(parts[1], 0.4);
   const h = parseFloat(parts[2]);
@@ -176,26 +171,20 @@ function parseOklchColor(s: string): RGBA | null {
 }
 
 function parseColor(s: string): RGBA | null {
-  if (s.startsWith('#')) return parseHexColor(s);
-  if (/^rgba?\(/i.test(s)) return parseRgbColor(s);
-  if (/^hsla?\(/i.test(s)) return parseHslColor(s);
-  if (/^oklch\(/i.test(s)) return parseOklchColor(s);
-  return null;
+  return parseHexColor(s) ?? parseRgbColor(s) ?? parseHslColor(s) ?? parseOklchColor(s);
+}
+
+function roundChannel(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n)));
 }
 
 function to2Hex(n: number): string {
-  return Math.max(0, Math.min(255, Math.round(n)))
-    .toString(16)
-    .padStart(2, '0');
+  return roundChannel(n).toString(16).padStart(2, '0');
 }
 
 function formatHexColor(c: RGBA): string {
   const base = `#${to2Hex(c.r)}${to2Hex(c.g)}${to2Hex(c.b)}`;
   return c.a < 1 ? `${base}${to2Hex(c.a * 255)}` : base;
-}
-
-function roundChannel(n: number): number {
-  return Math.max(0, Math.min(255, Math.round(n)));
 }
 
 function formatRgbColor(c: RGBA): string {

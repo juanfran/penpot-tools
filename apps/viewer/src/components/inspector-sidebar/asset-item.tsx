@@ -5,13 +5,13 @@ export function AssetItem({ asset }: { asset: Asset }) {
   return (
     <div className="flex items-center gap-2 rounded-md border border-gray-100 bg-gray-50 p-2">
       <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded border border-gray-200 bg-white">
-        {asset.kind === 'image' && asset.src ? (
+        {asset.kind === 'image' ? (
           <img src={asset.src} alt="" className="max-h-full max-w-full object-contain" />
         ) : (
           <div
             className="flex h-full w-full items-center justify-center [&>svg]:max-h-full [&>svg]:max-w-full"
             // react-doctor-disable-next-line react/no-danger
-            dangerouslySetInnerHTML={{ __html: asset.svg ?? '' }}
+            dangerouslySetInnerHTML={{ __html: asset.svg }}
           />
         )}
       </div>

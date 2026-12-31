@@ -15,11 +15,12 @@ import { prepareAssetDownloadFn } from '#/lib/server/asset-download';
 import { type Asset, downloadPreparedAsset } from './assets';
 import { Segmented } from './segmented';
 
-const IMAGE_FORMATS: Array<{ label: string; value: ImageOutputFormat }> = [
-  { label: 'WebP', value: 'image/webp' },
-  { label: 'JPEG', value: 'image/jpeg' },
-  { label: 'PNG', value: 'image/png' },
-];
+const IMAGE_FORMAT_LABELS: Record<ImageOutputFormat, string> = {
+  'image/webp': 'WebP',
+  'image/jpeg': 'JPEG',
+  'image/png': 'PNG',
+};
+const IMAGE_FORMATS = Object.keys(IMAGE_FORMAT_LABELS) as ImageOutputFormat[];
 
 export function AssetDownloadDialog({ asset }: { asset: Asset }) {
   const [open, setOpen] = useState(false);
@@ -43,7 +44,7 @@ export function AssetDownloadDialog({ asset }: { asset: Asset }) {
     setBusy(true);
     setError(null);
     try {
-      if (asset.kind === 'image' && asset.src) {
+      if (asset.kind === 'image') {
         const result = await prepareAssetDownloadFn({
           data:
             mode === 'optimized'
@@ -64,7 +65,7 @@ export function AssetDownloadDialog({ asset }: { asset: Asset }) {
                 },
         });
         downloadPreparedAsset(result);
-      } else if (asset.kind === 'svg' && asset.svg) {
+      } else {
         const result = await prepareAssetDownloadFn({
           data:
             mode === 'optimized'
@@ -200,25 +201,13 @@ function ImageOptions({
 }) {
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-1.5">
-        <span className="text-[10px] tracking-wider text-gray-400 uppercase">Format</span>
-        <div className="inline-flex overflow-hidden rounded border border-gray-200 bg-gray-50">
-          {IMAGE_FORMATS.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              onClick={() => onFormatChange(item.value)}
-              className={
-                format === item.value
-                  ? 'bg-white px-2 py-0.5 font-mono text-[10px] text-gray-800 shadow-sm'
-                  : 'px-2 py-0.5 font-mono text-[10px] text-gray-400 hover:text-gray-600'
-              }
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <Segmented
+        label="Format"
+        value={format}
+        onChange={onFormatChange}
+        options={IMAGE_FORMATS}
+        optionLabels={IMAGE_FORMAT_LABELS}
+      />
 
       <label className="grid gap-1.5">
         <div className="flex items-center justify-between">

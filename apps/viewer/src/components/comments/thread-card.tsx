@@ -90,7 +90,7 @@ function AnchorRow({
   onSelectShape,
 }: {
   thread: DesignCommentThread;
-  onSelectShape?: (shapeId: string) => void;
+  onSelectShape: (shapeId: string) => void;
 }) {
   const { anchor } = thread;
   if (anchor.kind === 'shape' && anchor.shapeId) {
@@ -103,17 +103,15 @@ function AnchorRow({
             <span className="text-gray-400"> · {anchor.path}</span>
           )}
         </span>
-        {onSelectShape && (
-          <button
-            type="button"
-            onClick={() => onSelectShape(shapeId)}
-            className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800"
-            title="Select this layer"
-          >
-            <Crosshair size={12} />
-            Select
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => onSelectShape(shapeId)}
+          className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800"
+          title="Select this layer"
+        >
+          <Crosshair size={12} />
+          Select
+        </button>
       </div>
     );
   }
@@ -121,23 +119,17 @@ function AnchorRow({
     return (
       <div className="flex flex-wrap items-center gap-1 text-xs text-gray-500">
         <span>Next to</span>
-        {anchor.nearBoards.map((board) =>
-          onSelectShape ? (
-            <button
-              key={board.id}
-              type="button"
-              onClick={() => onSelectShape(board.id)}
-              className="rounded px-1 font-medium text-gray-700 transition-colors hover:bg-gray-100"
-              title={`Select board (${board.distance}px away)`}
-            >
-              {board.name}
-            </button>
-          ) : (
-            <span key={board.id} className="font-medium text-gray-700">
-              {board.name}
-            </span>
-          ),
-        )}
+        {anchor.nearBoards.map((board) => (
+          <button
+            key={board.id}
+            type="button"
+            onClick={() => onSelectShape(board.id)}
+            className="rounded px-1 font-medium text-gray-700 transition-colors hover:bg-gray-100"
+            title={`Select board (${board.distance}px away)`}
+          >
+            {board.name}
+          </button>
+        ))}
       </div>
     );
   }
@@ -157,8 +149,8 @@ export function CommentThreadCard({
   ref,
 }: {
   thread: DesignCommentThread;
-  onClose?: () => void;
-  onSelectShape?: (shapeId: string) => void;
+  onClose: () => void;
+  onSelectShape: (shapeId: string) => void;
   className?: string;
   style?: CSSProperties;
   ref?: Ref<HTMLDivElement>;
@@ -183,7 +175,7 @@ export function CommentThreadCard({
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
-          onClose?.();
+          onClose();
         }
       }}
     >
@@ -196,18 +188,16 @@ export function CommentThreadCard({
             Resolved
           </span>
         )}
-        {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            {...{ [COMMENT_CARD_CLOSE_ATTR]: '' }}
-            className="ml-auto rounded p-1 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
-            title="Close"
-            aria-label="Close thread"
-          >
-            <X size={14} />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onClose}
+          {...{ [COMMENT_CARD_CLOSE_ATTR]: '' }}
+          className="ml-auto rounded p-1 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
+          title="Close"
+          aria-label="Close thread"
+        >
+          <X size={14} />
+        </button>
       </div>
       <div className="border-b border-gray-100 px-3 py-1.5">
         <AnchorRow thread={thread} onSelectShape={onSelectShape} />

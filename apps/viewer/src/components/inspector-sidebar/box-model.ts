@@ -33,13 +33,6 @@ function expandSides(shorthand: string | null | undefined): [number, number, num
   return [vals[0], vals[1], vals[2], vals[3]];
 }
 
-// Extract border width from shorthand like "1px solid #000" or "2px"
-function parseBorderShorthand(value: string | null | undefined): number {
-  if (!value || value === 'none' || value === '0') return 0;
-  const first = value.trim().split(/\s+/)[0];
-  return parsePx(first ?? null);
-}
-
 function nearestDataIdAncestor(el: Element): Element | null {
   let p: Element | null = el.parentElement;
   while (p) {
@@ -64,21 +57,16 @@ function readCanvasScale(): number {
 // "Shape siblings" share the same nearest-data-id ancestor, treating wrapper
 // divs without data-id as transparent.
 export function computeMargins(selectedShapeId: string): Margins {
-  if (typeof document === 'undefined') return EMPTY_MARGINS;
-
   const selected = document.querySelector<HTMLElement>(
     `[data-id="${CSS.escape(selectedShapeId)}"]`,
   );
   if (!selected) return EMPTY_MARGINS;
 
   const scale = readCanvasScale();
-  if (!isFinite(scale) || scale === 0) return EMPTY_MARGINS;
 
   const parent = nearestDataIdAncestor(selected);
   const candidates = Array.from(document.querySelectorAll<HTMLElement>('[data-id]'));
   const siblings = candidates.filter((c) => c !== selected && nearestDataIdAncestor(c) === parent);
-
-  if (siblings.length === 0) return EMPTY_MARGINS;
 
   const selRect = selected.getBoundingClientRect();
   const out: Margins = { top: null, right: null, bottom: null, left: null };
@@ -120,41 +108,13 @@ export function extractBoxModel(
 
   if (!el) return { width: nodeWidth, height: nodeHeight, padding: zero4, border: zero4 };
 
-  // The rendered element might be the flex-child inner div (width: 100%; height: 100%).
-  // Real layout styles live on it directly. If it has no meaningful styles, try first child.
-  let styleEl: HTMLElement = el;
-  let decls = parseStyleDecls(el.getAttribute('style') ?? '');
-  const meaningful = decls.filter(({ prop }) => prop !== 'width' && prop !== 'height');
-  if (meaningful.length === 0 && el.children.length === 1) {
-    styleEl = el.firstElementChild as HTMLElement;
-    decls = parseStyleDecls(styleEl?.getAttribute('style') ?? '');
-  }
+  const decls = parseStyleDecls(el.getAttribute('style') ?? '');
+  const get = (prop: string) => decls.find((d) => d.prop === prop)?.value;
 
-  const get = (prop: string) => decls.find((d) => d.prop === prop)?.value ?? null;
-  const getPx = (prop: string, fallback: number) => {
-    const v = get(prop);
-    return v !== null ? parsePx(v) : fallback;
-  };
-
-  // --- Padding ---
-  const [pt0, pr0, pb0, pl0] = expandSides(get('padding'));
-  const padding: [number, number, number, number] = [
-    getPx('padding-top', pt0),
-    getPx('padding-right', pr0),
-    getPx('padding-bottom', pb0),
-    getPx('padding-left', pl0),
-  ];
-
-  // --- Border ---
-  const borderAll = parseBorderShorthand(get('border'));
-  const bwShorthand = get('border-width') ?? (borderAll > 0 ? `${borderAll}px` : null);
-  const [bwt0, bwr0, bwb0, bwl0] = expandSides(bwShorthand);
-  const border: [number, number, number, number] = [
-    getPx('border-top-width', bwt0),
-    getPx('border-right-width', bwr0),
-    getPx('border-bottom-width', bwb0),
-    getPx('border-left-width', bwl0),
-  ];
+  const padding = expandSides(get('padding'));
+  // "1px solid #000": the width comes first
+  const borderWidth = parsePx(get('border'));
+  const border: BoxModel['border'] = [borderWidth, borderWidth, borderWidth, borderWidth];
 
   return { width: nodeWidth, height: nodeHeight, padding, border };
 }
