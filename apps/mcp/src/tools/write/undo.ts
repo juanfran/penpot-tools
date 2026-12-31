@@ -24,8 +24,7 @@ import { sourceText } from '../../call-notices.ts';
 import { pageName, resolveIds } from '../target.ts';
 import { noteAgentWrite } from '../../session.ts';
 import type { McpContentBlock } from '../../screenshot.ts';
-import { shotContent, takeShot } from '../../shots.ts';
-import { formatDiffBlock, positionsOf, shotTarget, type Pos } from './run.ts';
+import { formatDiffBlock, positionsOf, writeShot, type Pos } from './run.ts';
 import { WRITE_ANNOTATIONS } from './schemas.ts';
 import { commentSteps, undoCommentsWrite } from './comments-undo.ts';
 import { fetchProfile } from '../../penpot-api.ts';
@@ -50,10 +49,7 @@ export function registerUndoTool(server: McpServer): void {
       // a copy-to-file made on its target file)
       const journaled = fileId
         ? undefined
-        : (fileOfWrite(writeId) ??
-          (await getJournal()
-            .fileOf(writeId)
-            .catch(() => undefined)));
+        : (fileOfWrite(writeId) ?? (await getJournal().fileOf(writeId)));
       const resolved = fileId || journaled ? undefined : await resolveIds({});
       const target = fileId ?? journaled ?? resolved!.fileId;
       const source = fileId
@@ -82,11 +78,10 @@ export function registerUndoTool(server: McpServer): void {
         },
       } as typeof pre;
       // a comments call: its steps, not file changes (comments-undo.ts)
-      const steps = commentSteps(
-        await getJournal()
-          .get(target as Uuid, writeId)
-          .catch(() => undefined),
-      );
+      const entry = await getJournal()
+        .get(target as Uuid, writeId)
+        .catch(() => undefined);
+      const steps = commentSteps(entry);
       if (steps) {
         const r = await undoCommentsWrite({
           token,
@@ -117,9 +112,7 @@ export function registerUndoTool(server: McpServer): void {
         });
       } catch (err) {
         if (err instanceof UndoNotFoundError) {
-          const elsewhere = await getJournal()
-            .fileOf(writeId)
-            .catch(() => undefined);
+          const elsewhere = await getJournal().fileOf(writeId);
           return fail(
             elsewhere && elsewhere !== target
               ? `undo: write ${writeId} was made on file ${elsewhere}, not ${target}: call undo({writeId}) without fileId, or with fileId:"${elsewhere}".`
@@ -152,14 +145,7 @@ export function registerUndoTool(server: McpServer): void {
         ...(res.tokenLevel ? [res.tokenLevel] : []),
       ];
       // a library sync undone: the file keeps the sync date it was marked with
-      const label =
-        status === 'written'
-          ? (
-              await getJournal()
-                .get(target as Uuid, writeId)
-                .catch(() => undefined)
-            )?.label
-          : undefined;
+      const label = status === 'written' ? entry?.label : undefined;
       if (label === 'library sync-consumers' || label === 'library pull-updates')
         lines.push(
           "note: the file stays marked synced with its libraries (Penpot's update notice will not offer these changes again); library({ops:[{op:'pull-updates'}]}) on it re-applies them.",
@@ -209,26 +195,17 @@ export function registerUndoTool(server: McpServer): void {
       const failed = status === 'refused' || status === 'rejected';
       const content: McpContentBlock[] = [{ type: 'text', text: lines.join('\n') }];
       if (screenshot && !failed && post && shotPage) {
-        try {
-          const { ids, crop } = shotTarget(post, shotPage, {
-            ...res.plan,
-            diff: res.plan.diff.filter((d) => d.pageId === shotPage),
-          });
-          const shot = await takeShot({
+        const plan = { ...res.plan, diff: res.plan.diff.filter((d) => d.pageId === shotPage) };
+        content.push(
+          ...(await writeShot({
             ctx,
             fileId: target,
             pageId: shotPage,
-            ids,
-            ...(crop ? { crop } : {}),
             file: post,
-            ...(status === 'dry-run'
-              ? { approximateOnly: 'dry run: nothing saved for Penpot to render' }
-              : {}),
-          });
-          content.push(...shotContent(shot, 'screenshot'));
-        } catch (err) {
-          content.push({ type: 'text', text: `screenshot failed: ${(err as Error).message}` });
-        }
+            plan,
+            dryRun: status === 'dry-run',
+          })),
+        );
       }
       return failed ? { content, isError: true } : { content };
     }),

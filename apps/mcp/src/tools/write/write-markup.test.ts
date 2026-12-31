@@ -282,6 +282,9 @@ describe('write_markup: data-component copies', () => {
 describe('write_markup images', () => {
   const PNG =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const svg = (w: number) =>
+    `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20"></svg>`).toString('base64')}`;
+
   it('uploads only when the write is sent: a refused call uploads nothing', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
@@ -307,8 +310,6 @@ describe('write_markup images', () => {
   it('a responsive background: only the one the layout takes is uploaded and counted', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
-    const svg = (w: number) =>
-      `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20"></svg>`).toString('base64')}`;
     const markup =
       `<style>.hero{background-image:url(${svg(41)})}` +
       ` @media (max-width:768px){.hero{background-image:url(${svg(42)})}}</style>` +
@@ -330,8 +331,6 @@ describe('write_markup images', () => {
   it('a page without a width takes the background of its 1440 px layout', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
-    const svg = (w: number) =>
-      `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20"></svg>`).toString('base64')}`;
     const markup =
       `<style>.hero{background-image:url(${svg(32)})}` +
       ` @media (min-width:1024px){.hero{background-image:url(${svg(33)})}}` +
@@ -452,7 +451,6 @@ describe('write_markup images', () => {
     expect(moved.isError, moved.text).toBe(false);
     const stale = row.text
       .replace(/(data-id="[^"]+"[^>]*data-name="R1"[^>]*style=")/, '$1opacity:0.8;')
-      .replace(/(<div[^>]*data-name="R1"[^>]*>)/, `$1`)
       .replace(/(<\/div>\s*)$/, `${img}$1`);
     expect(stale).toContain('data-name="Pic"');
     expect(stale).toContain('opacity:0.8');

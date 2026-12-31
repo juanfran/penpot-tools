@@ -15,7 +15,8 @@ import {
   type DiffEntry,
   type OtherDiffEntry,
   type ReplicaFile,
-  type TokenWritePlan,
+  type TextToMeasure,
+  type Uuid,
   type WritePlan,
   type WriteResult,
   ROOT_ID,
@@ -112,7 +113,6 @@ export async function completeTexts(
   ctx: EngineContext,
   file: ReplicaFile,
   plan: WritePlan,
-  pageId: string,
 ): Promise<{ plan: WritePlan; warnings: string[] }> {
   if (plan.changes.length === 0) return { plan, warnings: [] };
   let post: ReplicaFile;
@@ -122,7 +122,7 @@ export async function completeTexts(
     return { plan, warnings: [] };
   }
   const ids = touchedIds(plan.changes);
-  const texts: Array<{ pageId: string; id: string }> = [];
+  const texts: TextToMeasure[] = [];
   for (const pid of post.data.pages) {
     const objects = (post.data.pagesIndex[pid]?.objects ?? {}) as unknown as Record<
       string,
@@ -132,7 +132,7 @@ export async function completeTexts(
       const s = objects[id];
       if (!s || s['type'] !== 'text') continue;
       const pd = s['positionData'];
-      if (!Array.isArray(pd) || pd.length === 0) texts.push({ pageId: pid, id });
+      if (!Array.isArray(pd) || pd.length === 0) texts.push({ pageId: pid, id: id as Uuid });
     }
   }
   if (texts.length === 0) return { plan, warnings: [] };
@@ -151,20 +151,18 @@ export async function completeTexts(
     const renderer = await writeRenderer(ctx.client, file.teamId);
     const measured = await measureTextChanges(
       file,
-      { ...plan, textsToMeasure: texts } as unknown as TokenWritePlan,
+      { ...plan, textsToMeasure: texts },
       { ...opts, renderer },
     );
     // Keep what the measured plan does not carry (intents, per-op results…).
     const out: WritePlan = {
       ...plan,
       ...measured,
-      ...(plan.intents ? { intents: plan.intents } : {}),
       // The texts now have position data: drop the planners' "cleared" notes.
       warnings: measured.warnings.filter((w) => !CLEARED_PD.test(w)),
     };
     return { plan: out, warnings: [] };
   } catch (err) {
-    void pageId;
     return {
       plan,
       warnings: [
@@ -564,11 +562,7 @@ export function shotTarget(
   };
 }
 
-/** Top-level boards that contain the diff's shapes (for the screenshot). */
-export function shotIds(file: ReplicaFile, pageId: string, plan: WritePlan): string[] {
-  return shotPlan(file, pageId, plan).ids;
-}
-
+/** Top-level boards that contain the diff's shapes. */
 function shotPlan(
   file: ReplicaFile,
   pageId: string,
@@ -645,9 +639,32 @@ function shotPlan(
   return { ids: out, touched, area };
 }
 
+/** The screenshot of a write: the boards it touched, or why there is none. */
+export async function writeShot(o: {
+  ctx: EngineContext;
+  fileId: string;
+  pageId: string;
+  /** The file as written (dry run: the preview). */
+  file: ReplicaFile;
+  plan: WritePlan;
+  dryRun: boolean;
+}): Promise<McpContentBlock[]> {
+  const { dryRun, plan, ...where } = o;
+  try {
+    const shot = await takeShot({
+      ...where,
+      ...shotTarget(o.file, o.pageId, plan),
+      ...(dryRun ? { approximateOnly: 'dry run: nothing saved for Penpot to render' } : {}),
+    });
+    return shotContent(shot, 'screenshot');
+  } catch (err) {
+    return [{ type: 'text', text: `screenshot failed: ${(err as Error).message}` }];
+  }
+}
+
 export async function runWrite(call: WriteCall): Promise<ToolResult> {
   const { ctx, fileId, pageId } = call;
-  const measured = await completeTexts(ctx, call.base, call.plan, pageId);
+  const measured = await completeTexts(ctx, call.base, call.plan);
   // One call = one decision: all of it or nothing, unless the tool opted out.
   const plan = call.atomic === false ? measured.plan : { ...measured.plan, atomic: true };
   const basedOn = call.basedOn ?? (call.markup ? undefined : readBase(ctx, fileId));
@@ -781,23 +798,17 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   if (call.screenshot && (status === 'written' || status === 'dry-run' || status === 'noop')) {
     const file =
       status === 'dry-run' ? res.preview! : (ctx.store.peek(fileId as never) ?? call.base);
-    const { ids, crop } = shotTarget(file, pageId, res.plan.diff.length ? res.plan : call.plan);
-    try {
-      const shot = await takeShot({
+    const shown = res.plan.diff.length ? res.plan : call.plan;
+    content.push(
+      ...(await writeShot({
         ctx,
         fileId,
         pageId,
-        ids,
-        ...(crop ? { crop } : {}),
         file,
-        ...(status === 'dry-run'
-          ? { approximateOnly: 'dry run: nothing saved for Penpot to render' }
-          : {}),
-      });
-      content.push(...shotContent(shot, 'screenshot'));
-    } catch (err) {
-      content.push({ type: 'text', text: `screenshot failed: ${(err as Error).message}` });
-    }
+        plan: shown,
+        dryRun: status === 'dry-run',
+      })),
+    );
   }
   return failed ? { content, isError: true } : { content };
 }

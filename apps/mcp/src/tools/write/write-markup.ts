@@ -420,17 +420,16 @@ export function registerWriteMarkupTool(server: McpServer): void {
       // the viewer's layer only when the call is on the viewer's file and page (ids.shapeId)
       if (!target) target = ids.shapeId ?? 'page';
       if (target === ROOT_ID) target = 'page';
+      const targetName =
+        current.data.pagesIndex[pageId as never]?.objects[target as never]?.name ?? target;
       if (headerless) {
-        const name = (current.data.pagesIndex[pageId as never]?.objects as never)?.[target]?.[
-          'name'
-        ];
         const dropped = /Editable markup of/.test(markupSrc)
           ? ' (get_html puts it right above "Editable markup of…": send its text back whole)'
           : '';
         const how =
           target === 'page'
             ? 'target: the page (top-level layers keep their place unless the markup positions them)'
-            : `target: ${target === inferred ? "the root element's data-id" : args.target ? 'as passed' : 'the viewer selection'}, "${name ?? target}"`;
+            : `target: ${target === inferred ? "the root element's data-id" : args.target ? 'as passed' : 'the viewer selection'}, "${targetName}"`;
         warnings.push(
           `no <!-- penpot … --> header line${dropped}. ${how}. Without it, changes others made since your read are not checked and may be reverted.`,
         );
@@ -468,10 +467,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
         markup = kept.markup;
         if (kept.dropped.length)
           warnings.push(
-            `the root's placement (${kept.dropped.join('; ')}) was not applied: without the header it cannot tell page from parent coordinates, so "${
-              (current.data.pagesIndex[pageId as never]?.objects as never)?.[target]?.['name'] ??
-              target
-            }" stays where it is (move it with edit move).`,
+            `the root's placement (${kept.dropped.join('; ')}) was not applied: without the header it cannot tell page from parent coordinates, so "${targetName}" stays where it is (move it with edit move).`,
           );
       }
       const images = await uploadImages(
