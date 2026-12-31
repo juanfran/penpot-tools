@@ -17,6 +17,8 @@ afterEach(async () => {
   h = undefined;
 });
 
+/** An editable read without its `<!-- penpot file=…` line. */
+const withoutHeader = (text: string) => text.replace(/^<!-- penpot file=.*\n/gm, '');
 const targetOf = (text: string) => /^target: .*$/m.exec(text)?.[0] ?? '';
 
 /**
@@ -152,11 +154,7 @@ describe('a write_markup patch without its header line', () => {
     expect(moved.text).toMatch(/~ Recipe card \[moved 0,0 → 200,120 with 7 inside\]\n/);
     expect(moved.text.match(/^~ /gm)).toHaveLength(1);
     const read = await h.callTool('get_html', { editable: true, shapeId: fx.ids.card });
-    const headerless = read.text
-      .split('\n')
-      .filter((l) => !l.startsWith('<!-- penpot file='))
-      .join('\n')
-      .replace('Lemon risotto', 'Pea risotto');
+    const headerless = withoutHeader(read.text).replace('Lemon risotto', 'Pea risotto');
     expect(headerless).toContain('Editable markup of');
     const res = await h.callTool('write_markup', { markup: headerless });
     expect(res.isError, res.text).toBe(false);
@@ -169,10 +167,7 @@ describe('a write_markup patch without its header line', () => {
     expect(card).toMatchObject({ x: 200, y: 120 });
     // sent again unchanged: nothing to write, its warnings under their header
     const again = await h.callTool('get_html', { editable: true, shapeId: fx.ids.card });
-    const same = again.text
-      .split('\n')
-      .filter((l) => !l.startsWith('<!-- penpot file='))
-      .join('\n');
+    const same = withoutHeader(again.text);
     const noop = await h.callTool('write_markup', { markup: same });
     expect(noop.isError, noop.text).toBe(false);
     expect(noop.text).toMatch(/nothing to write/);
@@ -224,11 +219,7 @@ describe('a write_markup patch without its header line', () => {
       ).toBe(false);
     const page = await h.callTool('get_html', { editable: true });
     expect(page.text).toContain('data-name="Two"');
-    const body = page.text
-      .split('\n')
-      .filter((l) => !l.startsWith('<!-- penpot file='))
-      .join('\n')
-      .replace(/#00ff00/i, '#0000ff');
+    const body = withoutHeader(page.text).replace(/#00ff00/i, '#0000ff');
     const res = await h.callTool('write_markup', { mode: 'patch', markup: body });
     expect(res.isError, res.text).toBe(false);
     expect(targetOf(res.text)).toContain(`page "Second" ${second}`);
@@ -418,7 +409,7 @@ describe('the implicit target: the most recent intent (the agent last write, or 
     await state({ token: 'relogin', updatedAt: new Date().toISOString() });
     const imp = await h!.callTool('write_markup', {
       mode: 'import',
-      markup: '<div data-name="Box" style="width:10px;height:10px;background:#f00"></div>',
+      markup: box,
     });
     expect(imp.isError, imp.text).toBe(false);
     expect(targetOf(imp.text)).toContain(`file "Recipe app" ${fx.file.id}`);

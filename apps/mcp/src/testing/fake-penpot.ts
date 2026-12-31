@@ -1,21 +1,13 @@
 /**
- * In-process fake of the Penpot HTTP API, for tool-level tests. It speaks
- * the RPC commands the MCP tools use, keeps one file in memory (applying
- * `add-obj` / `mod-obj` / `del-obj` the way Penpot does), and records every
- * request so a test can assert on what a tool sent.
+ * In-process fake of the Penpot HTTP API, for tool-level tests: the profile,
+ * the team and its permissions, comments, and a read of one file (what
+ * `scripts/test-package.mts` renders through the published bundle). Writes go
+ * to `TestPenpotClient` instead. It records every request so a test can
+ * assert on what a tool sent.
  *
  * It models Penpot's observable behaviour, not its code:
  *   - `Authorization: Token <token>` is checked; a wrong token gets 401.
- *   - A token configured as `kind: 'mcp'` gets 403 `token-auth-required` on
- *     every command (what Penpot does with MCP-issued tokens).
- *   - `canEdit: false` (Viewer role) answers `update-file` with 404
- *     `object-not-found`, like Penpot's edition check.
- *   - `mod-obj` on a missing shape is a silent no-op, like Penpot.
- *   - The `revn` sent with `update-file` is not checked (Penpot accepts a
- *     stale one); the file's revn is bumped on every update.
- *
- * Answers are JSON. A transit+json `update-file` is recorded raw and answered
- * in transit, without applying it.
+ *   - `canEdit: false` is the Viewer role on the file's team.
  */
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -50,14 +42,14 @@ export interface FakeFile {
 }
 
 export interface RecordedRequest {
-  /** RPC command name (`update-file`, `get-page`...). */
+  /** RPC command name (`get-team`, `get-comments`...). */
   command: string;
   httpMethod: string;
   path: string;
   query: Record<string, string>;
   contentType: string;
   headers: Record<string, string>;
-  /** Parsed JSON body, multipart fields, or the raw text for anything else. */
+  /** Parsed JSON body, or the raw text for anything else. */
   body: unknown;
   status: number;
 }
@@ -74,9 +66,6 @@ export interface FakeReply {
 export type FakeHandler = (req: RecordedRequest) => FakeReply | undefined;
 
 export interface FakePenpotOptions {
-  token?: string;
-  /** How Penpot treats the token: personal (default) or an MCP-issued one. */
-  tokenKind?: 'personal' | 'mcp';
   /** The profile's edit rights on the file's team (false = Viewer role). */
   canEdit?: boolean;
   fileId?: string;
@@ -147,13 +136,10 @@ export interface FakePenpot {
   comments: FakeComments;
   /** Every request received, in order. */
   requests: RecordedRequest[];
-  /** Every change sent through JSON `update-file`, in order. */
-  changes: Array<Record<string, unknown>>;
   /** Requests for one command. */
   calls(command: string): RecordedRequest[];
   /** Override a command's answer; return undefined to fall through. */
   on(command: string, handler: FakeHandler): void;
-  page(pageId?: string): FakePage;
   close(): Promise<void>;
 }
 
@@ -195,58 +181,13 @@ function makeFile(opts: FakePenpotOptions): FakeFile {
   };
 }
 
-function applyChange(file: FakeFile, change: Record<string, unknown>): void {
-  const page = file.pagesIndex[String(change['pageId'])];
-  if (!page) return;
-  const objects = page.objects;
-  switch (change['type']) {
-    case 'add-obj': {
-      const obj = change['obj'] as FakeShape | undefined;
-      if (!obj?.id) return;
-      const parentId = String(change['parentId'] ?? obj.parentId ?? ROOT_FRAME_ID);
-      objects[obj.id] = { ...obj, parentId, frameId: String(change['frameId'] ?? obj.frameId) };
-      const parent = objects[parentId];
-      if (parent) {
-        const shapes = (parent.shapes ??= []);
-        const index = typeof change['index'] === 'number' ? change['index'] : shapes.length;
-        shapes.splice(index, 0, obj.id);
-      }
-      return;
-    }
-    case 'mod-obj': {
-      const shape = objects[String(change['id'])];
-      if (!shape) return; // Penpot ignores mod-obj on a missing shape.
-      for (const op of (change['operations'] as Array<Record<string, unknown>>) ?? []) {
-        if (op['type'] === 'set') shape[String(op['attr'])] = op['val'];
-      }
-      return;
-    }
-    case 'del-obj': {
-      const id = String(change['id']);
-      const shape = objects[id];
-      if (!shape) return;
-      const drop = (sid: string) => {
-        for (const child of objects[sid]?.shapes ?? []) drop(child);
-        delete objects[sid];
-      };
-      const parent = shape.parentId ? objects[shape.parentId] : undefined;
-      if (parent?.shapes) parent.shapes = parent.shapes.filter((s) => s !== id);
-      drop(id);
-      return;
-    }
-    default:
-      // reg-objects, mov-objects, token changes...: recorded, not modelled.
-      return;
-  }
-}
-
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   return Buffer.concat(chunks);
 }
 
-async function parseBody(raw: Buffer, contentType: string): Promise<unknown> {
+function parseBody(raw: Buffer, contentType: string): unknown {
   if (raw.length === 0) return undefined;
   if (contentType.startsWith('application/json')) {
     try {
@@ -254,19 +195,6 @@ async function parseBody(raw: Buffer, contentType: string): Promise<unknown> {
     } catch {
       return raw.toString('utf8');
     }
-  }
-  if (contentType.startsWith('multipart/form-data')) {
-    const form = await new Response(new Uint8Array(raw), {
-      headers: { 'content-type': contentType },
-    }).formData();
-    const fields: Record<string, unknown> = {};
-    for (const [key, value] of form.entries()) {
-      fields[key] =
-        typeof value === 'string'
-          ? value
-          : { filename: value.name, type: value.type, size: value.size };
-    }
-    return fields;
   }
   return raw.toString('utf8');
 }
@@ -289,10 +217,9 @@ function send(res: ServerResponse, reply: FakeReply): void {
 const COMMAND_RE = /^\/api\/(?:rpc\/command|main\/methods)\/([a-z0-9-]+)\/?$/;
 
 export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<FakePenpot> {
-  const token = opts.token ?? `fake-token-${randomUUID()}`;
+  const token = `fake-token-${randomUUID()}`;
   const file = makeFile(opts);
   const requests: RecordedRequest[] = [];
-  const changes: Array<Record<string, unknown>> = [];
   const overrides = new Map<string, FakeHandler[]>();
   const profile = { id: randomUUID(), email: 'designer@example.test', fullname: 'Fake Designer' };
   let clock = Date.parse('2026-11-01T10:00:00Z');
@@ -376,16 +303,6 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
     }
 
     const authed = authHeader === `Token ${token}`;
-    if (authed && opts.tokenKind === 'mcp') {
-      return {
-        status: 403,
-        body: {
-          type: 'authorization',
-          code: 'token-auth-required',
-          hint: 'access token authentication required for this endpoint',
-        },
-      };
-    }
     if (rec.command === 'get-profile') {
       return { status: 200, body: authed ? profile : ANONYMOUS_PROFILE };
     }
@@ -430,17 +347,6 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
           },
         };
       }
-      case 'get-project-files': {
-        if (String(params['projectId'] ?? params['project-id']) !== file.projectId) return notFound;
-        const { id, name, revn, vern, projectId } = file;
-        return { status: 200, body: [{ id, name, revn, vern, projectId, modifiedAt: now() }] };
-      }
-      case 'get-page': {
-        if (fileParam !== file.id) return notFound;
-        const pageId = String(params['pageId'] ?? params['page-id'] ?? file.pages[0]);
-        const page = file.pagesIndex[pageId];
-        return page ? { status: 200, body: page } : notFound;
-      }
       case 'get-team': {
         if (params['file-id'] !== undefined && fileParam !== file.id) return notFound;
         return {
@@ -456,23 +362,6 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
             },
           },
         };
-      }
-      case 'update-file': {
-        if (fileParam !== file.id && !rec.contentType.includes('transit')) return notFound;
-        if (opts.canEdit === false) return notFound;
-        file.revn += 1;
-        if (rec.contentType.includes('transit')) {
-          return {
-            status: 200,
-            contentType: 'application/transit+json',
-            body: `["^ ","~:revn",${file.revn}]`,
-          };
-        }
-        for (const change of (params['changes'] as Array<Record<string, unknown>>) ?? []) {
-          changes.push(change);
-          applyChange(file, change);
-        }
-        return { status: 200, body: { revn: file.revn, lagged: [] } };
       }
       case 'get-comment-threads':
         if (fileParam !== file.id) return notFound;
@@ -543,19 +432,6 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
       }
       case 'get-team-members':
         return { status: 200, body: comments.members.map((m) => ({ ...m, name: m.fullname })) };
-      case 'upload-file-media-object': {
-        if (fileParam !== file.id) return notFound;
-        return {
-          status: 200,
-          body: {
-            id: randomUUID(),
-            name: String(params['name'] ?? 'image'),
-            mtype: 'image/png',
-            width: 1,
-            height: 1,
-          },
-        };
-      }
       default:
         return {
           status: 400,
@@ -582,7 +458,7 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
         query: Object.fromEntries(url.searchParams),
         contentType,
         headers,
-        body: await parseBody(raw, contentType),
+        body: parseBody(raw, contentType),
         status: 0,
       };
       // other paths (assets…): only what a test registered with on('', …)
@@ -613,12 +489,10 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
     file,
     comments,
     requests,
-    changes,
     calls: (command) => requests.filter((r) => r.command === command),
     on: (command, handler) => {
       overrides.set(command, [...(overrides.get(command) ?? []), handler]);
     },
-    page: (pageId) => file.pagesIndex[pageId ?? file.pages[0]!]!,
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();
