@@ -70,7 +70,7 @@ function formatOpResults(plan: EditPlan, file: ReplicaFile, written?: ReplicaFil
         : r.targets.length
           ? r.targets.join(', ')
           : 'nothing';
-    out.push(`op #${i} ${r.op}: ${targets}${created}`);
+    out.push(`op #${i} ${r.op}: ${r.note ?? `${targets}${created}`}`);
   });
   return out;
 }
@@ -156,7 +156,7 @@ export function registerEditTool(server: McpServer): void {
     {
       title: 'Batch layer edits',
       description:
-        'Ops in order on a page, by ids (or "$N" = shapes op N made) or a selector (as find): {op:"set", selector:{name:"Buy"}, props:{text:"Buy now"}}. Examples: penpot://write-guide; fields: penpot://ops/edit.',
+        'Ops in order on a page (replace-*: allPages for the whole file), by ids (or "$N" = shapes op N made) or a selector (as find): {op:"set", selector:{name:"Buy"}, props:{text:"Buy now"}}. Examples: penpot://write-guide; fields: penpot://ops/edit.',
       inputSchema: {
         ops: z.array(opSchema(EDIT_OPS)).min(1).max(200),
         atomic: z
@@ -223,12 +223,16 @@ export function registerEditTool(server: McpServer): void {
       if (removal.error) guardErrors.push(removal.error);
       if (removal.warning) plan.warnings.push(removal.warning);
       if (guardErrors.length) throw new BulkGuardError(guardErrors);
+      // where the result is: the page a move / copy landed layers on, or the
+      // first one a replace on every page changed when this one had nothing
+      const replaced = plan.results.flatMap((r) => r.pages ?? []);
+      const elsewhere =
+        replaced.length && plan.diff.every((d) => d.pageId !== pageId) ? replaced[0] : undefined;
       return runWrite({
         tool: 'edit',
         ctx,
         fileId: ids.fileId,
-        // where the result is: the page a move / copy landed layers on
-        pageId: plan.landedOn ?? pageId,
+        pageId: plan.landedOn ?? elsewhere ?? pageId,
         // the session stays on the source page (Penpot's editor does too)
         session: { fileId: ids.fileId, pageId },
         base: file,

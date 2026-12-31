@@ -170,7 +170,8 @@ not show, or when a refusal names it.
 | New screen or component | \`write_markup\` import: plain HTML |
 | Change text, colour, size… of layers | \`edit\` with \`set\`, by selector or id (\`find\` gives ids; no need to read their markup) |
 | Add, remove, reorder inside a board | \`get_html({shapeId, editable:true})\` → \`write_markup\` patch |
-| Move, resize, duplicate, delete, rename, group | \`edit\` |
+| Move, duplicate, delete, rename, group | \`edit\` |
+| A colour or word everywhere | \`edit\` \`replace-color\` {from, to} / \`replace-text\` {find, replace}; \`allPages:true\` = the whole file |
 | Screens made of components | \`data-component\` in markup; \`list_assets({kind:'components', query})\` finds them |
 | Tokens | \`tokens\`; in markup \`var(--color-brand, #0af)\` (dots of the name → dashes) |
 | Check | \`screenshot:true\` on the write; \`lint\`; \`get_screenshot\` |
@@ -185,8 +186,7 @@ not show, or when a refusal names it.
 {op:'set', ids:'<board>', props:{padding:'16px 24px', gap:'12px', radius:12, border:'1px solid #ddd'}}
 {op:'duplicate', ids:'<item>', name:'Contact'}   // $N = the layers of op N, from 0
 {op:'reorder', ids:'$3', index:-1}               // in a flex board: 0 first, -1 last
-{op:'resize', ids:'<layer>', width:320, height:200}
-{op:'move', ids:'<layer>', x:40, y:80}
+{op:'move', ids:'<layer>', x:40, y:80}   // resize {width, height}
 {op:'reparent', ids:'<layer>', parent:'<board>', index:0}
 \`\`\`
 
@@ -224,7 +224,7 @@ Send the first line of what you read (\`<!-- penpot … -->\`) and only the elem
 
 ## Every write
 
-Answers \`writeId\` (\`undo({writeId})\` reverts it), a diff and warnings: read them. All its ops or none: a refused one (\`isError\`) wrote nothing and says what to fix. \`dryRun:true\` only plans. Layer ids are shown as their last 8 characters.
+\`undo({writeId})\` reverts it. Read its warnings. A refused one (\`isError\`) wrote nothing and says what to fix. Layer ids are shown as their last 8 characters.
 
 ## Topics, only if needed (\`guide({topic})\`)
 
@@ -661,6 +661,7 @@ Short page; each op's rules, gradients, plugin data, layers between pages and fi
 - Usual \`set\` props: name hidden blocked opacity blendMode fill (\`fills\` for gradients) border (or \`strokes\`) stroke (a colour: recolours its strokes) shadow (CSS or a list) blur backgroundBlur (px) radius r1..r4 text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing textAlign textTransform textDecoration growType overflow padding gap margin display flex-direction justify-content align-items align-self layoutItemHSizing / layoutItemVSizing (fill | fix | auto) constraintsH constraintsV flipX flipY.
 - Place: move · resize · rotate {by | to} · align {to} · distribute {axis} · flip {axis} · reparent {parent, index | above | below} · reorder {index | above | below | to:'front'}. In a flex board \`index:0\` is the first item, \`-1\` the last, \`below:X\` right after X.
 - Structure: duplicate {name, count} · delete · rename · group / ungroup · wrap-in-board {layout:'flex'} · boolean {type} · mask · flatten · hide / show / lock / unlock · copy-to-page / move-to-page {page} · copy-to-file {file}.
+- Everywhere: replace-color {from, to, linked} · replace-text {find, replace, matchCase, wholeWord}: the page, \`allPages:true\` = every page.
 - Prototype and exports: add-interaction {event, action, destination} · add-flow · add-export {type, scale} (\`penpot://guide/prototype\`).
 `;
 
@@ -709,8 +710,27 @@ than 50 takes \`confirm: true\` on the call.
 | add-interaction / update-interaction / remove-interaction | prototype links: \`event\`, \`action\`, \`destination\` (a board), overlay \`position\`, \`animation\`… (\`penpot://guide/prototype\`); update / remove by \`index\` (remove: or \`destination\`, or all) |
 | add-flow / rename-flow / remove-flow | a prototype flow starting at the target board (\`name\`, default \`Flow N\`); one per board |
 | add-export / remove-export | export preset \`type: png\\|jpeg\\|webp\\|svg\\|pdf\`, \`scale\`, \`suffix\` (added first, as Penpot); remove by \`index\` or all |
+| replace-color | \`from\`, \`to\` (any CSS colour), \`allPages\`, \`tolerance\` (RGB distance), \`linked\`; see "Replace everywhere" |
+| replace-text | \`find\` (text or \`/regex/\`), \`replace\`, \`allPages\`, \`matchCase\`, \`wholeWord\`; see "Replace everywhere" |
 | remeasure | — re-measures every text in the targets (fresh line layout, auto sizes) and re-lays out their boards; a fallback when a text looks stale |
 | set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes stroke shadow blur backgroundBlur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing textAlign textDirection verticalAlign textTransform textDecoration color growType appliedTokens width height layout layoutFlexDir layoutGap rowGap columnGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock fixedScroll showContent hideFillOnExport exports hideInViewer flipX flipY grids pluginData |
+
+Replace everywhere (\`replace-color\`, \`replace-text\`): the whole page without
+a target, every page with \`allPages: true\`, or only inside the layers \`ids\` /
+\`selector\` name (a selector goes with \`allPages\`). The op line counts what
+changed and where. A layer of a component copy that follows its main is left
+to follow it (counted apart); one whose main the op does not reach becomes an
+override (warned): \`allPages\` usually reaches the main.
+\`replace-color\` covers fills, strokes, shadows, text runs and gradient stops,
+at any opacity (kept, unless \`to\` has its own). Where a token or a library
+colour gives the colour it is left and named: change it there once
+(\`tokens\` update-token, \`library\` update-color). \`linked: true\` writes those
+layers too and unlinks them.
+\`replace-text\` ignores case, keeps the style of each run (a match across runs
+takes the style it starts in) and finds inside words unless \`wholeWord\`. With
+\`/regex/i\`, \`replace\` takes \`$1\`. A match stays in one paragraph.
+Another font: \`{op:'set', selector:{font:'Roboto'}, props:{fontFamily:'Inter'}}\`,
+a call per page (\`find\` with \`allPages\` says which pages have it).
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fill:'#111'}}\`.
 Short forms: \`fill:'#1f7a4d'\` (none: no fill), \`border:'1px solid #ddd'\` (an inner
@@ -947,7 +967,7 @@ Keys are ANDed: \`id\` / \`ids\` (exact layer ids), \`name\` (whole layer name, 
 (\`Card / * / Title\`, \`**\` = any depth, leading \`/\` anchors at the page; a
 layer named \`Cards / Desk card\` matches its parts too),
 \`type\` (board, group, rect, ellipse, path, text, image, bool, svg-raw; or a
-list), \`text\` (a part of it, any case; with \`*\` the whole text), \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
+list), \`text\` (a part of it, any case; with \`*\` the whole text), \`font\` (family of any run, any case: \`Inter\`, \`Source*\`), \`fontSize\` (px, or \`{min, max}\`; with \`font\`, the same run), \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
 \`{color, tolerance}\`), \`component\` (true, main, copy, \`{name}\`; false = not a main/copy head nor
 inside a copy), \`within\` / \`childOf\` (id, \`"$N"\` in edit and components, or selector), \`has\` (a descendant
 matches: \`{component:{name:'Row'}, has:{text:'Sun 6'}}\`), \`hidden\`, \`locked\`,

@@ -7,6 +7,7 @@
  *   - `"Icon/*"`      glob: `*` matches any run of characters, `?` one
  *   - `"/^btn-\d+$/i"` regular expression (JS syntax, flags allowed)
  */
+import { familyKey } from '@penpot-tools/penpot-text';
 import type { Uuid } from '../types.ts';
 
 const KINDS = [
@@ -33,6 +34,9 @@ export interface ColorQuery {
   /** Max Euclidean RGB distance (0–441). Default 0 = exact match. */
   tolerance?: number;
 }
+
+/** A text size in px: exact (`16`, `"16px"`) or a range. */
+export type SizeQuery = number | string | { min?: number; max?: number };
 
 export interface ComponentQuery {
   /** `main` = a component's main instance root, `copy` = a copy head, `any` = either. */
@@ -68,6 +72,10 @@ export interface Selector {
   type?: ShapeKind | ShapeKind[];
   /** Text content, case-insensitive: a substring, a glob of the whole text (`*`) or `/regex/`. Only text shapes match. */
   text?: string;
+  /** Font of a text (any run): family or font id, any case; a name, glob (`Source*`) or `/regex/`. */
+  font?: string;
+  /** Size of a text in px (any run; with `font`, the same run). */
+  fontSize?: SizeQuery;
   /** Applied token name pattern (any attribute, or only `tokenAttr`). */
   token?: string;
   /** Restrict `token` to one applied-token attribute (`fill`, `r1`, `strokeColor`…). With no `token`: has any token on it. */
@@ -124,6 +132,8 @@ const SELECTOR_KEYS = new Set([
   'path',
   'type',
   'text',
+  'font',
+  'fontSize',
   'token',
   'tokenAttr',
   'fill',
@@ -158,7 +168,7 @@ export function checkSelector(sel: unknown, where = 'selector', nested = false):
       errors.push(`${where}: unknown key "${k}" (known: ${[...SELECTOR_KEYS].join(', ')})`);
     }
   }
-  for (const k of ['name', 'path', 'text', 'token', 'tokenAttr'] as const) {
+  for (const k of ['name', 'path', 'text', 'font', 'token', 'tokenAttr'] as const) {
     const v = s[k];
     if (v === undefined) continue;
     const list = k === 'name' && Array.isArray(v) ? (v as unknown[]) : [v];
@@ -194,6 +204,8 @@ export function checkSelector(sel: unknown, where = 'selector', nested = false):
       errors.push(`${where}.${k}: expected a hex color like #333 or #1a2b3c`);
     }
   }
+  if (s['fontSize'] !== undefined && !sizeMatcher(s['fontSize']))
+    errors.push(`${where}.fontSize: expected px (16) or a range ({min: 12, max: 16})`);
   if (s['id'] !== undefined && (typeof s['id'] !== 'string' || !s['id']))
     errors.push(`${where}.id: expected a layer id`);
   if (
@@ -314,6 +326,31 @@ export function compileTextPattern(p: string): Pattern {
     const t = s.toLowerCase();
     return t.includes(needle) || !!glob?.test(t);
   };
+}
+
+/**
+ * Font queries, case-insensitive, against the names one font goes by (family,
+ * id, display name): `inter`, `Source*`, `/regex/` as written.
+ */
+export function compileFontPattern(p: string): (names: readonly string[]) => boolean {
+  if (/^\/(.*)\/([a-z]*)$/s.test(p)) return (names) => names.some(compilePattern(p));
+  const fits = compilePattern(familyKey(p));
+  return (names) => names.some((n) => fits(familyKey(n)));
+}
+
+/** A {@link SizeQuery} as a test, or undefined when it is not one. */
+export function sizeMatcher(q: unknown): ((size: number) => boolean) | undefined {
+  if (q && typeof q === 'object') {
+    const { min, max, ...rest } = q as { min?: unknown; max?: unknown };
+    const bounds = [min, max].filter((x) => x !== undefined);
+    if (Object.keys(rest).length || !bounds.length) return undefined;
+    if (bounds.some((x) => typeof x !== 'number' || !Number.isFinite(x))) return undefined;
+    const [lo, hi] = [(min as number) ?? -Infinity, (max as number) ?? Infinity];
+    return (n) => n >= lo - 0.001 && n <= hi + 0.001;
+  }
+  const want = typeof q === 'string' ? Number(q.trim().replace(/px$/, '') || NaN) : q;
+  if (typeof want !== 'number' || !Number.isFinite(want)) return undefined;
+  return (n) => Math.abs(n - want) < 0.001;
 }
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');

@@ -86,6 +86,9 @@ const editOp = (fields: Record<string, Field> = {}, extra: Partial<OpSpec> = {})
   ...extra,
 });
 
+/** An op that works on the whole page without a target. */
+const ANYWHERE = { target: { ...EDIT_TARGET, required: false } };
+
 /** add-interaction / update-interaction fields (engine: `InteractionInput`). */
 const INTERACTION: Record<string, Field> = {
   event: oneOf(...EVENT_TYPES),
@@ -174,6 +177,14 @@ const EDIT = {
   'add-export': editOp({ type: oneOf(...EXPORT_FORMATS), scale: num, suffix: str }),
   'remove-export': editOp({ index: num }),
   set: editOp({ props: req(obj) }),
+  'replace-color': editOp(
+    { from: req(str), to: req(str), tolerance: num, linked: bool, allPages: bool },
+    ANYWHERE,
+  ),
+  'replace-text': editOp(
+    { find: req(str), replace: req(str), matchCase: bool, wholeWord: bool, allPages: bool },
+    ANYWHERE,
+  ),
   remeasure: editOp(),
 } satisfies Record<string, OpSpec>;
 

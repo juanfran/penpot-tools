@@ -289,7 +289,7 @@ export function registerEngineReadTools(server: McpServer): void {
     {
       title: 'Find layers by selector',
       description:
-        'Layers matching a selector (keys ANDed: id(s), name, path, type, text, token, tokenAttr, fill, stroke, color, component, within, childOf, has, hidden, locked, any, limit). Returns id, type, path. Same selector in edit/tokens/library ops; syntax: penpot://guide/selectors.',
+        'Layers matching a selector (keys ANDed: id(s), name, path, type, text, font, fontSize, token, tokenAttr, fill, stroke, color, component, within, childOf, has, hidden, locked, any, limit). Same selector in edit/tokens/library ops; syntax: penpot://guide/selectors.',
       inputSchema: {
         selector: z.record(z.string(), z.unknown()),
         allPages: z.boolean().optional(),
