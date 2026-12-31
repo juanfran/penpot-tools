@@ -643,8 +643,10 @@ first, else reading order. The component gives everything else, its size too:
 \`keepSize: true\` keeps the drawn size, a layout item that fills still
 fills. Warned, counted: another size or colour (a red button may want another
 variant: one op for each), words without a place, texts of the component the
-drawing did not have, images and nested copies left out. With a selector,
-mains, copies and layers inside a copy are passed over. To make the component
+drawing did not have, icons, images, nested copies and opacity left out. In a
+main, its copies get the copy too and keep their own words. With a selector,
+mains, copies, layers inside a copy and a board that holds several matches are
+passed over; it is refused when it is not clear which layers are the drawings. To make the component
 from one of the drawings: \`create\` from it first, then replace the others.
 
 swap and switch-variant carry the old copy's overrides to the layers that

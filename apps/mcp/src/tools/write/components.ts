@@ -59,6 +59,7 @@ import {
   removalCheck,
   removedLayers,
   withoutGuardFields,
+  CONFIRM_OVER,
 } from './bulk-guard.ts';
 import { runWrite } from './run.ts';
 import { updateLibraryMain } from './update-library-main.ts';
@@ -77,8 +78,8 @@ interface OpOut {
   variantId?: string;
   /** Canonical set summary (`Set: Prop=A|B, …`) for set-making ops. */
   summary?: string;
-  /** `replace`: the drawn layers that gave way (asked for: no `confirm`). */
-  replaced?: string[];
+  /** `replace`: the layers of each drawing that gave way. */
+  replaced?: string[][];
 }
 
 const LIB_OPS = new Set([
@@ -220,7 +221,10 @@ export function registerComponentsTool(server: McpServer): void {
       });
       const plan = steps.length === 1 ? steps[0]!(file) : composePlans(file, steps);
       // confirm: what the whole plan removes (a swap's / switch's replaced copy content aside)
-      const gaveWay = new Set(outs.flatMap((o) => o?.replaced ?? []));
+      // a drawing replaced was asked for; one of that many layers looks like a whole screen
+      const gaveWay = new Set(
+        outs.flatMap((o) => (o?.replaced ?? []).filter((d) => d.length <= CONFIRM_OVER).flat()),
+      );
       const removal = removalCheck(
         removedLayers(plan.diff, objectsOf(file, pageId) as never, pageId).filter(
           (id) => !gaveWay.has(id),

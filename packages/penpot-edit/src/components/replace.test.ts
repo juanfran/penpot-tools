@@ -5,7 +5,13 @@ import { frame, makeFile, objectsOf, rect, seed, text } from '../ops/test-helper
 import { group } from '../testing/index.ts';
 import { appliedChecked as apply } from '../testing/apply-plan.ts';
 import type { ReplicaFile, Shape, Uuid } from '../types.ts';
-import { planCreateComponent, planInstantiate, planReplaceWithCopy } from './index.ts';
+import { as221 } from '../testing/overrides-221.ts';
+import {
+  planCreateComponent,
+  planInstantiate,
+  planOverride,
+  planReplaceWithCopy,
+} from './index.ts';
 import { pairTexts } from './replace.ts';
 import { withComponentSync } from './sync.ts';
 
@@ -133,7 +139,7 @@ describe('planReplaceWithCopy', () => {
     expect(kids(f, k.pageId, b[0]!.id)[0]!['touched'] ?? []).toEqual([]);
     expect(o[a[1]!.id]).toBeUndefined();
     expect(p.summary).toBe('2 layers replaced by copies · 1 text carried over');
-    expect(p.warnings.join('\n')).not.toMatch(/the drawn one|drawn in|not carried|left out/);
+    expect(p.warnings.join('\n')).not.toMatch(/the drawn one|drawn with|not carried|left out/);
   });
 
   it('says the size, the colour and the words that are lost; keepSize keeps the size', () => {
@@ -168,7 +174,7 @@ describe('planReplaceWithCopy', () => {
     expect(own.w).toMatch(
       /component's size \(120×40\), not the drawn one: 300×40 \("btn Delete"\)/,
     );
-    expect(own.w).toMatch(/drawn in #ff0000, the component in #0000ff/);
+    expect(own.w).toMatch(/drawn with fill #ff0000, the component has fill #0000ff/);
     expect(own.w).toMatch(/no text of the component for "for ever": left out/);
     const kept = run(true);
     expect(kept.copy).toMatchObject({ x: 20, y: 30, width: 300, height: 40 });
@@ -265,6 +271,170 @@ describe('planReplaceWithCopy', () => {
       planReplaceWithCopy(k.f, [], { pageId: k.pageId, ids: [t.id], componentId: k.componentId }),
     );
     expect(words(kids(f, k.pageId, t.id)[0]!)).toEqual(['More']);
+  });
+
+  it('a selector that also matches the board around: only the drawings', () => {
+    for (const mainInside of [false, true]) {
+      const k = kit();
+      const board = frame({ name: 'Buttons', x: 0, y: 0, width: 1400, height: 2000 });
+      const drawn = Array.from({ length: 5 }, (_, i) =>
+        drawing(0, 100 + i * 60, `Go ${i}`, { parentId: board.id }),
+      );
+      seed(k.f, k.pageId, [board, ...drawn.flat()]);
+      const o = objectsOf(k.f, k.pageId) as Rec;
+      if (mainInside) {
+        o[k.main].parentId = o[k.main].frameId = board.id;
+        o[board.id].shapes = [...o[board.id].shapes, k.main];
+        const root = o['00000000-0000-0000-0000-000000000000'];
+        root.shapes = root.shapes.filter((x: Uuid) => x !== k.main);
+      }
+      const ids = drawn.map((d) => d[0]!.id);
+      const p = planReplaceWithCopy(k.f, [], {
+        pageId: k.pageId,
+        ids: [board.id, ...ids, ...(mainInside ? [k.main] : [])],
+        componentId: k.componentId,
+        skip: true,
+      });
+      expect([...p.copyIds].sort()).toEqual([...ids].sort());
+      expect(p.warnings.join('\n')).toMatch(
+        mainInside
+          ? /"Buttons" \S+ holds the main of a component/
+          : /"Buttons" \S+ holds several of the layers matched/,
+      );
+      expect((objectsOf(apply(k.f, p), k.pageId) as Rec)[board.id].name).toBe('Buttons');
+    }
+  });
+
+  it('a selector that matches a board and one drawing in it is refused', () => {
+    const k = kit();
+    const board = frame({ name: 'btn area', x: 0, y: 0, width: 400, height: 200 });
+    const a = drawing(20, 30, 'Buy', { parentId: board.id });
+    seed(k.f, k.pageId, [board, ...a]);
+    const run = (skip: boolean) =>
+      planReplaceWithCopy(k.f, [], {
+        pageId: k.pageId,
+        ids: [board.id, a[0]!.id],
+        componentId: k.componentId,
+        skip,
+      });
+    expect(() => run(true)).toThrow(/which are the drawings\? Add type, childOf or within/);
+  });
+
+  it('names what it cannot carry: outline, gradient, icon, opacity, links inside', () => {
+    const k = kit();
+    const warn = (change: (o: Rec, ids: Uuid[]) => void) => {
+      const f = structuredClone(k.f);
+      const a = drawing(20, 30, 'Buy');
+      seed(f, k.pageId, a);
+      change(
+        objectsOf(f, k.pageId) as Rec,
+        a.map((s) => s.id),
+      );
+      return planReplaceWithCopy(f, [], {
+        pageId: k.pageId,
+        ids: [a[0]!.id],
+        componentId: k.componentId,
+      }).warnings.join('\n');
+    };
+    expect(warn(() => {})).toBe('');
+    expect(
+      warn((o, [, bg]) => {
+        o[bg!].fills = [];
+        o[bg!].strokes = [{ strokeColor: '#0000ff', strokeOpacity: 1, strokeWidth: 1 }];
+      }),
+    ).toMatch(/drawn with no fill and outline #0000ff, the component has fill #0000ff/);
+    expect(
+      warn((o, [, bg]) => {
+        o[bg!].fills = [{ fillColorGradient: { type: 'linear' }, fillOpacity: 1 }];
+      }),
+    ).toMatch(/drawn with fill gradient/);
+    expect(
+      warn((o, [g, bg]) => {
+        o[bg!].interactions = [{ eventType: 'click', actionType: 'navigate' }];
+        o[g!].opacity = 0.5;
+        o[g!].exports = [{ type: 'png', scale: 1, suffix: '' }];
+      }),
+    ).toMatch(
+      /the interactions of 1 layer inside it not carried over[^]*opacity 0.5 not[^]*its export settings not/,
+    );
+    expect(
+      warn((o, [g]) => {
+        const icon = rect({ name: 'icon', x: 25, y: 35, width: 10, height: 10, parentId: g! });
+        o[icon.id] = { ...icon, type: 'path' };
+        o[g!].shapes = [...o[g!].shapes, icon.id];
+      }),
+    ).toMatch(/1 vector layer \(an icon\?\) not carried over/);
+  });
+
+  it('an absolute item of a layout keeps its constraints', () => {
+    const k = kit();
+    const row = frame({
+      name: 'Row',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 60,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+    } as never);
+    const a = drawing(270, 10, 'A', {
+      parentId: row.id,
+      layoutItemAbsolute: true,
+      constraintsH: 'right',
+      constraintsV: 'top',
+    });
+    seed(k.f, k.pageId, [row, ...a]);
+    const p = planReplaceWithCopy(k.f, [], {
+      pageId: k.pageId,
+      ids: [a[0]!.id],
+      componentId: k.componentId,
+    });
+    expect((objectsOf(apply(k.f, p), k.pageId) as Rec)[a[0]!.id]).toMatchObject({
+      layoutItemAbsolute: true,
+      constraintsH: 'right',
+      constraintsV: 'top',
+      x: 270,
+    });
+  });
+
+  it.each([
+    ['2.19', <T extends ReplicaFile>(f: T): T => f],
+    ['2.21', as221],
+  ] as const)('in a main: each copy keeps the words and the hidden of its own, %s', (_, as) => {
+    const k = kit();
+    k.f = as(k.f);
+    const card = frame({ name: 'Card', x: 0, y: 300, width: 200, height: 100 });
+    const a = drawing(20, 330, 'Buy', { parentId: card.id });
+    seed(k.f, k.pageId, [card, ...a]);
+    const c = planCreateComponent(k.f, { pageId: k.pageId, shapeIds: [card.id] });
+    let f = apply(k.f, c);
+    const copies = [500, 800, 1100].map((x) => {
+      const i = planInstantiate(f, null, c.componentId, { pageId: k.pageId, x, y: 300 });
+      f = apply(f, i);
+      return i.copyId;
+    });
+    const drawnIn = (id: Uuid) => kids(f, k.pageId, id)[0]!;
+    const own = kids(f, k.pageId, drawnIn(copies[0]!)['id'])[1]!;
+    f = apply(f, planOverride(f, own['id'], { text: 'Rent now' }));
+    f = apply(f, planOverride(f, drawnIn(copies[1]!)['id'], { hidden: true }));
+    const p = planReplaceWithCopy(f, [], {
+      pageId: k.pageId,
+      ids: [a[0]!.id],
+      componentId: k.componentId,
+    });
+    const post = structuredClone(f);
+    applyChanges(post, withComponentSync(f, p.changes).changes);
+    const at = (id: Uuid) => {
+      const inner = kids(post, k.pageId, id);
+      expect(inner).toHaveLength(1);
+      return [words(kids(post, k.pageId, inner[0]!['id'])[0]!)[0], inner[0]!['hidden'] === true];
+    };
+    expect([card.id, ...copies].map(at)).toEqual([
+      ['Buy', false],
+      ['Rent now', false],
+      ['Buy', true],
+      ['Buy', false],
+    ]);
   });
 });
 

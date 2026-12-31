@@ -74,6 +74,30 @@ describe('components replace', () => {
     expect(shapes()[ids[7]!]).toMatchObject({ type: 'group', name: 'btn 7' });
   });
 
+  it('a whole screen of over 50 layers needs confirm', async () => {
+    const { f, ids } = screen(20);
+    const board = frame({ name: 'Screen', x: 0, y: 0, width: 400, height: 1300 });
+    const o = objectsOf(f, f.pageId) as Record<string, any>;
+    const root = o['00000000-0000-0000-0000-000000000000'];
+    seed(f, f.pageId, [board]);
+    root.shapes = root.shapes.filter((id: string) => !(ids as string[]).includes(id));
+    o[board.id].shapes = ids;
+    for (const id of ids) {
+      o[id].parentId = board.id;
+      for (const s of [id, ...o[id].shapes]) o[s].frameId = board.id;
+    }
+    h = await createTestServer({ files: [f] });
+    const run = (confirm: boolean) =>
+      h!.callTool('components', {
+        ops: [{ op: 'replace', ids: [board.id], component: 'Button', ...(confirm && { confirm }) }],
+      });
+    const refused = await run(false);
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(/removes 6\d layers \(over 50\), by op #0 replace/);
+    const done = await run(true);
+    expect(done.isError, done.text).toBe(false);
+  });
+
   it('swap on a drawn layer points at it; `$N` is the copies', async () => {
     const { f, ids } = screen(2);
     h = await createTestServer({ files: [f] });

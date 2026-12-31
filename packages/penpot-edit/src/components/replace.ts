@@ -30,6 +30,7 @@ import {
   penpotChildrenIds,
   ROOT_ID,
   subtreePreorder,
+  touchedOf,
   type Libraries,
   type Objects,
   type Rec,
@@ -37,6 +38,7 @@ import {
 } from './model.ts';
 import { replaceTextKeepingStyle } from './overrides.ts';
 import { CONSTRAINT_ATTRS } from './swap-position.ts';
+import { withComponentSync } from './sync.ts';
 
 export interface ReplaceWithCopyOptions {
   pageId: Uuid;
@@ -53,8 +55,8 @@ export interface ReplaceWithCopyOptions {
 
 export interface ReplaceWithCopyPlan extends WritePlan {
   copyIds: Uuid[];
-  /** Every layer of the drawings replaced. */
-  replaced: Uuid[];
+  /** The layers of each drawing replaced. */
+  replaced: Uuid[][];
   /** One line: how many, and their texts. */
   summary: string;
 }
@@ -97,14 +99,15 @@ export function planReplaceWithCopy(
   const tally = new Tally();
   const sizes = new Tally();
   const copyIds: Uuid[] = [];
-  const replaced: Uuid[] = [];
+  const replaced: Uuid[][] = [];
+  const inMain: InMain[] = [];
   let texts = 0;
   for (const id of targets) {
     const before = b.objects(pageId);
     const old = structuredClone(before[id]!) as ShapeRecord;
     const name = `"${String(old.name)}"`;
     const drawn = readDrawing(before, id);
-    replaced.push(id, ...penpotChildrenIds(before, id));
+    replaced.push([id, ...penpotChildrenIds(before, id)]);
     const copyId = replaceOne(
       b,
       lib,
@@ -132,7 +135,14 @@ export function planReplaceWithCopy(
         ...(s['positionData'] ? { positionData: null } : {}),
       });
       texts++;
+      if (runCount(s) > 1)
+        tally.add(
+          `${quote(to.name)} has several styles in the component: the new words take its first`,
+          name,
+        );
     }
+    if (copyId !== id)
+      inMain.push({ from: id, to: copyId, texts: pairs.map(([a, c]) => [a.id, c.id]), name });
     if (lost.length)
       tally.add(
         `no text of the component for ${lost.map((t) => quote(t.text)).join(', ')}: left out`,
@@ -145,9 +155,9 @@ export function planReplaceWithCopy(
       );
     for (const c of drawn.content) tally.add(`${c} not carried over`, name);
     const paint = paintOf(after, copyId);
-    if (old.type !== 'text' && drawn.paint && paint && !alike(drawn.paint, paint))
+    if (old.type !== 'text' && !samePaint(drawn.paint, paint))
       tally.add(
-        `drawn in ${drawn.paint}, the component in ${paint}: another variant, or override fills, if that meant something`,
+        `drawn with ${paintText(drawn.paint)}, the component has ${paintText(paint)}: another variant, or override it, if that meant something`,
         name,
       );
   }
@@ -156,6 +166,7 @@ export function planReplaceWithCopy(
     b.warn(
       `the copies have the component's size (${px(sizeOf(main))}), not the drawn one: ${drawnAt.slice(0, 5).join('; ')}${drawnAt.length > 5 ? ` and ${drawnAt.length - 5} more sizes` : ''}. keepSize: true keeps it`,
     );
+  if (inMain.length) carryToCopies(b, file, libraries, inMain, tally);
   for (const line of tally) b.warn(line);
   // the editor re-resolves a new copy's tokens against this file
   const plan = withCopyTokens(file, b.finish(), copyIds);
@@ -174,34 +185,68 @@ function pickTargets(
   mainShapes: ShapeRecord[],
 ): Uuid[] {
   const objects = b.objects(opts.pageId);
-  const all = new Set(opts.ids);
   const refused = new Map<string, string[]>();
-  const out: Uuid[] = [];
-  for (const id of all) {
+  const pass = (s: ShapeRecord, why: string) =>
+    refused.set(why, [...(refused.get(why) ?? []), `"${String(s.name)}" ${s.id}`]);
+  const fit = new Set<Uuid>();
+  for (const id of new Set(opts.ids)) {
     const s = objects[id];
     if (!s || id === ROOT_ID) throw new ComponentError(`shape ${id} not found on this page`);
-    const why = refusal(objects, s, all, mainShapes);
-    if (why) refused.set(why, [...(refused.get(why) ?? []), `"${String(s.name)}" ${id}`]);
-    else out.push(id);
+    const why = refusal(objects, s, mainShapes);
+    if (why) pass(s, why);
+    else fit.add(id);
+  }
+  // outer ones first: a drawing goes whole, a board of drawings stays
+  const depth = (id: Uuid) => parentsOf(objects, id).length;
+  for (const id of [...fit].sort((x, y) => depth(x) - depth(y))) {
+    if (!fit.has(id)) continue;
+    const s = objects[id]!;
+    const inside = penpotChildrenIds(objects, id).filter((k) => fit.has(k));
+    if (!inside.length) continue;
+    const role = opts.skip ? roleOf(objects, inside) : 'drawing';
+    if (role === 'container') {
+      pass(s, 'holds several of the layers matched: those are replaced');
+      fit.delete(id);
+    } else if (role === 'drawing')
+      for (const k of inside) {
+        pass(objects[k]!, 'is inside another layer being replaced');
+        fit.delete(k);
+      }
+    else
+      throw new ComponentError(
+        `the selector matches "${String(s.name)}" ${id} and also ${inside.length === 1 ? 'a layer' : `${inside.length} layers`} inside it (${inside
+          .slice(0, 3)
+          .map((k) => `"${String(objects[k]!.name)}"`)
+          .join(', ')}): which are the drawings? Add type, childOf or within to it, or give ids`,
+      );
   }
   const lines = [...refused].map(
     ([why, list]) =>
       `${list.slice(0, 3).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''} ${why}`,
   );
-  if (lines.length && (!opts.skip || !out.length)) throw new ComponentError(lines.join('; '));
+  if (lines.length && (!opts.skip || !fit.size)) throw new ComponentError(lines.join('; '));
   for (const l of lines) b.warn(`not replaced: ${l}`);
-  return out;
+  return [...fit];
 }
 
-function refusal(
-  objects: Objects,
-  s: ShapeRecord,
-  all: ReadonlySet<Uuid>,
-  mainShapes: ShapeRecord[],
-): string | undefined {
+/**
+ * What a matched layer is, from the matches inside it: a board of drawings
+ * (two or more with layers of their own), one drawing whose parts have
+ * similar names ("btn bg", "btn label"), or not clear.
+ */
+function roleOf(objects: Objects, inside: readonly Uuid[]): 'container' | 'drawing' | undefined {
+  const outer = inside.filter(
+    (k) => !parentsOf(objects, k).some((p) => inside.includes(p.id as Uuid)),
+  );
+  const holds = (k: Uuid) => childIds(objects[k]).length > 0;
+  if (outer.length > 1 && outer.every(holds)) return 'container';
+  const types = new Set(inside.map((k) => objects[k]!.type));
+  return !inside.some(holds) && types.size === inside.length ? 'drawing' : undefined;
+}
+
+function refusal(objects: Objects, s: ShapeRecord, mainShapes: ShapeRecord[]): string | undefined {
   const id = s.id as Uuid;
   const parents = parentsOf(objects, id);
-  if (parents.some((p) => all.has(p.id as Uuid))) return 'is inside another layer being replaced';
   if (hasCopyParent(objects, id))
     return 'is inside a component copy, whose structure cannot change: replace it in the main, or swap it if it is a nested copy';
   if (isMainInstance(s)) return 'is the main of a component';
@@ -296,7 +341,7 @@ function replaceOne(
   // its own state and place in the parent: overrides, or the next sync takes them back
   const state: Rec = {};
   for (const k of ['hidden', 'blocked']) if (old[k] === true) state[k] = true;
-  if (!layout && parentId !== ROOT_ID)
+  if ((!layout || old['layoutItemAbsolute'] === true) && parentId !== ROOT_ID)
     for (const k of CONSTRAINT_ATTRS) if (old[k] !== undefined) state[k] = old[k];
   b.setAttrs(pageId, rootId, state);
 
@@ -345,6 +390,106 @@ function sizeOf(s: ShapeRecord): { width: number; height: number } {
 const px = (s: { width: number; height: number }) =>
   `${Math.round(s.width)}×${Math.round(s.height)}`;
 
+/** A drawing replaced in a main: its layer, the copy, and which text went where. */
+interface InMain {
+  from: Uuid;
+  to: Uuid;
+  texts: Array<[from: Uuid, to: Uuid]>;
+  name: string;
+}
+
+/**
+ * The copies of the main get the new copy from the component sync, with the
+ * main's words. What each had of its own in the drawing (its words, the
+ * whole hidden) goes to it here, at any depth; the rest is named.
+ */
+function carryToCopies(
+  b: PlanBuilder,
+  file: ReplicaFile,
+  libraries: Libraries,
+  list: readonly InMain[],
+  tally: Tally,
+): void {
+  type At = { pageId: Uuid; s: ShapeRecord };
+  const byRef = (f: ReplicaFile) => {
+    const out = new Map<Uuid, At[]>();
+    for (const pageId of f.data.pages)
+      for (const s of Object.values((f.data.pagesIndex[pageId]?.objects ?? {}) as Objects)) {
+        const ref = s?.shapeRef as Uuid | undefined;
+        if (ref) out.set(ref, [...(out.get(ref) ?? []), { pageId, s: s! }]);
+      }
+    return out;
+  };
+  const before = byRef(file);
+  if (!list.some((r) => before.has(r.from))) return;
+  b.emit(...withComponentSync(file, b.changes, libraries).added);
+  const after = byRef(b.scratch);
+  const old = (pageId: Uuid) => file.data.pagesIndex[pageId]!.objects as unknown as Objects;
+  /** The layer that took the place of `from`: in what is left of the same copy. */
+  const successor = (from: At, ref: Uuid): Uuid | undefined => {
+    const found = (after.get(ref) ?? []).filter((c) => c.pageId === from.pageId);
+    const objects = b.objects(from.pageId);
+    for (const p of parentsOf(old(from.pageId), from.s.id as Uuid)) {
+      if (p.id === ROOT_ID || !objects[p.id as Uuid]) continue;
+      const here = found.filter((c) =>
+        parentsOf(objects, c.s.id as Uuid).some((q) => q.id === p.id),
+      );
+      if (here.length) return here.length === 1 ? (here[0]!.s.id as Uuid) : undefined;
+    }
+    return undefined;
+  };
+  const words = (s: ShapeRecord) => shapeText(s);
+  for (const r of list) {
+    const pageOf = file.data.pages.find((p) => old(p)[r.from])!;
+    const walk = (from: ShapeRecord, to: Uuid, each: (a: ShapeRecord, c: At, to: Uuid) => void) => {
+      for (const c of before.get(from.id as Uuid) ?? []) {
+        const next = successor(c, to);
+        if (!next) continue;
+        each(from, c, next);
+        walk(c.s, next, each);
+      }
+    };
+    walk(old(pageOf)[r.from]!, r.to, (main, c, to) => {
+      if (!!c.s['hidden'] !== !!main['hidden'])
+        b.setAttrs(c.pageId, to, { hidden: c.s['hidden'] === true });
+    });
+    for (const [from, slot] of r.texts)
+      walk(old(pageOf)[from]!, slot, (main, c, to) => {
+        const s = b.shape(c.pageId, to)!;
+        if (words(c.s) === words(main) || words(c.s) === words(s)) return;
+        b.setAttrs(c.pageId, to, {
+          content: replaceTextKeepingStyle(s['content'], words(c.s)),
+          ...(s['positionData'] ? { positionData: null } : {}),
+        });
+      });
+    // its own colours, sizes… in the drawing, and words with no place in the component
+    const placed = new Set(r.texts.map(([from]) => from));
+    let lost = 0;
+    const count = (id: Uuid) => {
+      const main = old(pageOf)[id]!;
+      const look = (ref: Uuid) => {
+        for (const c of before.get(ref) ?? []) {
+          const own = touchedOf(c.s).filter(
+            (g) =>
+              g !== 'geometry-group' &&
+              !(placed.has(id) && /^(?:content-group|text-content-(?:text|structure))$/.test(g)) &&
+              !(id === r.from && g === 'visibility-group'),
+          );
+          if (own.length) lost++;
+          look(c.s.id as Uuid);
+        }
+      };
+      look(main.id as Uuid);
+    };
+    for (const id of [r.from, ...penpotChildrenIds(old(pageOf), r.from)]) count(id);
+    if (lost)
+      tally.add(
+        `${plural(lost, 'layer')} of it had overrides in the copies of this main (colours, hidden parts, words without a place): lost there`,
+        r.name,
+      );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // what a drawing says
 // ---------------------------------------------------------------------------
@@ -365,14 +510,21 @@ interface TextAt {
 
 /** The texts, colour and what else shows in the subtree of `id`. */
 function readDrawing(objects: Objects, id: Uuid) {
+  const top = objects[id]!;
   const nested = new Map<string, number>();
   let images = 0;
+  let vectors = 0;
+  let links = 0;
   for (const s of visible(objects, id)) {
     // the content of a nested copy goes with it
     if (inCopy(s) && isInstanceHead(s) && !hasCopyParent(objects, s.id as Uuid))
       nested.set(String(s.name), (nested.get(String(s.name)) ?? 0) + 1);
     const fills = (s['fills'] as Rec[] | undefined) ?? [];
     if (s.type === 'image' || fills.some((f) => f?.['fillImage'])) images++;
+    if (s.id === id) continue;
+    if (['path', 'bool', 'svg-raw'].includes(s.type) && !hasCopyParent(objects, s.id as Uuid))
+      vectors++;
+    if ((s['interactions'] as unknown[] | undefined)?.length) links++;
   }
   return {
     texts: textsOf(objects, id),
@@ -383,6 +535,10 @@ function readDrawing(objects: Objects, id: Uuid) {
           `copy "${n}"${k > 1 ? ` ×${k}` : ''} (swap the matching layer of the new copy if it has one)`,
       ),
       ...(images ? [plural(images, 'image')] : []),
+      ...(vectors ? [`${plural(vectors, 'vector layer')} (an icon?)`] : []),
+      ...(links ? [`the interactions of ${plural(links, 'layer')} inside it`] : []),
+      ...(Number(top['opacity'] ?? 1) < 1 ? [`opacity ${String(top['opacity'])}`] : []),
+      ...((top['exports'] as unknown[] | undefined)?.length ? ['its export settings'] : []),
     ],
   };
 }
@@ -441,30 +597,59 @@ function fontSizeOf(s: ShapeRecord): number {
   return size > 0 ? size : 14;
 }
 
-/** Too close to tell apart as two meanings (RGB distance). */
-const alike = (a: string, c: string) => colorMatcher({ color: a, tolerance: 24 })(c);
+interface Paint {
+  /** Hex, `gradient`, or none. */
+  fill?: string;
+  outline?: string;
+}
 
-/** The colour behind it all: its own fill, else that of its largest layer. */
-function paintOf(objects: Objects, id: Uuid): string | undefined {
+/** What it is painted with: of the largest layer with a fill, and with an outline. */
+function paintOf(objects: Objects, id: Uuid): Paint {
   const box = sizeOf(objects[id]!);
-  const solid = (s: ShapeRecord) => {
-    const fills = (s['fills'] as Rec[] | undefined) ?? [];
-    const f = fills[0];
-    return typeof f?.['fillColor'] === 'string' && Number(f['fillOpacity'] ?? 1) > 0
-      ? f['fillColor'].toLowerCase()
-      : undefined;
+  const first = (list: unknown, kind: 'fill' | 'stroke') => {
+    for (const p of (list as Rec[] | undefined) ?? []) {
+      if (p['hidden'] === true || Number(p[`${kind}Opacity`] ?? 1) === 0) continue;
+      if (kind === 'stroke' && p['strokeWidth'] === 0) continue;
+      if (typeof p[`${kind}Color`] === 'string') return (p[`${kind}Color`] as string).toLowerCase();
+      if (p[`${kind}ColorGradient`]) return 'gradient';
+    }
+    return undefined;
   };
-  let best: { area: number; hex: string } | undefined;
+  const out: Paint = {};
+  const area = { fill: 0, outline: 0 };
   for (const s of visible(objects, id)) {
     if (s.type === 'text') continue;
-    const hex = solid(s);
     const size = sizeOf(s);
-    const area = size.width * size.height;
+    const a = size.width * size.height;
     // half of it at least: a small dot or icon is not its colour
-    if (hex && area >= (box.width * box.height) / 2 && area > (best?.area ?? 0) + 1e-6)
-      best = { area, hex };
+    if (a < (box.width * box.height) / 2) continue;
+    for (const [key, hex] of [
+      ['fill', first(s['fills'], 'fill')],
+      ['outline', first(s['strokes'], 'stroke')],
+    ] as const)
+      if (hex && a > area[key] + 1e-6) {
+        out[key] = hex;
+        area[key] = a;
+      }
   }
-  return best?.hex;
+  return out;
+}
+
+function samePaint(a: Paint, c: Paint): boolean {
+  const alike = (x: string | undefined, y: string | undefined) =>
+    x === y ||
+    // too close to mean two things (RGB distance)
+    (!!x?.startsWith('#') && !!y?.startsWith('#') && colorMatcher({ color: x, tolerance: 24 })(y));
+  return alike(a.fill, c.fill) && alike(a.outline, c.outline);
+}
+
+const paintText = (p: Paint) =>
+  `${p.fill ? `fill ${p.fill}` : 'no fill'}${p.outline ? ` and outline ${p.outline}` : ''}`;
+
+function runCount(s: ShapeRecord): number {
+  const p = ((s['content'] as Rec | null)?.['children'] as Rec[] | undefined)?.[0];
+  const first = (p?.['children'] as Rec[] | undefined)?.[0];
+  return ((first?.['children'] as unknown[] | undefined) ?? []).length;
 }
 
 /**
