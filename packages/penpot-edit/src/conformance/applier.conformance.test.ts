@@ -14,6 +14,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
+import { isPenpot221File } from '../client/index.ts';
 import { invertChanges } from '../inverse.ts';
 import { frame, group, rect, ROOT_ID, uuid } from '../testing/fixtures.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
@@ -372,21 +373,21 @@ describe.skipIf(!enabled)('applier conformance (real backend)', () => {
     if (outcome !== 'accepted') expect(String(outcome)).toMatch(/invalid shape/);
   }, 60_000);
 
-  it('backend quirk: mov-objects / reorder-children over JSON are silent no-ops', async () => {
+  it('backend quirk: mov-objects / reorder-children over JSON move nothing (refused from 2.21 on)', async () => {
     const before = await readFile(fileId, features);
     const board = (before.data.pagesIndex[pageId]!.objects as Record<string, { shapes: Uuid[] }>)[
       ids['board']!
     ]!;
-    const res = await updateFile(before, [
-      ch({
-        type: 'reorder-children',
-        pageId,
-        parentId: ids['board'],
-        shapes: [...board.shapes].reverse(),
-      }),
-      ch({ type: 'mov-objects', pageId, parentId: ROOT_ID, shapes: [board.shapes[0]] }),
-    ]);
-    expect(res.rejected).toBeUndefined();
+    const v221 = isPenpot221File(before);
+    for (const [change, refused] of [
+      [{ type: 'reorder-children', parentId: ids['board'], shapes: [...board.shapes].reverse() }],
+      [{ type: 'mov-objects', parentId: ROOT_ID, shapes: [board.shapes[0]] }, v221],
+    ] as Array<[Record<string, unknown>, boolean?]>) {
+      const now = await readFile(fileId, features);
+      const save = updateFile(now, [ch({ ...change, pageId })]);
+      if (refused) await expect(save).rejects.toThrow(/invalid-move/);
+      else expect((await save).rejected).toBeUndefined();
+    }
     const after = await readFile(fileId, features);
     expect(
       (after.data.pagesIndex[pageId]!.objects as Record<string, { shapes: Uuid[] }>)[ids['board']!]!
@@ -732,7 +733,6 @@ describe.skipIf(!enabled)('applier conformance (real backend)', () => {
       ],
       { undo: true },
     );
-    await step(() => [ch({ type: 'del-component', id: ids['comp'] })], { undo: true });
   }, 120_000);
 
   it('text copies: content diffs give content-group + text-content-* groups', async () => {
@@ -851,8 +851,13 @@ describe.skipIf(!enabled)('applier conformance (real backend)', () => {
           operations: [{ type: 'set', attr: 'growType', val: 'auto-width' }],
         }),
       ]),
-    ).rejects.toThrow(/grow-type/);
+    ).rejects.toThrow(/grow-type|invalid shape/);
   }, 120_000);
+
+  // last: Penpot ≥ 2.21 refuses new layers in the copies of a deleted component
+  it('del-component', async () => {
+    await step(() => [ch({ type: 'del-component', id: ids['comp'] })], { undo: true });
+  }, 60_000);
 
   it('camelCase attrs land on the real (kebab) attribute, not a bogus one', async () => {
     const raw = await readRawTransit(fileId, features);

@@ -31,7 +31,7 @@ import {
   pathShapeGeometry,
 } from '@penpot-tools/penpot-geom';
 import { applyChanges } from '../apply/index.ts';
-import { PenpotClient } from '../client/client.ts';
+import { isPenpot221File, PenpotClient } from '../client/index.ts';
 import { PenpotOracle } from '../components/conformance/oracle.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
@@ -144,6 +144,11 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
         at(ox, rect({ x: 0, y: 0, width: 50, height: 50 })),
         at(ox, rect({ x: 50, y: 0, width: 50, height: 50 })),
       ],
+      // one visible shape
+      (ox) => [
+        at(ox, rect({ x: 0, y: 0, width: 50, height: 50 })),
+        at(ox, rect({ x: 25, y: 25, width: 50, height: 50, hidden: true } as never)),
+      ],
       // degenerate: identical, near-coincident, touching, tangent, self-crossing
       (ox) => [
         at(ox, rect({ x: 0, y: 0, width: 100, height: 100 })),
@@ -222,13 +227,14 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
     const server = await client.getFile(fileId);
     const objs = server.data.pagesIndex[pageId]!.objects as unknown as Record<string, Rec>;
     const lookup = (id: string) => objs[id] as never;
+    const v221 = isPenpot221File(server);
     const problems: string[] = [];
     const inexact: string[] = [];
     for (const id of bools) {
       const b = objs[id]!;
       const report: { inexact?: boolean } = {};
-      const local = boolShapeContent(b as never, lookup, report);
-      const geo = pathShapeGeometry(b as never, local);
+      const local = boolShapeContent(b as never, lookup, report, !v221);
+      const geo = pathShapeGeometry(b as never, local, !v221);
       // coincident curves: not reproducible bit for bit, flagged (the replica re-reads)
       if (report.inexact) {
         inexact.push(`${String(b['name'])} #${bools.indexOf(id)}`);
@@ -304,6 +310,68 @@ describe.skipIf(!CONF.enabled)('type changes in one session (no re-read between 
       await fs.rm(dir, { recursive: true, force: true });
     }
   }, 120_000);
+});
+
+describe.skipIf(!CONF.enabled)('undo of a boolean after reading the file again', () => {
+  it('shapes that do not meet, and a single visible shape', async () => {
+    const client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
+    const dir = mkdtempSync(join(tmpdir(), 'penpot-bool-empty-'));
+    const journal = new Journal({ dir: join(dir, 'journal') });
+    const lock = { dir: join(dir, 'locks') };
+    const fileId = (
+      await client.createFile(CONF.projectId as Uuid, `bool-empty-${new Date().toISOString()}`)
+    ).id;
+    try {
+      const store = () => new ReplicaStore(client);
+      const pageId = (await client.getFile(fileId)).data.pages[0]!;
+      const groups = [{ x: 380 }, { x: 310, hidden: true }].map((second, i) => {
+        const kids = [
+          rect({ name: 'a', x: 300, y: 400 + 100 * i, width: 20, height: 20 }),
+          rect({ name: 'b', y: 400 + 100 * i, width: 20, height: 20, ...second } as never),
+        ];
+        const g = groupOf(kids, { name: `G${i}` });
+        for (const k of kids) k.parentId = g.id;
+        return [g, ...kids];
+      });
+      const seed = await executeWrite({
+        client,
+        store: store(),
+        fileId,
+        journal: null,
+        lock: false,
+        plan: raw(addAll(pageId, groups.flat())),
+      });
+      expect(seed.status).toBe('written');
+      const types = async () => {
+        const objs = (await client.getFile(fileId)).data.pagesIndex[pageId]!.objects;
+        return groups.map(([g]) => objs[g!.id]!.type);
+      };
+      const write = async (ops: unknown[]) => {
+        const plan = planEdit(await store().get(fileId), { pageId, ops: ops as never });
+        const r = await executeWrite({ client, store: store(), fileId, journal, lock, plan });
+        expect(r.status, JSON.stringify(r.warnings)).toBe('written');
+        return r.writeId!;
+      };
+      const [empty, single] = groups.map(([g]) => g!.id);
+      const writes = [
+        await write([
+          { op: 'boolean', ids: empty, type: 'intersection' },
+          { op: 'boolean', ids: single, type: 'union' },
+        ]),
+        // on 2.21 the box of an empty boolean depends on where it was
+        await write([{ op: 'boolean', ids: empty, type: 'difference' }]),
+      ];
+      expect(await types()).toEqual(['bool', 'bool']);
+      for (const writeId of writes.reverse()) {
+        const u = await executeUndo({ client, store: store(), fileId, journal, lock, writeId });
+        expect(u.status, JSON.stringify(u.failedPreconditions ?? u.warnings)).toBe('written');
+      }
+      expect(await types()).toEqual(['group', 'group']);
+    } finally {
+      await client.deleteFile(fileId).catch(() => undefined);
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe.skipIf(!CONF.enabled)('undo of an approximate boolean', () => {

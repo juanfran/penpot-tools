@@ -340,7 +340,7 @@ export function applyRegObjects(file: ReplicaFile, c: RegObjectsChange, ctx: App
     const kids = childIds(group);
     if (kids.length === 0) continue;
     if (group.type === 'bool') {
-      updateBoolShape(group, objects, ctx);
+      updateBoolShape(group, objects, isPenpot221File(file), ctx);
       continue;
     }
     const childShapes = kids.map((k) => objects[k]).filter((x): x is ShapeRecord => !!x);

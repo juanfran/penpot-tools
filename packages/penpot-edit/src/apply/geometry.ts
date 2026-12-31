@@ -105,14 +105,21 @@ function setOrDelete(s: ShapeRecord, k: string, v: unknown) {
  * backend on `reg-objects`: content recomputed from the visible children
  * (penpot-geom `boolShapeContent`, the same algorithm), selrect and points
  * from that content around the bool's transform. Stored in the read form
- * (float32 string), as a fresh `get-file` returns it.
+ * (float32 string), as a fresh `get-file` returns it. `v221` =
+ * `isPenpot221File`: each version computes it its own way, and an undo checks
+ * what the backend stored.
  */
-export function updateBoolShape(bool: ShapeRecord, objects: Objects, ctx?: ApplyContext): void {
+export function updateBoolShape(
+  bool: ShapeRecord,
+  objects: Objects,
+  v221: boolean,
+  ctx?: ApplyContext,
+): void {
   const lookup = (id: string) => objects[id] as unknown as PathSourceShape | undefined;
   let content;
   const report: { inexact?: boolean } = {};
   try {
-    content = boolShapeContent(bool as unknown as PathSourceShape, lookup, report);
+    content = boolShapeContent(bool as unknown as PathSourceShape, lookup, report, !v221);
     if (report.inexact)
       ctx?.approximate(
         `bool ${String(bool.id)}: its operands have curves that run along each other; Penpot's own result may differ slightly (re-read after the write)`,
@@ -123,7 +130,7 @@ export function updateBoolShape(bool: ShapeRecord, objects: Objects, ctx?: Apply
     );
     return;
   }
-  const geo = pathShapeGeometry(bool as unknown as PathSourceShape, content);
+  const geo = pathShapeGeometry(bool as unknown as PathSourceShape, content, !v221);
   bool['content'] = pathDataToString(
     encodePathData(
       content.map((sg) =>

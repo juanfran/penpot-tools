@@ -16,6 +16,7 @@ import { ROOT_ID, type Change } from '@penpot-tools/penpot-model';
 import type { Uuid } from '@penpot-tools/converter/types';
 import { PenpotClient, type CreatedFile } from './client.ts';
 import { PenpotApiError } from './errors.ts';
+import { isPenpot221File } from './save-command.ts';
 import { METHODS_ROUTE, RPC_ROUTE } from './routes.ts';
 
 const CONF = conformanceEnv();
@@ -34,6 +35,7 @@ describe.skipIf(!enabled)('PenpotClient conformance (real Penpot)', () => {
   let pageId: Uuid;
   const rectId = randomUUID() as Uuid;
   const warnings: string[] = [];
+  let v221 = false;
 
   beforeAll(async () => {
     client = new PenpotClient({
@@ -104,10 +106,13 @@ describe.skipIf(!enabled)('PenpotClient conformance (real Penpot)', () => {
     ] as unknown as Change[];
     const r = await client.updateFile({ fileId: file.id, revn: 0, vern: 0, features: [], changes });
     expect(r).toMatchObject({ previousRevn: 0, revn: 1, saved: true, lagged: [] });
-    expect(r.allLagged).toHaveLength(1);
-    expect(r.allLagged[0]).toMatchObject({ revn: 1, sessionId: r.sessionId, fileId: file.id });
 
     const f = await client.getFile(file.id);
+    // Penpot ≥ 2.21 does not send the saves back
+    v221 = isPenpot221File(f);
+    expect(r.allLagged).toHaveLength(v221 ? 0 : 1);
+    if (!v221)
+      expect(r.allLagged[0]).toMatchObject({ revn: 1, sessionId: r.sessionId, fileId: file.id });
     expect(f.revn).toBe(1);
     expect(f.data.pagesIndex[pageId]!.objects[rectId]).toMatchObject({
       type: 'rect',
@@ -129,7 +134,7 @@ describe.skipIf(!enabled)('PenpotClient conformance (real Penpot)', () => {
     expect(await client.getFileIfChanged(file.id)).toBeNull();
   });
 
-  it('accepts a stale revn and returns what others saved as lagged', async () => {
+  it('accepts a stale revn and returns what others saved, or its revisions (≥ 2.21)', async () => {
     // A second session writes with the stale revn 0.
     const r = await client.updateFile({
       fileId: file.id,
@@ -141,10 +146,13 @@ describe.skipIf(!enabled)('PenpotClient conformance (real Penpot)', () => {
       ] as Change[],
     });
     expect(r).toMatchObject({ previousRevn: 1, revn: 2, saved: true });
-    // The add-obj saved by the first session (revn 1) comes back as lagged.
-    expect(r.lagged).toHaveLength(1);
-    expect(r.lagged[0]!.revn).toBe(1);
-    expect(r.lagged[0]!.changes[0]).toMatchObject({ type: 'add-obj', id: rectId });
+    if (v221) expect(r).toMatchObject({ lagged: [], unlisted: [1, 1] });
+    else {
+      // The add-obj saved by the first session (revn 1) comes back as lagged.
+      expect(r.lagged).toHaveLength(1);
+      expect(r.lagged[0]!.revn).toBe(1);
+      expect(r.lagged[0]!.changes[0]).toMatchObject({ type: 'add-obj', id: rectId });
+    }
     const f = await client.getFileIfChanged(file.id);
     expect(f?.revn).toBe(2);
     expect(f?.data.pagesIndex[pageId]!.objects[rectId]!.r1).toBe(2);

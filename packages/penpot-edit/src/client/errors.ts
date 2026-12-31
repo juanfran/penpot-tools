@@ -29,6 +29,8 @@ export class PenpotApiError extends Error {
   /** Penpot error code: `revn-conflict`, `feature-not-supported`, `object-not-found`… */
   readonly code: string | undefined;
   readonly hint: string | undefined;
+  /** `: <rule> at layer <id> (<why>); …` when Penpot says what a refused save has wrong, else empty. */
+  readonly problems: string;
   /** Full decoded error body. */
   readonly body: PenpotErrorBody | string | undefined;
   /** The file the request named (`fileId`, or `id` of a file method), when it named one. */
@@ -43,9 +45,29 @@ export class PenpotApiError extends Error {
     this.type = b?.type;
     this.code = b?.code;
     this.hint = b?.hint;
+    this.problems = problems(b?.['details']);
     this.body = body;
     this.fileId = undefined;
   }
+}
+
+/** What a save Penpot refused has wrong (`details` of `referential-integrity` and `invalid-move`), three at most. */
+function problems(details: unknown): string {
+  if (!Array.isArray(details)) return '';
+  const lines = (details as Record<string, unknown>[])
+    .filter((d) => typeof d?.['code'] === 'string')
+    .map((d) => {
+      // a refused move: the layers it could not find, or the parent
+      const moved = d['reason'] === 'shape-not-found' && Array.isArray(d['shapeIds']);
+      const at = moved
+        ? (d['shapeIds'] as unknown[]).slice(0, 3).join(', ')
+        : (d['shapeId'] ?? d['parentId']);
+      const why = d['reason'] ?? d['hint'];
+      return `${String(d['code'])}${at ? ` at layer ${String(at)}` : ''}${why ? ` (${String(why)})` : ''}`;
+    });
+  if (!lines.length) return '';
+  const rest = lines.length - 3;
+  return `: ${lines.slice(0, 3).join('; ')}${rest > 0 ? `; and ${rest} more` : ''}`;
 }
 
 function describe(
@@ -61,6 +83,7 @@ function describe(
     (typeof b?.['explain'] === 'string' ? (b['explain'] as string).split('\n')[0] : undefined);
   if (hint) msg += `: ${hint}`;
   else if (raw) msg += `: ${raw.slice(0, 300)}`;
+  msg += problems(b?.['details']);
   const advice = ADVICE[b?.code ?? ''];
   if (advice) msg += `. ${advice}`;
   return msg;

@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { PenpotClient, type Uuid } from '@penpot-tools/penpot-edit';
+import { isPenpot221File, PenpotClient, type Uuid } from '@penpot-tools/penpot-edit';
 import { closeTextMeasurer } from '@penpot-tools/penpot-text';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { conformanceEnv } from '../../../packages/penpot-edit/src/testing/conformance-env.ts';
@@ -146,6 +146,10 @@ describe.skipIf(!CONF.enabled)('file, team and library commands (real backend)',
     await opacity(0.5);
     await pages({ op: 'restore-version', id: 'first', confirm: true }, fileId);
     expect((await layer('Card'))['opacity'] ?? 1).toBe(1);
+    // Penpot ≥ 2.21 does not keep the state before a restore: the tool saves it
+    const backup = (await saved()).find((v) => v['label'] === 'Before restoring first');
+    expect(!!backup).toBe(isPenpot221File(await penpot.getFile(fileId as Uuid)));
+    if (backup) await pages({ op: 'delete-version', id: 'Before restoring first' }, fileId);
     await opacity(0.3);
     expect((await layer('Card'))['opacity']).toBe(0.3);
 

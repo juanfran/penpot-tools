@@ -92,7 +92,8 @@ export function errorText(err: unknown, tool: string, account?: string): string 
       status: err.status,
       body: err.body ?? { type: err.type, code: err.code, hint: err.hint },
     });
-    const hint = err.hint && !explained.message.includes(err.hint) ? ` (${err.hint})` : '';
+    const hint =
+      err.hint && !explained.message.includes(err.hint) ? ` (${err.hint}${err.problems})` : '';
     const missing = err.status === 404 && tool !== 'list_files' ? ` ${accessHint(account)}` : '';
     return `${tool}: ${explained.message}${hint}${missing}`;
   }

@@ -96,6 +96,8 @@ export async function readFile(id: Uuid, features: string[]): Promise<ReplicaFil
     features,
     data: data as unknown as FileData,
     tokens,
+    // they tell the engine the format of the file (`isPenpot221File`)
+    ...(Array.isArray(raw['migrations']) ? { migrations: raw['migrations'] as string[] } : {}),
   };
 }
 
