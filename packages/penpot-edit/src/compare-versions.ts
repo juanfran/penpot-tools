@@ -9,7 +9,7 @@ import {
 } from '@penpot-tools/penpot-geom';
 import { childIds, closeValue, ROOT_ID, type Objects, type ShapeRecord } from './apply/util.ts';
 import { diffReplicas, sameAttr, type EntityTouch } from './changelog.ts';
-import { findContentRef } from './components/model.ts';
+import { findContentRef, hasLayout } from './components/model.ts';
 import { foldSubtrees, layerPath, objectsOf } from './diff.ts';
 import { fillColors, runFonts, shapeText, strokeColors } from './find/find.ts';
 import { lookupEntity, rootAttr, tokenIndex } from './preconditions.ts';
@@ -67,6 +67,34 @@ function shift(a: ShapeRecord, b: ShapeRecord, axis: 'x' | 'y') {
   return (b[axis] ?? b.selrect?.[axis] ?? 0) - (a[axis] ?? a.selrect?.[axis] ?? 0);
 }
 
+/**
+ * The layout, not a person, gives the value: the place of an item in a flex or
+ * grid board, the side that fills it or fits its content.
+ */
+function fromLayout(k: string, s: ShapeRecord, objects: Objects): boolean {
+  if (k === 'x' || k === 'y')
+    return !!hasLayout(objects[s.parentId]) && s['layoutItemAbsolute'] !== true;
+  if (k !== 'width' && k !== 'height') return false;
+  const sizing = String(s[k === 'width' ? 'layoutItemHSizing' : 'layoutItemVSizing']);
+  if (sizing === 'fill' ? hasLayout(objects[s.parentId]) : sizing === 'auto') return true;
+  return (
+    s.type === 'text' &&
+    (s['growType'] === 'auto-width' || (k === 'height' && s['growType'] === 'auto-height'))
+  );
+}
+
+/** `s` with x and y as Penpot shows them: from its board, not the page. */
+function placed(s: ShapeRecord, objects: Objects): ShapeRecord {
+  const board = s.frameId === ROOT_ID ? undefined : objects[s.frameId as Uuid];
+  if (!board) return s;
+  const round = (n: number) => Math.round(n * 100) / 100;
+  const at = (axis: 'x' | 'y') =>
+    round(
+      Number(s[axis] ?? s.selrect?.[axis] ?? 0) - Number(board[axis] ?? board.selrect?.[axis] ?? 0),
+    );
+  return { ...s, x: at('x'), y: at('y') };
+}
+
 function visibleAttrs(
   attrs: Set<string>,
   before: Objects,
@@ -112,16 +140,22 @@ function visibleAttrs(
   });
 }
 
-function layerChange(t: EntityTouch, prev: ReplicaFile, next: ReplicaFile): Layer | undefined {
+/** The change of a layer; `reflowed` when only its layout moved or sized it. */
+function layerChange(
+  t: EntityTouch,
+  prev: ReplicaFile,
+  next: ReplicaFile,
+): Layer | 'reflowed' | undefined {
   const { container: pageId, id } = t;
   const before = objectsOf(prev, pageId);
   const after = objectsOf(next, pageId);
   const a = before[id];
   const b = after[id];
   const s = (b ?? a)!;
-  const attrs = a && b ? visibleAttrs(t.attrs, before, after, a, b) : [];
+  const visible = a && b ? visibleAttrs(t.attrs, before, after, a, b) : [];
+  const attrs = visible.filter((k) => !(fromLayout(k, a!, before) && fromLayout(k, b!, after)));
   const kind = !a ? 'created' : !b ? 'deleted' : a.parentId !== b.parentId ? 'moved' : 'modified';
-  if (kind === 'modified' && !attrs.length) return;
+  if (kind === 'modified' && !attrs.length) return visible.length ? 'reflowed' : undefined;
   return {
     kind,
     id,
@@ -224,7 +258,10 @@ function layerLine(l: Layer, prev: ReplicaFile, next: ReplicaFile) {
       : pathLabel(l.path);
   const parts = [`${verb} ${l.id} ${path}`];
   if (l.inside) parts.push(`+${l.inside} inside`);
-  if (l.attrs.length) parts.push(details(l.attrs, before[l.id]!, after[l.id]!).join(', '));
+  if (l.attrs.length)
+    parts.push(
+      details(l.attrs, placed(before[l.id]!, before), placed(after[l.id]!, after)).join(', '),
+    );
   if (l.copies) parts.push(`${l.copies} ${l.copies === 1 ? 'copy' : 'copies'} followed`);
   return parts.join(' · ');
 }
@@ -263,6 +300,7 @@ export function compareVersions(prev: ReplicaFile, next: ReplicaFile, pageId?: s
   const pages: string[] = [];
   const layers: Layer[] = [];
   const library: string[] = [];
+  let reflowed = 0;
   const index = tokenIndex(next);
   const pageName = (id: Uuid) =>
     quote((next.data.pagesIndex[id] ?? prev.data.pagesIndex[id])!.name);
@@ -276,13 +314,15 @@ export function compareVersions(prev: ReplicaFile, next: ReplicaFile, pageId?: s
         pages.push(`renamed page ${quote(a.name)} → ${quote(b.name)} ${t.id}`);
     } else if (t.kind === 'shape' && t.id !== ROOT_ID) {
       const l = layerChange(t, prev, next);
-      if (l) layers.push(l);
-    } else if (!only && libraryKinds.includes(t.kind)) {
+      if (l === 'reflowed') reflowed++;
+      else if (l) layers.push(l);
+      // Penpot's own theme for the sets switched on by hand
+    } else if (!only && libraryKinds.includes(t.kind) && t.id !== ROOT_ID) {
       const line = libraryLine(t, lookupEntity(next, t.kind, t.container, t.id, index));
       if (line) library.push(line);
     }
   }
-  if (!pages.length && !layers.length && !library.length) return 'No differences.';
+  if (!pages.length && !layers.length && !library.length && !reflowed) return 'No differences.';
   const counts = { created: 0, deleted: 0, moved: 0, modified: 0 };
   for (const l of layers) counts[l.kind]++;
   // The change log visits existing shapes before additions on every page.
@@ -297,6 +337,7 @@ export function compareVersions(prev: ReplicaFile, next: ReplicaFile, pageId?: s
     `${pages.length} page change${pages.length === 1 ? '' : 's'}`,
     `Layers: ${counts.created} added, ${counts.deleted} deleted, ${counts.moved} moved, ${counts.modified} changed`,
   ];
+  if (reflowed) totals.push(`${reflowed} more only moved or resized by their layout (not listed)`);
   if (!only) totals.push(`${library.length} library change${library.length === 1 ? '' : 's'}`);
   const result = [totals.join(' · ')];
   let left = 16_000;

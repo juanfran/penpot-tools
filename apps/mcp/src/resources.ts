@@ -912,7 +912,9 @@ result says how to take it back.
   The report counts changes to pages, layers and library entries. Added or
   deleted boards include their children in the count. Copies that followed
   a main appear on its line. For a long report repeat with \`pageId\` to
-  see just that page, including a page present in only one version.
+  see just that page, including a page present in only one version. Layers that
+  only moved or resized because their layout did are counted, not listed; x and
+  y are from the layer's board.
 `;
 
 const PROTOTYPE_GUIDE = `# Prototype and export settings

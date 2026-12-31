@@ -50,6 +50,28 @@ describe('compareVersions', () => {
     expect(compareVersions(next, prev)).toContain(`deleted ${added.id} "New" · +2 inside`);
   });
 
+  it('counts what only the layout moved or sized; x and y are from the board', () => {
+    const prev = makeFile();
+    const list = frame({ name: 'List', x: 500, layout: 'flex' } as never);
+    const inList = { parentId: list.id, frameId: list.id, x: 500 };
+    const footer = rect({ name: 'Footer', ...inList, y: 40 });
+    const badge = rect({ name: 'Badge', ...inList, y: 0, layoutItemAbsolute: true } as never);
+    const wide = rect({ name: 'Wide', ...inList, width: 50, layoutItemHSizing: 'fill' } as never);
+    seed(prev, prev.pageId, [list, footer, badge, wide]);
+    const next = structuredClone(prev);
+    const o = objectsOf(next, next.pageId);
+    Object.assign(o[footer.id], { y: 60 });
+    Object.assign(o[wide.id], { width: 80 });
+    Object.assign(o[badge.id], { x: 512 });
+    const result = compareVersions(prev, next);
+    expect(result).toContain('1 changed · 2 more only moved or resized by their layout');
+    expect(result).toContain('"List / Badge" · x 0 → 12');
+    expect(result).not.toMatch(/Footer|Wide/);
+    // a size given by hand is a change
+    Object.assign(o[footer.id], { height: 77 });
+    expect(compareVersions(prev, next)).toMatch(/"List \/ Footer" · height \d+ → 77/);
+  });
+
   it('shows text edits and visual values along with the other attribute names', () => {
     const prev = makeFile();
     const title = text({ name: 'Title', text: 'Old', color: '#111111' });
