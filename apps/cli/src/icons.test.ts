@@ -1,36 +1,12 @@
 import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { componentsOf, componentFullName, type ReplicaFile } from '@penpot-tools/penpot-edit';
+import { componentsOf } from '@penpot-tools/penpot-edit';
 import { makeFile } from '@penpot-tools/penpot-edit/testing';
 import { buildIcon } from './commands/icons.ts';
-import { FIXTURES, harness } from './test-helpers.ts';
+import { components, FIXTURES, harness, subtree } from './test-helpers.ts';
 
 type Rec = Record<string, any>;
-
-function components(f: ReplicaFile) {
-  return Object.values(componentsOf(f))
-    .filter((c) => !c.deleted)
-    .map((c) => ({
-      id: c.id,
-      name: componentFullName(c),
-      main: c.mainInstanceId,
-      page: c.mainInstancePage,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-}
-
-function subtree(f: ReplicaFile, pageId: string, id: string): Rec[] {
-  const objects = f.data.pagesIndex[pageId]!.objects as unknown as Record<string, Rec>;
-  const out: Rec[] = [];
-  const walk = (i: string) => {
-    const s = objects[i]!;
-    out.push(s);
-    for (const c of s['shapes'] ?? []) walk(c);
-  };
-  walk(id);
-  return out;
-}
 
 function setup() {
   const file = makeFile();

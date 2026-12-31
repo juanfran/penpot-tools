@@ -19,8 +19,8 @@ const RUN = 'npx -y penpot-tools-mcp@latest';
  * over a minute when npm cannot be reached, and only then runs its own copy.
  */
 const ARGS = ['-y', '--fetch-retries=0', '--fetch-timeout=5000', 'penpot-tools-mcp@latest'];
-const START = `npx ${ARGS.join(' ')}`;
-const ARGS_TEXT = ARGS.map((a) => JSON.stringify(a)).join(', ');
+export const START = `npx ${ARGS.join(' ')}`;
+export const ARGS_TEXT = ARGS.map((a) => JSON.stringify(a)).join(', ');
 
 const jsonEntry = (rootKey: 'mcpServers' | 'servers', extra = '') => `{
      "${rootKey}": {

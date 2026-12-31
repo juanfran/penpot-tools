@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { frame, makeFile, rect, seed } from '@penpot-tools/penpot-edit/testing';
-import { harness } from './test-helpers.ts';
+import { harness, noLayout } from './test-helpers.ts';
 
 const seen = vi.hoisted(() => [] as unknown[]);
 
@@ -35,16 +35,7 @@ describe('markup apply', () => {
       frameId: card.id,
     });
     seed(file, file.pageId, [card, sw]);
-    const h = harness([file], {
-      markup: {
-        measure: async () => {
-          throw new Error('layout measurement not expected');
-        },
-        measureText: async () => {
-          throw new Error('text measurement not expected');
-        },
-      },
-    });
+    const h = harness([file], noLayout);
     Object.assign(h.client, {
       editorRenderer: async () => ({ renderer: 'svg', reason: 'profile' }),
     });

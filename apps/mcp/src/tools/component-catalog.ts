@@ -10,6 +10,7 @@
 import {
   componentFullName,
   componentsOf,
+  formulaWithBlanks,
   variantComponents,
   variantSetProperties,
   type ComponentRecord,
@@ -71,9 +72,6 @@ function ids(file: ReplicaFile, c: ComponentRecord): string {
   return `${c.id} · main ${c.mainInstanceId}${main ? ` ${round(main['width'])}×${round(main['height'])}` : ' (missing)'}`;
 }
 
-const formula = (c: ComponentRecord) =>
-  (c.variantProperties ?? []).map((p) => `${p.name}=${p.value === '' ? '""' : p.value}`).join(', ');
-
 function entriesOf(file: ReplicaFile, source: number): Entry[] {
   const live = Object.values(componentsOf(file)).filter((c) => !c.deleted);
   const out: Entry[] = [];
@@ -115,8 +113,9 @@ function entriesOf(file: ReplicaFile, source: number): Entry[] {
         search: `${name} ${columns.map((p) => p.name).join(' ')}`.toLowerCase(),
       },
       variants: all.map((c) => ({
-        text: `  ${formula(c) || '(no properties)'} · ${ids(file, c)}${annotation(c)}`,
-        search: `${name} ${formula(c)} ${c.annotation ?? ''}`.toLowerCase(),
+        text: `  ${formulaWithBlanks(c.variantProperties ?? []) || '(no properties)'} · ${ids(file, c)}${annotation(c)}`,
+        search:
+          `${name} ${formulaWithBlanks(c.variantProperties ?? [])} ${c.annotation ?? ''}`.toLowerCase(),
       })),
     });
   }
@@ -225,7 +224,7 @@ export function componentCatalog(
         `  … ${e.variants.length - MAX_VARIANTS} more variant(s): query "${e.name} <property value>" narrows them`,
       );
   }
-  if (!kept.length && all.length) lines.push('Nothing matches; fewer terms or another word.');
+  if (!kept.length) lines.push('Nothing matches; fewer terms or another word.');
   if (offset + page.length < kept.length) lines.push(`next: offset ${offset + page.length}`);
   if (page.length)
     lines.push(

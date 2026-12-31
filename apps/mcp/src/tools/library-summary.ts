@@ -7,6 +7,7 @@ import { cssVarIdent } from '@penpot-tools/converter/tokens';
 import {
   effectiveStatus,
   effectiveTokensLib,
+  HIDDEN_THEME_NAME,
   resolveTokens,
   tokenSourceLabel,
   tokenSourceProblem,
@@ -15,12 +16,6 @@ import {
 } from '@penpot-tools/penpot-edit';
 
 const MAX_TOKENS = 300;
-const HIDDEN_THEME = '__PENPOT__HIDDEN__TOKEN__THEME__';
-
-type Resolved = Map<
-  string,
-  { resolved?: unknown; errors?: unknown[]; setId?: string; setName?: string }
->;
 
 function short(v: unknown): string {
   const s = trimFloatNoise(typeof v === 'string' ? v : JSON.stringify(v));
@@ -60,7 +55,7 @@ export function librarySummary(file: ReplicaFile): string {
     const status = effectiveStatus(file);
     const activeSets = new Set(status.activeSetIds);
     const activeThemes = new Set(status.activeThemeIds);
-    const themes = lib.themes.filter((t) => t.name !== HIDDEN_THEME);
+    const themes = lib.themes.filter((t) => t.name !== HIDDEN_THEME_NAME);
     const themeName = (t: (typeof themes)[number]) => `${t.group ? `${t.group}/` : ''}${t.name}`;
     // Values are resolved the way Penpot applies a token: through the active
     // sets, later sets winning. Say which ones those are first.
@@ -76,9 +71,11 @@ export function librarySummary(file: ReplicaFile): string {
         `themes: ${themes.map((t) => `${themeName(t)}${activeThemes.has(t.id) ? ' (active)' : ''} [${t.sets.join(', ')}]`).join('; ')}`,
       );
     }
-    const safeResolve = (opts: Parameters<typeof resolveTokens>[1]): Resolved => {
+    const safeResolve = (
+      opts: Parameters<typeof resolveTokens>[1],
+    ): ReturnType<typeof resolveTokens> => {
       try {
-        return resolveTokens(file, opts) as Resolved;
+        return resolveTokens(file, opts);
       } catch {
         return new Map(); // values shown unresolved
       }
@@ -117,30 +114,26 @@ export function librarySummary(file: ReplicaFile): string {
   } else if (!sourceId) {
     lines.push('no token sets (create them with the tokens tool)');
   }
-  const colors = Object.values(
-    (file.data as { colors?: Record<string, Record<string, unknown>> }).colors ?? {},
-  );
+  const colors = Object.values(file.data.colors ?? {});
   if (colors.length) {
     lines.push(
       `library colours (${colors.length}): ${colors
         .slice(0, 100)
         .map(
           (c) =>
-            `${c['path'] ? `${c['path']} / ` : ''}${c['name']} ${c['color'] ?? (c['gradient'] ? 'gradient' : '')}${c['opacity'] !== undefined && c['opacity'] !== 1 ? `@${Math.round(Number(c['opacity']) * 1e4) / 1e4}` : ''}`,
+            `${c.path ? `${c.path} / ` : ''}${c.name} ${c.color ?? (c.gradient ? 'gradient' : '')}${c.opacity !== undefined && c.opacity !== 1 ? `@${Math.round(c.opacity * 1e4) / 1e4}` : ''}`,
         )
         .join('; ')}`,
     );
   }
-  const typos = Object.values(
-    (file.data as { typographies?: Record<string, Record<string, unknown>> }).typographies ?? {},
-  );
+  const typos = Object.values(file.data.typographies ?? {});
   if (typos.length) {
     lines.push(
       `library typographies (${typos.length}): ${typos
         .slice(0, 100)
         .map(
           (t) =>
-            `${t['path'] ? `${t['path']} / ` : ''}${t['name']} (${t['fontFamily']} ${t['fontWeight']} ${t['fontSize']}px)`,
+            `${t.path ? `${t.path} / ` : ''}${t.name} (${t.fontFamily} ${t.fontWeight} ${t.fontSize}px)`,
         )
         .join('; ')}`,
     );

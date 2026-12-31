@@ -70,8 +70,6 @@ export function sourceText(t: Pick<CallTarget, 'from' | 'why'>): string {
 }
 
 const scope = new AsyncLocalStorage<CallNotes>();
-/** Client warnings raised outside any call by a client without its own queue: told on the next call. */
-const pending = new Set<string>();
 
 /** Run `fn` as one tool call; its notices are read with {@link takeCallNotices}. */
 export function withCallNotices<T>(fn: () => Promise<T>): Promise<T> {
@@ -122,24 +120,23 @@ export function noteClientUsed(queue: Set<string>): void {
  * A Penpot client warning. An unknown feature is told through the file it
  * belongs to (it is in `unknownFeatures` from now on), unless the client
  * cannot list them; anything else as is. Raised outside any call, it waits
- * in `queue` (the client's own, see {@link noteClientUsed}) or, without
- * one, for the next call of any client.
+ * in `queue` (the client's own, see {@link noteClientUsed}).
  */
 export function noteClientWarning(
   message: string,
   warning: ClientWarning,
-  file?: (fileId: string) => FileNoticeSource,
-  queue?: Set<string>,
+  file: (fileId: string) => FileNoticeSource,
+  queue: Set<string>,
 ): void {
   const notes = scope.getStore();
-  if (warning.kind === 'unknown-feature' && file && notes) {
+  if (warning.kind === 'unknown-feature' && notes) {
     const src = file(warning.fileId);
     if (src.unknownFeatures() !== undefined) {
       if (!notes.files.has(warning.fileId)) notes.files.set(warning.fileId, src);
       return;
     }
   }
-  (notes?.warnings ?? queue ?? pending).add(message);
+  (notes?.warnings ?? queue).add(message);
 }
 
 /** The line about files whose team uses features penpot-tools does not know. */
@@ -160,30 +157,26 @@ export function unknownFeaturesLine(files: readonly string[], features: readonly
  */
 export function takeCallNotices(): string[] {
   const notes = scope.getStore();
+  if (!notes) return [];
   const out: string[] = [];
-  if (notes) {
-    const byFeatures = new Map<string, { features: string[]; files: string[] }>();
-    for (const [fileId, src] of notes.files) {
-      const features = src.unknownFeatures();
-      if (!features?.length) continue;
-      const key = features.join('\n');
-      let group = byFeatures.get(key);
-      if (!group) byFeatures.set(key, (group = { features, files: [] }));
-      const name = src.name();
-      group.files.push(name ? `"${name}" (${fileId})` : fileId);
-    }
-    notes.files.clear();
-    for (const g of byFeatures.values()) out.push(unknownFeaturesLine(g.files, g.features));
-    out.push(...notes.warnings);
-    notes.warnings.clear();
-    for (const q of notes.queues) {
-      out.push(...q);
-      q.clear();
-    }
+  const byFeatures = new Map<string, { features: string[]; files: string[] }>();
+  for (const [fileId, src] of notes.files) {
+    const features = src.unknownFeatures();
+    if (!features?.length) continue;
+    const key = features.join('\n');
+    let group = byFeatures.get(key);
+    if (!group) byFeatures.set(key, (group = { features, files: [] }));
+    const name = src.name();
+    group.files.push(name ? `"${name}" (${fileId})` : fileId);
   }
-  out.push(...pending);
-  pending.clear();
-  if (!notes) return out;
+  notes.files.clear();
+  for (const g of byFeatures.values()) out.push(unknownFeaturesLine(g.files, g.features));
+  out.push(...notes.warnings);
+  notes.warnings.clear();
+  for (const q of notes.queues) {
+    out.push(...q);
+    q.clear();
+  }
   const fresh = out.filter((l) => !notes.told.has(l));
   for (const l of fresh) notes.told.add(l);
   return fresh;

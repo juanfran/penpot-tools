@@ -20,7 +20,7 @@ import {
 } from '@penpot-tools/penpot-edit';
 import { engine, layersUnder, noteRead, rememberRead } from '../runtime.ts';
 import { requireToken } from '../state.ts';
-import { EDITABLE_OPTIONS, markupHeader } from './markup-header.ts';
+import { markupHeader } from './markup-header.ts';
 import { guard, ok } from './result.ts';
 import {
   pageForShapes,
@@ -50,26 +50,26 @@ export function formatLintIssues(
   const layer = (i: LintIssue) => `${i.path || i.name} (${i.shapeId})`;
   const tail = (i: LintIssue) => `${i.message}${i.fix ? ` → ${i.fix}` : ''}`;
   const lines: string[] = [];
-  // errors: every layer, but one line per identical problem (the first
-  // layers named with their paths, the rest by id)
-  const errors = new Map<string, LintIssue[]>();
-  for (const i of issues) {
-    if (i.severity !== 'error') continue;
-    const k = `${i.check}\n${tail(i)}`;
-    errors.set(k, [...(errors.get(k) ?? []), i]);
-  }
-  for (const g of errors.values()) {
-    const first = g[0]!;
-    if (g.length === 1) {
-      lines.push(`error ${first.check} ${layer(first)}: ${tail(first)}`);
-      continue;
+  // one line per identical problem: the first layers named with their paths,
+  // the rest counted (errors: by id too, so every layer is there)
+  const groups = (list: readonly LintIssue[]) => {
+    const by = new Map<string, LintIssue[]>();
+    for (const i of list) {
+      const k = `${i.check}\n${tail(i)}`;
+      by.set(k, [...(by.get(k) ?? []), i]);
     }
+    return [...by.values()];
+  };
+  const line = (g: LintIssue[]) => {
+    const { severity, check } = g[0]!;
+    if (g.length === 1) return `${severity} ${check} ${layer(g[0]!)}: ${tail(g[0]!)}`;
     const named = g.slice(0, LAYERS_PER_GROUP).map(layer).join('; ');
     const rest = g.slice(LAYERS_PER_GROUP).map((i) => i.shapeId);
-    lines.push(
-      `error ${first.check} ${g.length} layers: ${tail(first)} — ${named}${rest.length ? `; +${rest.length} more: ${rest.join(', ')}` : ''}`,
-    );
-  }
+    const ids = severity === 'error' ? `: ${rest.join(', ')}` : '';
+    const more = rest.length ? `; +${rest.length} more${ids}` : '';
+    return `${severity} ${check} ${g.length} layers: ${tail(g[0]!)} — ${named}${more}`;
+  };
+  lines.push(...groups(issues.filter((i) => i.severity === 'error')).map(line));
 
   for (const severity of ['warning', 'info'] as const) {
     const of = issues.filter((i) => i.severity === severity);
@@ -84,22 +84,8 @@ export function formatLintIssues(
     }
     const checks = [...new Set(of.map((i) => i.check))];
     for (const check of checks) {
-      const groups = new Map<string, LintIssue[]>();
-      for (const i of of.filter((x) => x.check === check)) {
-        const k = tail(i);
-        groups.set(k, [...(groups.get(k) ?? []), i]);
-      }
-      const list = [...groups.values()];
-      for (const g of list.slice(0, max)) {
-        const first = g[0]!;
-        if (g.length === 1) {
-          lines.push(`${severity} ${check} ${layer(first)}: ${tail(first)}`);
-          continue;
-        }
-        const named = g.slice(0, LAYERS_PER_GROUP).map(layer).join('; ');
-        const more = g.length > LAYERS_PER_GROUP ? `; +${g.length - LAYERS_PER_GROUP} more` : '';
-        lines.push(`${severity} ${check} ${g.length} layers: ${tail(first)} — ${named}${more}`);
-      }
+      const list = groups(of.filter((i) => i.check === check));
+      lines.push(...list.slice(0, max).map(line));
       if (list.length > max) {
         const rest = list.slice(max);
         const n = rest.reduce((a, g) => a + g.length, 0);
@@ -237,7 +223,7 @@ export async function editableMarkup(args: {
       : { pageId, layers: layersUnder(objects as never, [target]) },
   );
   const markup = await toEditableMarkup(file, target === 'page' ? [] : [target], {
-    ...EDITABLE_OPTIONS,
+    legend: false,
     // gradients read as the user's editor draws them (write_markup stores them so)
     renderer: await writeRenderer(ctx.client, file.teamId as Uuid | undefined),
     ...(args.maxPathLength ? { maxPathLength: args.maxPathLength } : {}),

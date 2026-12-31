@@ -7,6 +7,8 @@ import type { ReplicaFile, Shape, Uuid } from '@penpot-tools/penpot-edit';
 import { frame, makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
 import { buildTextContent } from '@penpot-tools/penpot-text';
 
+const fill = (c: string) => [{ fillColor: c, fillOpacity: 1 }];
+
 export function textShape(opts: {
   id: Uuid;
   name: string;
@@ -81,7 +83,6 @@ export function recipeFile(): RecipeFixture {
     note: uuid(),
     dot: uuid(),
   };
-  const fill = (c: string) => [{ fillColor: c, fillOpacity: 1 }];
   const card = frame({
     id: ids.card,
     name: 'Recipe card',
@@ -228,7 +229,6 @@ export function dashboardFile(): ReplicaFile & { pageId: Uuid } {
   const file = makeFile();
   file.name = 'Dashboard';
   const shapes: Shape[] = [];
-  const fill = (c: string) => [{ fillColor: c, fillOpacity: 1 }];
   const flex = (dir: 'row' | 'column', gap: number, pad: number) => ({
     layout: 'flex',
     layoutFlexDir: dir,
@@ -238,7 +238,7 @@ export function dashboardFile(): ReplicaFile & { pageId: Uuid } {
     layoutJustifyContent: 'start',
   });
   const item = { layoutItemHSizing: 'fix', layoutItemVSizing: 'fix' };
-  const tokens = (pad: number, r: number) => ({
+  const cardTokens = {
     appliedTokens: {
       p1: 'space_md',
       p2: 'space_md',
@@ -249,12 +249,11 @@ export function dashboardFile(): ReplicaFile & { pageId: Uuid } {
       r3: 'radius.card',
       r4: 'radius.card',
     },
-    r1: r,
-    r2: r,
-    r3: r,
-    r4: r,
-    layoutPadding: { p1: pad, p2: pad, p3: pad, p4: pad },
-  });
+    r1: 12,
+    r2: 12,
+    r3: 12,
+    r4: 12,
+  };
   const ICONS = 6;
   const icon = (parent: Uuid, x: number, y: number, design: number): void => {
     const g = frame({
@@ -312,7 +311,7 @@ export function dashboardFile(): ReplicaFile & { pageId: Uuid } {
         appliedTokens: { fontSize: 'font.size.body' },
       }),
     );
-  const card = (parent: Uuid, x: number, y: number, k: number): Uuid => {
+  const card = (parent: Uuid, x: number, y: number, k: number): void => {
     const c = frame({
       id: id(),
       name: 'Card',
@@ -325,7 +324,7 @@ export function dashboardFile(): ReplicaFile & { pageId: Uuid } {
       frameId: parent,
       ...flex('column', 8, 16),
       ...item,
-      ...tokens(16, 12),
+      ...cardTokens,
       componentId: 'c0000000-0000-4000-8000-000000000001',
       componentFile: file.id,
       componentRoot: true,
@@ -350,7 +349,6 @@ export function dashboardFile(): ReplicaFile & { pageId: Uuid } {
     text(row.id, 'Title', x + 44, y + 16, 120, `Metric number ${k}`);
     text(c.id, 'Value', x + 16, y + 44, 168, `${(k * 7919) % 100000} visits this week`);
     text(c.id, 'Caption', x + 16, y + 72, 168, `Compared with the previous period, item ${k}`);
-    return c.id;
   };
   const block = (parent: Uuid, name: string, x: number, y: number, cards: number, k0: number) => {
     const b = frame({
@@ -370,7 +368,6 @@ export function dashboardFile(): ReplicaFile & { pageId: Uuid } {
     shapes.push(b);
     for (let i = 0; i < cards; i++)
       card(b.id, x + 8 + (i % 3) * 212, y + 8 + Math.floor(i / 3) * 132, k0 + i);
-    return b.id;
   };
   const board = (name: string, x: number, blocks: number[]) => {
     const b = frame({

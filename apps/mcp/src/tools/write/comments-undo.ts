@@ -165,7 +165,7 @@ export function excerpt(text: string): string {
   return one.length > 60 ? `${one.slice(0, 59)}…` : one;
 }
 
-const state = (resolved: boolean) => (resolved ? 'resolved' : 'open');
+export const state = (resolved: boolean) => (resolved ? 'resolved' : 'open');
 
 /** Profile ids mentioned in a stored content (`@[Name](id)`). */
 function mentionIds(content: string): string[] {
@@ -175,6 +175,25 @@ function mentionIds(content: string): string[] {
 /** Oldest first (the order get_comments numbers them). */
 export const sortByDate = (cs: readonly Comment[]): Comment[] =>
   [...cs].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+
+/** The step that posts thread `t` and its comments `cs` (oldest first) again. */
+export function restoreThreadStep(t: CommentThread, cs: readonly Comment[]) {
+  return {
+    op: 'restore-thread' as const,
+    threadId: t.id,
+    seqn: t.seqn,
+    pageId: t.pageId,
+    position: t.position,
+    frameId: t.frameId ?? ROOT_ID,
+    resolved: t.isResolved,
+    comments: cs.map((c) => ({
+      id: c.id,
+      content: c.content,
+      ownerId: c.ownerId,
+      ...(c.ownerFullname ? { ownerName: c.ownerFullname } : {}),
+    })),
+  };
+}
 
 /**
  * Run `steps` in order against the file's current comments: each checks the
@@ -223,6 +242,9 @@ export async function runCommentSteps(args: {
   const ref = (t: CommentThread, cs: readonly Comment[], c: { id: string }) =>
     `#${t.seqn}.${cs.findIndex((x) => x.id === c.id) + 1}`;
   const now = new Date().toISOString();
+  /** A comment this undo just posted, for the later steps. */
+  const posted = (id: string, threadId: string, content: string) =>
+    ({ id, threadId, ownerId: me.id, content, createdAt: now, modifiedAt: now }) as Comment;
 
   const followed = new Set<string>();
   for (const step of args.steps) {
@@ -261,21 +283,7 @@ export async function runCommentSteps(args: {
           }
           if (!dryRun) await deleteCommentThread(token, t!.id);
           threads.delete(t!.id);
-          out.inverse.push({
-            op: 'restore-thread',
-            threadId: t!.id,
-            seqn: t!.seqn,
-            pageId: t!.pageId,
-            position: t!.position,
-            frameId: t!.frameId ?? ROOT_ID,
-            resolved: t!.isResolved,
-            comments: cs.map((c) => ({
-              id: c.id,
-              content: c.content,
-              ownerId: c.ownerId,
-              ...(c.ownerFullname ? { ownerName: c.ownerFullname } : {}),
-            })),
-          });
+          out.inverse.push(restoreThreadStep(t!, cs));
           out.lines.push(
             `thread #${t!.seqn} ${t!.id} deleted with its ${cs.length} comment${cs.length === 1 ? '' : 's'} (${q(cs[0]?.content ?? '')})`,
           );
@@ -368,14 +376,7 @@ export async function runCommentSteps(args: {
                 mentions: mentionIds(step.content),
               });
           map(step.commentId, made.id);
-          cs.push({
-            id: made.id,
-            threadId: t!.id,
-            ownerId: me.id,
-            content: step.content,
-            createdAt: now,
-            modifiedAt: now,
-          } as Comment);
+          cs.push(posted(made.id, t!.id, step.content));
           out.inverse.push({
             op: 'delete',
             threadId: t!.id,
@@ -440,17 +441,7 @@ export async function runCommentSteps(args: {
           threads.set(made.id, row);
           comments.set(
             made.id,
-            kept.map(
-              (c) =>
-                ({
-                  id: c.id,
-                  threadId: made.id,
-                  ownerId: me.id,
-                  content: c.content,
-                  createdAt: now,
-                  modifiedAt: now,
-                }) as Comment,
-            ),
+            kept.map((c) => posted(c.id, made.id, c.content)),
           );
           out.inverse.push({
             op: 'delete-thread',
@@ -519,9 +510,7 @@ export async function undoCommentsWrite(args: {
 }): Promise<{ text: string; isError: boolean }> {
   const { writeId } = args;
   const warnings: string[] = [];
-  const entries = await getJournal()
-    .list(args.fileId as Uuid)
-    .catch(() => []);
+  const entries = await getJournal().list(args.fileId as Uuid);
   if (entries.some((e) => e.undoOf === writeId))
     warnings.push(`write ${writeId} was already undone once`);
   const res = await runCommentSteps({

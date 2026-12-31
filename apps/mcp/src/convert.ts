@@ -1,14 +1,13 @@
-import { convertPage, convertShape, buildPenpotFontsCss } from '@penpot-tools/converter';
+import { buildPenpotFontsCss } from '@penpot-tools/converter';
 import type { ConverterContext, FontInfo } from '@penpot-tools/converter';
-import { extractTokens, extractAllTokens, tokensToCss } from '@penpot-tools/converter/tokens';
+import { extractTokens, extractAllTokens } from '@penpot-tools/converter/tokens';
 import type { TokenInfo } from '@penpot-tools/converter/tokens';
 import {
   pageToCode,
   shapeToCode,
   type CodeLibrary,
-  type ComponentUse,
-  type ComponentDef,
   type ShapeCodeFormat,
+  type ShapeCodeResult,
   type ShapeCodeStyling,
 } from '@penpot-tools/converter/shape-code';
 import {
@@ -20,7 +19,7 @@ import {
 import { readSemanticsFromDisk, type SemanticRule } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { CodeCache, stateOf } from './code-cache.ts';
-import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
+import { imageUrlFor } from './penpot-api.ts';
 import {
   engine,
   fileRenderer,
@@ -31,26 +30,13 @@ import {
 } from './runtime.ts';
 import type { DesignCommentThread } from '@penpot-tools/converter/comments';
 import { flowsOf, overviewPrototype, type Flow } from './prototype.ts';
+import { getPenpotBase } from './state.ts';
 
-/** Compact list of (family, weight, italic) tuples used by the page. Used to
- *  let the LLM know which fonts are involved without paying the ~35 KB
- *  @font-face block on every request. The full CSS is materialised on demand
- *  via `buildFontsCss` (still required by the screenshot pipeline). */
+/** A font variant the page uses: listed instead of its ~35 KB @font-face block. */
 export interface FontUsage {
   family: string;
   weight: number;
   italic: boolean;
-}
-
-export interface PageHtmlBundle {
-  pageName: string;
-  html: string;
-  /** Compact fonts summary — see `FontUsage`. */
-  fontsUsed: FontUsage[];
-  /** Lazy fetch of the full @font-face CSS (still needed by renderScreenshot
-   *  and any caller that opted in via `includeFontsCss`). */
-  buildFontsCss: () => Promise<string>;
-  tokensCss: string;
 }
 
 function summariseFonts(fonts: readonly FontInfo[]): FontUsage[] {
@@ -66,102 +52,25 @@ function summariseFonts(fonts: readonly FontInfo[]): FontUsage[] {
   return [...seen.values()].sort((a, b) => a.family.localeCompare(b.family) || a.weight - b.weight);
 }
 
-export async function convertPageToHtml(
-  token: string,
-  fileId: string,
-  pageId: string,
-): Promise<PageHtmlBundle> {
-  const page = await fetchPage(token, fileId, pageId);
-  const tokens = extractTokens(page.objects);
-  const ctx: ConverterContext = {
-    resolveImageUrl: imageUrlFor,
-    tokens,
-    format: false,
-    inferWrapFromPositions: true,
-    renderer: await fileRenderer(token, fileId),
-  };
-  const { html, fonts } = await convertPage(page, ctx);
-  return {
-    pageName: page.name,
-    html,
-    fontsUsed: summariseFonts(fonts),
-    buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
-    tokensCss: tokensToCss(tokens),
-  };
-}
-
-export interface ShapeHtmlBundle extends PageHtmlBundle {
-  shapeId: string;
-  shapeName: string;
-  shapeType: string;
-}
-
-export async function convertShapeToHtml(
-  token: string,
-  fileId: string,
-  pageId: string,
-  shapeId: string,
-): Promise<ShapeHtmlBundle> {
-  const page = await fetchPage(token, fileId, pageId);
-  const shape = page.objects[shapeId];
-  if (!shape) {
-    throw new Error(`Shape ${shapeId} not found in page ${pageId}`);
-  }
-  const tokens = extractTokens(page.objects);
-  const ctx: ConverterContext = {
-    resolveImageUrl: imageUrlFor,
-    tokens,
-    format: false,
-    inferWrapFromPositions: true,
-    renderer: await fileRenderer(token, fileId),
-  };
-  const { html, fonts } = await convertShape(shape, page.objects, ctx);
-  return {
-    pageName: page.name,
-    shapeId,
-    shapeName: shape.name,
-    shapeType: shape.type,
-    html,
-    fontsUsed: summariseFonts(fonts),
-    buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
-    tokensCss: tokensToCss(tokens),
-  };
-}
-
-export interface ShapeCodeBundle {
+export interface PageCodeBundle extends Omit<ShapeCodeResult, 'fonts' | 'componentDefs'> {
   pageName: string;
-  shapeId: string;
-  shapeName: string;
-  shapeType: string;
-  /** Formatted HTML or JSX with `class` / `className` references — no inline styles. */
-  code: string;
-  /** False when `formatWithin` left the code unformatted (it is over that budget). */
-  formatted: boolean;
-  /** CSS class definitions when `styling === 'css'`. Empty for tailwind. */
-  css: string;
   fontsUsed: FontUsage[];
   buildFontsCss: () => Promise<string>;
   /** Echo of the format/styling used so callers can label their output. */
   format: ShapeCodeFormat;
   styling: ShapeCodeStyling;
-  /** Shape id → class in `code` (css styling only). */
-  classByShapeId: Record<string, string>;
   /** The fetched page, so callers can derive more context without refetching. */
   page: Page;
   /** The file revision `page` was read at. */
   revn: number;
+}
+
+export interface ShapeCodeBundle extends PageCodeBundle {
+  shapeId: string;
+  shapeName: string;
+  shapeType: string;
   /** The shape and every layer under it when `page` was read. */
   shown: string[];
-  /** `:root` vars the code uses + typography classes (see `ShapeCodeResult.designCss`). */
-  designCss: string;
-  /** Component copies in the code. */
-  components: ComponentUse[];
-  /** `components: 'reference'`: the definitions. */
-  componentDefs: ComponentDef[];
-  /** Repeated icons defined once. */
-  iconDefs: number;
-  /** Layer id → characters of its own export (converter `partSizes`). */
-  sizeByShapeId: Record<string, number>;
 }
 
 export interface ShapeCodeOptions {
@@ -198,77 +107,12 @@ export async function convertShapeToCode(
   if (!shape) {
     throw new Error(`Shape ${shapeId} not found in page ${pageId}`);
   }
-  const inputs = await codeInputs(token, fileId, page);
-  const format = options.format ?? 'html';
-  const styling = options.styling ?? 'css';
-  const at = { scope: `${fileId}|${pageId}`, state: stateOf(page, revn) };
-  const key = JSON.stringify([shapeId, format, styling, options, inputs.key]);
-  return codeCache.get(at, key, async () => {
-    const { renderer, rules } = inputs;
-    const ctx: ConverterContext = {
-      resolveImageUrl: imageUrlFor,
-      tokens: extractTokens(page.objects),
-      renderer,
-    };
-    const library = codeLibrary(inputs.files);
-    const out = await shapeToCode(shape, page.objects, ctx, {
-      format,
-      styling,
-      includeDataAttrs: options.includeDataAttrs,
-      components: options.components,
-      formatWithin: options.formatWithin,
-      rules,
-      library,
-    });
-    const { code, css, fonts, classByShapeId } = out;
-    return {
-      pageName: page.name,
-      shapeId,
-      shapeName: shape.name,
-      shapeType: shape.type,
-      code,
-      formatted: out.formatted,
-      css,
-      fontsUsed: summariseFonts(fonts),
-      buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
-      format,
-      styling,
-      classByShapeId,
-      page,
-      revn,
-      shown,
-      designCss: out.designCss,
-      components: out.components,
-      componentDefs: out.componentDefs,
-      iconDefs: out.iconDefs,
-      sizeByShapeId: out.sizeByShapeId,
-    };
-  });
-}
-
-export interface PageCodeBundle {
-  pageName: string;
-  /** Formatted HTML or JSX with `class` / `className` references — no inline styles. */
-  code: string;
-  /** False when `formatWithin` left the code unformatted (it is over that budget). */
-  formatted: boolean;
-  /** Class definitions when `styling === 'css'`. Empty for tailwind. */
-  css: string;
-  fontsUsed: FontUsage[];
-  buildFontsCss: () => Promise<string>;
-  format: ShapeCodeFormat;
-  styling: ShapeCodeStyling;
-  /** Shape id → class in `code` (css styling only). */
-  classByShapeId: Record<string, string>;
-  /** The fetched page, so callers can derive more context without refetching. */
-  page: Page;
-  /** The file revision `page` was read at. */
-  revn: number;
-  designCss: string;
-  components: ComponentUse[];
-  componentDefs: ComponentDef[];
-  iconDefs: number;
-  sizeByShapeId: Record<string, number>;
+  return buildCode(
+    { token, fileId, pageId, page, revn, shapeId },
+    options,
+    { shapeId, shapeName: shape.name, shapeType: shape.type, shown },
+    (ctx, opts) => shapeToCode(shape, page.objects, ctx, opts),
+  );
 }
 
 /**
@@ -285,46 +129,61 @@ export async function convertPageToCode(
   options: ShapeCodeOptions = {},
 ): Promise<PageCodeBundle> {
   const { page, revn } = await loadPageAt(token, fileId, pageId);
-  const inputs = await codeInputs(token, fileId, page);
+  return buildCode({ token, fileId, pageId, page, revn, shapeId: null }, options, {}, (ctx, opts) =>
+    pageToCode(page, ctx, opts),
+  );
+}
+
+/** One build of a page or layer through `codeCache`; `extra` goes into the bundle as it is. */
+async function buildCode<E extends object>(
+  of: {
+    token: string;
+    fileId: string;
+    pageId: string;
+    page: Page;
+    revn: number;
+    shapeId: string | null;
+  },
+  options: ShapeCodeOptions,
+  extra: E,
+  convert: (
+    ctx: ConverterContext,
+    opts: Parameters<typeof pageToCode>[2],
+  ) => Promise<ShapeCodeResult>,
+): Promise<PageCodeBundle & E> {
+  const { page, revn } = of;
+  const inputs = await codeInputs(of.token, of.fileId, page);
   const format = options.format ?? 'html';
   const styling = options.styling ?? 'css';
-  const at = { scope: `${fileId}|${pageId}`, state: stateOf(page, revn) };
-  const key = JSON.stringify([null, format, styling, options, inputs.key]);
+  const at = { scope: `${of.fileId}|${of.pageId}`, state: stateOf(page, revn) };
+  const key = JSON.stringify([of.shapeId, format, styling, options, inputs.key]);
   return codeCache.get(at, key, async () => {
-    const { renderer, rules } = inputs;
     const ctx: ConverterContext = {
       resolveImageUrl: imageUrlFor,
       tokens: extractTokens(page.objects),
-      renderer,
+      renderer: inputs.renderer,
     };
-    const library = codeLibrary(inputs.files);
-    const out = await pageToCode(page, ctx, {
+    const {
+      fonts,
+      componentDefs: _,
+      ...out
+    } = await convert(ctx, {
+      ...options,
       format,
       styling,
-      includeDataAttrs: options.includeDataAttrs,
-      components: options.components,
-      formatWithin: options.formatWithin,
-      rules,
-      library,
+      rules: inputs.rules,
+      library: codeLibrary(inputs.files),
     });
-    const { code, css, fonts, classByShapeId } = out;
     return {
+      ...extra,
+      ...out,
       pageName: page.name,
-      code,
-      formatted: out.formatted,
-      css,
       fontsUsed: summariseFonts(fonts),
       buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
       format,
       styling,
-      classByShapeId,
       page,
       revn,
-      designCss: out.designCss,
-      components: out.components,
-      componentDefs: out.componentDefs,
-      iconDefs: out.iconDefs,
-      sizeByShapeId: out.sizeByShapeId,
     };
   });
 }
@@ -446,7 +305,7 @@ export async function getPageTokens(
   return { pageName: page.name, tokens: extractAllTokens(page.objects) };
 }
 
-export interface OverviewNode {
+export interface OverviewMatch {
   id: string;
   name: string;
   type: string;
@@ -455,14 +314,7 @@ export interface OverviewNode {
   width: number;
   height: number;
   text?: string;
-  layout?: string;
   flags?: string[];
-  /** Prototype links of the layer, compact (`click → navigate "Checkout"`). */
-  interactions?: string[];
-}
-
-export interface OverviewMatch extends OverviewNode {
-  parentId: string;
   /** Name-based breadcrumb. IDs remain the stable lookup key. */
   path: string;
   componentId?: string;
@@ -472,10 +324,6 @@ export interface OverviewMatch extends OverviewNode {
 
 export interface PageOverview {
   pageName: string;
-  pageId: string;
-  fileId: string;
-  /** The file revision the overview was built from. */
-  revn?: number;
   totalShapes: number;
   typeCounts: Partial<Record<ShapeType, number>>;
   commonNames: { name: string; count: number }[];
@@ -495,7 +343,6 @@ export interface PageOverview {
     query?: string;
     queryFields?: OverviewQueryField[];
     types?: ShapeType[];
-    scopeId?: string;
     matched: number;
     returned: number;
     truncated: boolean;
@@ -503,8 +350,6 @@ export interface PageOverview {
   matches?: OverviewMatch[];
   /** One line per design-comment thread on the page (open and resolved). */
   comments?: OverviewComment[];
-  /** Set when the comment threads could not be loaded. */
-  commentsError?: string;
 }
 
 export interface OverviewComment {
@@ -583,10 +428,7 @@ export function descendantCount(objects: Record<string, Shape>, shape: Shape): n
 }
 
 /** Overview flags; `proto` = the layer's {@link overviewPrototype} (computed once per node). */
-export function shapeFlags(
-  shape: Shape,
-  proto?: { flags: string[]; interactions?: string[] },
-): string[] | undefined {
+export function shapeFlags(shape: Shape, proto: { flags: string[] }): string[] | undefined {
   const flags: string[] = [];
   if (shape.hidden) flags.push('hidden');
   if (shape.locked) flags.push('locked');
@@ -614,13 +456,8 @@ export function shapeFlags(
   const ns = pluginNamespaces(extra.pluginData);
   if (ns.length) flags.push(`pluginData:${ns.join(',')}`);
   // prototype: flow start, export presets, a top-level board left out of view mode
-  if (proto) flags.push(...proto.flags);
+  flags.push(...proto.flags);
   return flags.length > 0 ? flags : undefined;
-}
-
-/** Prototype fields of a layer (flags + compact links), once per overview node. */
-export function shapePrototype(shape: Shape, page: Page, flows?: readonly Flow[]) {
-  return overviewPrototype(page, shape as never, flows);
 }
 
 export function shapeLayout(shape: Shape): string | undefined {
@@ -628,27 +465,6 @@ export function shapeLayout(shape: Shape): string | undefined {
   if (!layout) return undefined;
   const dir = (shape as { layoutFlexDir?: string }).layoutFlexDir ?? 'row';
   return layout === 'flex' ? `flex:${dir}` : 'grid';
-}
-
-function baseOverviewNode(shape: Shape, page: Page, flows: readonly Flow[]): OverviewNode {
-  const node: OverviewNode = {
-    id: shape.id,
-    name: shape.name,
-    type: shape.type,
-    x: Math.round(shape.selrect.x),
-    y: Math.round(shape.selrect.y),
-    width: Math.round(shape.selrect.width),
-    height: Math.round(shape.selrect.height),
-  };
-  const text = collectText(shape, TEXT_PREVIEW_CHARS);
-  if (text) node.text = text;
-  const layout = shapeLayout(shape);
-  if (layout) node.layout = layout;
-  const proto = shapePrototype(shape, page, flows);
-  const flags = shapeFlags(shape, proto);
-  if (flags) node.flags = flags;
-  if (proto?.interactions) node.interactions = proto.interactions;
-  return node;
 }
 
 export interface OverviewOptions {
@@ -724,12 +540,20 @@ function buildMatch(
   page: Page,
   flows: readonly Flow[],
 ): OverviewMatch {
-  const node = baseOverviewNode(shape, page, flows);
   const match: OverviewMatch = {
-    ...node,
-    parentId: shape.parentId,
+    id: shape.id,
+    name: shape.name,
+    type: shape.type,
+    x: Math.round(shape.selrect.x),
+    y: Math.round(shape.selrect.y),
+    width: Math.round(shape.selrect.width),
+    height: Math.round(shape.selrect.height),
     path: [...ancestorNames(objects, shape, rootId), shape.name].join(' > '),
   };
+  const text = collectText(shape, TEXT_PREVIEW_CHARS);
+  if (text) match.text = text;
+  const flags = shapeFlags(shape, overviewPrototype(page, shape as never, flows));
+  if (flags) match.flags = flags;
   if (shape.componentId) match.componentId = shape.componentId;
   if (shape.type === 'image' && shape.metadata?.id) match.mediaId = shape.metadata.id;
   const tokens = tokenNames(shape);
@@ -738,12 +562,7 @@ function buildMatch(
 }
 
 /** Pure page summariser, exported so the context-budget behaviour is unit-testable. */
-export function buildPageOverview(
-  page: Page,
-  fileId: string,
-  pageId: string,
-  options: OverviewOptions = {},
-): PageOverview {
+export function buildPageOverview(page: Page, options: OverviewOptions = {}): PageOverview {
   const root = Object.values(page.objects).find((s) => s.parentId === s.id);
 
   const typeCounts: Partial<Record<ShapeType, number>> = {};
@@ -777,8 +596,6 @@ export function buildPageOverview(
 
   const result: PageOverview = {
     pageName: page.name,
-    pageId,
-    fileId,
     totalShapes: Math.max(0, Object.keys(page.objects).length - (root ? 1 : 0)),
     typeCounts,
     commonNames,
@@ -840,17 +657,9 @@ export function buildPageOverview(
   if (!searchRequested) return result;
 
   const documentOrder = collectDocumentOrder(page.objects, root);
-  let allowedIds: Set<string> | undefined;
-  if (options.scopeId) {
-    allowedIds = new Set<string>();
-    const visit = (id: string): void => {
-      const shape = page.objects[id];
-      if (!shape || allowedIds!.has(id)) return;
-      allowedIds!.add(id);
-      childIds(shape).forEach(visit);
-    };
-    visit(options.scopeId);
-  }
+  const allowedIds = options.scopeId
+    ? new Set(layersUnder(page.objects as never, [options.scopeId]))
+    : undefined;
   const queryTerms = query?.toLocaleLowerCase().split(/\s+/).filter(Boolean) ?? [];
   const typeSet = types ? new Set<ShapeType>(types) : undefined;
   const matchedShapes = documentOrder
@@ -878,7 +687,6 @@ export function buildPageOverview(
     ...(query ? { query } : {}),
     ...(query ? { queryFields } : {}),
     ...(types ? { types } : {}),
-    ...(options.scopeId ? { scopeId: options.scopeId } : {}),
     matched: matchedShapes.length,
     returned: matches.length,
     truncated: matchedShapes.length > matches.length,

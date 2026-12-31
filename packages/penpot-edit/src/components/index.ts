@@ -56,6 +56,7 @@ export {
   propertiesToName,
   propertiesToFormula,
   formulaToProperties,
+  formulaWithBlanks,
   propertiesDistance,
   sanitizePropertiesSet,
   normalizePropertyText,

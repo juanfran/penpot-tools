@@ -45,6 +45,7 @@ import {
 import type { Page } from '@penpot-tools/converter/types';
 import {
   currentCall,
+  noteCallWarning,
   noteClientUsed,
   noteClientWarning,
   noteFileRead,
@@ -52,23 +53,20 @@ import {
 } from './call-notices.ts';
 import { CLIENT_NAME } from './client-name.ts';
 import { resetSession } from './session.ts';
-import { getStateBaseUrl, requireToken } from './state.ts';
+import { getPenpotBase, requireToken } from './state.ts';
 
 /** What the tools need from a Penpot client. `PenpotClient` implements all of it. */
 export type EngineClient = PenpotWriteClient &
-  Partial<
-    Pick<
-      PenpotClient,
-      | 'uploadMedia'
-      | 'uploadFontVariant'
-      | 'getFontVariants'
-      | 'createFile'
-      | 'renameFile'
-      | 'getFileLibraries'
-      | 'rpc'
-      | 'getProjectFiles'
-      | 'unknownFeatures'
-    >
+  Pick<
+    PenpotClient,
+    | 'uploadMedia'
+    | 'uploadFontVariant'
+    | 'getFontVariants'
+    | 'createFile'
+    | 'renameFile'
+    | 'getFileLibraries'
+    | 'rpc'
+    | 'unknownFeatures'
   >;
 
 export interface EngineContext {
@@ -132,9 +130,8 @@ export interface RuntimeConfig {
 }
 
 let config: RuntimeConfig = {};
-const contexts = new Map<string, EngineContext>();
-/** Per context: its client's warnings raised outside any tool call, for the next call using it. */
-const warningQueues = new WeakMap<EngineContext, Set<string>>();
+/** `warnings`: the client's, raised outside any tool call, for the next call using it. */
+const contexts = new Map<string, { ctx: EngineContext; warnings: Set<string> }>();
 let journal: Journal | null = null;
 
 export function configureRuntime(next: RuntimeConfig): void {
@@ -160,19 +157,20 @@ function keyOf(baseUrl: string, token: string): string {
  */
 export async function engine(token?: string): Promise<EngineContext> {
   const tk = token ?? (await requireToken());
-  const baseUrl = getStateBaseUrl();
+  const baseUrl = getPenpotBase();
   const key = keyOf(baseUrl, tk);
-  let ctx = contexts.get(key);
-  if (!ctx) {
-    let source: (fileId: string) => FileNoticeSource = () => ({
-      unknownFeatures: () => undefined,
-      name: () => undefined,
+  let known = contexts.get(key);
+  if (!known) {
+    const source = (fileId: string): FileNoticeSource => ({
+      unknownFeatures: () => client.unknownFeatures(fileId as Uuid),
+      name: () => store.peek(fileId as Uuid)?.name,
+      file: () => store.peek(fileId as Uuid),
     });
-    const queue = new Set<string>();
+    const warnings = new Set<string>();
     const hooks: ClientHooks = {
-      onWarning: (message, warning) => noteClientWarning(message, warning, source, queue),
+      onWarning: (message, warning) => noteClientWarning(message, warning, source, warnings),
     };
-    const client =
+    const client: EngineClient =
       config.createClient?.(baseUrl, tk, hooks) ??
       new PenpotClient({
         baseUrl,
@@ -182,20 +180,12 @@ export async function engine(token?: string): Promise<EngineContext> {
         onWarning: hooks.onWarning,
       });
     const store = new NoticingStore(client);
-    const listUnknown = client.unknownFeatures?.bind(client);
-    source = (fileId) => ({
-      unknownFeatures: () => listUnknown?.(fileId as Uuid),
-      name: () => store.peek(fileId as Uuid)?.name,
-      file: () => store.peek(fileId as Uuid),
-    });
     store.source = source;
-    ctx = { baseUrl, token: tk, client, store, reads: new Map() };
-    contexts.set(key, ctx);
-    warningQueues.set(ctx, queue);
+    known = { ctx: { baseUrl, token: tk, client, store, reads: new Map() }, warnings };
+    contexts.set(key, known);
   }
-  const queue = warningQueues.get(ctx);
-  if (queue) noteClientUsed(queue);
-  return ctx;
+  noteClientUsed(known.warnings);
+  return known.ctx;
 }
 
 /**
@@ -293,20 +283,35 @@ export async function markupTextOptions(
   return t && { ...t, renderer: await writeRenderer(ctx.client, teamId as Uuid | undefined) };
 }
 
-const catalogs = new Map<string, Promise<FontCatalog>>();
+/** Per team; undefined when the team's fonts could not be read. */
+const catalogs = new Map<string, Promise<FontCatalog | undefined>>();
 
-/** Builtin + Google fonts, plus the team's own fonts when they can be read (cached per team). */
-export function fontCatalog(ctx: EngineContext, teamId: string | undefined): Promise<FontCatalog> {
-  if (!teamId || config.textMeasurement === false) return Promise.resolve(penpotFontCatalog());
+/**
+ * Builtin + Google fonts, plus the team's own fonts (cached per team). When
+ * those cannot be read the call says so and the next one asks again.
+ */
+export async function fontCatalog(
+  ctx: EngineContext,
+  teamId: string | undefined,
+): Promise<FontCatalog> {
+  if (!teamId || config.textMeasurement === false) return penpotFontCatalog();
   const key = `${keyOf(ctx.baseUrl, ctx.token)}|${teamId}`;
   let p = catalogs.get(key);
   if (!p) {
     p = fetchTeamFonts({ baseUrl: ctx.baseUrl, token: ctx.token, teamId, clientName: CLIENT_NAME })
       .then((fonts) => (fonts.length ? catalogWithTeamFonts(fonts) : penpotFontCatalog()))
-      .catch(() => penpotFontCatalog());
+      .catch(() => {
+        catalogs.delete(key);
+        return undefined;
+      });
     catalogs.set(key, p);
   }
-  return p;
+  const catalog = await p;
+  if (catalog) return catalog;
+  noteCallWarning(
+    "the team's own fonts could not be read: texts in one of them were measured with a fallback font, so their size may be off.",
+  );
+  return penpotFontCatalog();
 }
 
 /**
@@ -346,9 +351,8 @@ export async function readFile(fileId: string, token?: string): Promise<ReplicaF
 }
 
 /**
- * Replicas of the libraries `fileId` uses, through the replica cache: none
- * when the client cannot list them; a library that cannot be read is left
- * out (`skipped` hears which and why).
+ * Replicas of the libraries `fileId` uses, through the replica cache; a
+ * library that cannot be read is left out (`skipped` hears which and why).
  * `direct`: only the ones linked directly, not those used through another.
  */
 export async function linkedLibraries(
@@ -359,9 +363,7 @@ export async function linkedLibraries(
     skipped?: (lib: { id: string; name: string }, err: Error) => void;
   } = {},
 ): Promise<ReplicaFile[]> {
-  const c = ctx.client;
-  if (!c.getFileLibraries) return [];
-  const linked = await fileLibraries(c as Parameters<typeof fileLibraries>[0], fileId as Uuid);
+  const linked = await fileLibraries(ctx.client, fileId as Uuid);
   const files = await Promise.all(
     linked
       .filter((l) => !opts.direct || !l.indirect)
@@ -621,10 +623,13 @@ export interface MediaInfo {
 
 const uploads = new Map<string, Map<string, MediaInfo>>();
 
-export function rememberUpload(fileId: string, media: MediaInfo): void {
+export function rememberUpload(fileId: string, media: MediaInfo): MediaInfo {
   let m = uploads.get(fileId);
   if (!m) uploads.set(fileId, (m = new Map()));
-  m.set(media.id, media);
+  const { id, name, width, height, mtype } = media;
+  const info = { id, name, width, height, mtype };
+  m.set(id, info);
+  return info;
 }
 
 export function uploadedMedia(fileId: string): Map<string, MediaInfo> {

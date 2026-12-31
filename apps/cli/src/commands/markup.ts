@@ -25,6 +25,7 @@ import {
   resolvePage,
   UsageError,
   type Context,
+  type OptionValues,
 } from '../runtime.ts';
 
 export const MARKUP_OPTIONS = {
@@ -38,18 +39,11 @@ export const MARKUP_OPTIONS = {
   'dry-run': { type: 'boolean' },
 } as const;
 
-export interface MarkupValues {
-  file?: string;
-  page?: string;
-  target?: string;
-  shape?: string;
-  mode?: string;
-  name?: string;
-  prune?: boolean;
-  'dry-run'?: boolean;
-}
-
-export async function markupGet(ctx: Context, _pos: string[], v: MarkupValues): Promise<number> {
+export async function markupGet(
+  ctx: Context,
+  _pos: string[],
+  v: OptionValues<typeof MARKUP_OPTIONS>,
+): Promise<number> {
   const fileId = requireOpt(v.file, '--file <fileId>');
   const shapeId = requireOpt(v.shape, '--shape <shapeId>');
   const file = await ctx.file(fileId);
@@ -64,7 +58,11 @@ export async function markupGet(ctx: Context, _pos: string[], v: MarkupValues): 
   return 0;
 }
 
-export async function markupApply(ctx: Context, pos: string[], v: MarkupValues): Promise<number> {
+export async function markupApply(
+  ctx: Context,
+  pos: string[],
+  v: OptionValues<typeof MARKUP_OPTIONS>,
+): Promise<number> {
   const src = pos[0];
   if (!src) throw new UsageError('markup apply: missing <file.html> (use - for stdin)');
   const fileId = requireOpt(v.file, '--file <fileId>');
@@ -80,11 +78,7 @@ export async function markupApply(ctx: Context, pos: string[], v: MarkupValues):
   const before = await ctx.file(fileId);
   const pageId = v.page
     ? resolvePage(before, v.page)
-    : v.target
-      ? pageOfShape(before, v.target)
-      : (() => {
-          throw new UsageError('missing --page <pageId> (or --target <shapeId>)');
-        })();
+    : pageOfShape(before, requireOpt(v.target, '--page <pageId> (or --target <shapeId>)'));
   // texts measured for the renderer the user's editor runs, as the layout pass does
   const penpot = {
     baseUrl: ctx.baseUrl,
@@ -126,14 +120,9 @@ export async function markupApply(ctx: Context, pos: string[], v: MarkupValues):
     throw err;
   }
   const res = await executeWrite({
-    client: ctx.client,
-    store: ctx.store,
+    ...ctx.writeArgs(v),
     fileId: before.id,
     plan,
-    dryRun: !!v['dry-run'],
-    journal: ctx.journal,
-    ...(ctx.rt.lock ? { lock: ctx.rt.lock } : {}),
-    layout: ctx.layout,
     label: `cli markup apply ${mode} ${src}`,
   });
   const summary = summarize(`markup apply (${mode})`, before, res);

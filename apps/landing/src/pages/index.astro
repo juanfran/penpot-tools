@@ -2,6 +2,7 @@
 import { Image } from 'astro:assets';
 import Base from '../layouts/Base.astro';
 import SetupPrompt from '../components/SetupPrompt.astro';
+import { ARGS_TEXT, START } from '../setup-prompt.ts';
 import tidewiseLight from '../assets/tidewise-light.png';
 import tidewiseDark from '../assets/tidewise-dark.png';
 
@@ -235,13 +236,13 @@ const faqs = [
 
         <h3>2. Add the server to your app</h3>
         <p>Claude Code:</p>
-        <pre><code>claude mcp add penpot --scope user -- npx -y --fetch-retries=0 --fetch-timeout=5000 penpot-tools-mcp@latest</code></pre>
+        <pre><code>claude mcp add penpot --scope user -- {START}</code></pre>
         <p>Claude Desktop, Cursor, Windsurf or another client with an <code>mcpServers</code> config:</p>
         <pre><code>{`{
   "mcpServers": {
     "penpot": {
       "command": "npx",
-      "args": ["-y", "--fetch-retries=0", "--fetch-timeout=5000", "penpot-tools-mcp@latest"]
+      "args": [${ARGS_TEXT}]
     }
   }
 }`}</code></pre>

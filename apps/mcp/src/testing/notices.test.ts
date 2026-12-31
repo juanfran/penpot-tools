@@ -105,12 +105,15 @@ describe('unknown team features', () => {
 });
 
 describe('client notices without a test server', () => {
+  const noFile = () => ({ unknownFeatures: () => undefined, name: () => undefined });
+
   it('an unknown feature the client cannot list is told as its raw message', async () => {
     const lines = await withCallNotices(async () => {
       noteClientWarning(
         'raw unknown-feature message',
         { kind: 'unknown-feature', fileId: 'f1' as never, feature: 'shapes/v9' },
-        () => ({ unknownFeatures: () => undefined, name: () => undefined }),
+        noFile,
+        new Set(),
       );
       return takeCallNotices();
     });
@@ -120,7 +123,7 @@ describe('client notices without a test server', () => {
   it('a warning raised outside any call waits for a call of the same client', async () => {
     const mine = new Set<string>();
     const other = new Set<string>();
-    noteClientWarning('no partial saves', { kind: 'no-partial-saves' }, undefined, mine);
+    noteClientWarning('no partial saves', { kind: 'no-partial-saves' }, noFile, mine);
     // a call using another client does not get it
     expect(
       await withCallNotices(async () => {

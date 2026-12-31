@@ -43,8 +43,6 @@ export function registerPagesTool(server: McpServer): void {
       const ctx = await engine(token);
       const file = await ctx.store.get(ids.fileId as never);
       for (const o of ops) {
-        if ((o.op === 'delete' || o.op === 'move' || o.op === 'duplicate') && !o['pageId'])
-          return fail(`pages: ${o.op} needs an explicit pageId.`);
         const pageScoped =
           o.op === 'rename' ||
           o.op === 'set-background' ||

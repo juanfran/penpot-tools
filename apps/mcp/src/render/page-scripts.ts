@@ -1,6 +1,6 @@
 /**
  * Scripts evaluated inside Penpot's `render.html`. Plain JS in strings on
- * purpose: the MCP runs through tsx, whose esbuild transform wraps named
+ * purpose: the CLI and the scripts run through tsx, whose esbuild transform wraps named
  * functions in `__name(...)`, a helper that does not exist in the page.
  *
  * Each source is a function expression taking one JSON argument; run it

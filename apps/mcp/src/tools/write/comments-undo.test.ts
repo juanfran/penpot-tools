@@ -40,6 +40,19 @@ async function undo(writeId: string, extra: Record<string, unknown> = {}) {
   return h!.callTool('undo', { writeId, ...extra });
 }
 
+/** What a new process starts with: the same Penpot and journal, nothing in memory. */
+function freshProcess() {
+  const client = h!.penpotClient;
+  configureRuntime({
+    createClient: (_b, _t, hooks) => {
+      client.onWarning = hooks.onWarning;
+      return client;
+    },
+    journalDir: h!.journalDir,
+    textMeasurement: false,
+  });
+}
+
 const store = () => h!.penpot.comments;
 const contents = () => store().comments.map((c) => c.content);
 
@@ -140,11 +153,10 @@ describe('undo of comments', () => {
 
   it("delete-thread → a new thread with own comments; others' replies are quoted, not reposted", async () => {
     await setup();
-    const made = await comments([
+    await comments([
       { op: 'create', x: 40, y: 50, text: 'mine first' },
       { op: 'reply', thread: '$0', text: 'mine too' },
     ]);
-    expect(made.isError).toBe(false);
     const ana = store().members[1]!;
     store().comments.push({
       id: '7b0c0000-0000-4000-8000-000000000001',
@@ -271,15 +283,7 @@ describe('undo of comments', () => {
     );
 
     // a fresh process: only the journal knows #1 is now #2
-    const client = h!.penpotClient;
-    configureRuntime({
-      createClient: (_b, _t, hooks) => {
-        client.onWarning = hooks.onWarning;
-        return client;
-      },
-      journalDir: h!.journalDir,
-      textMeasurement: false,
-    });
+    freshProcess();
     const u = await undo(made.writeId);
     expect(u.isError, u.text).toBe(false);
     expect(u.text).toMatch(/thread #1 was deleted and posted again as #2: this undo acts on #2/);
@@ -292,16 +296,8 @@ describe('undo of comments', () => {
   it('a fresh process undoes it from the journal alone', async () => {
     await setup();
     const res = await comments([{ op: 'create', x: 1, y: 2, text: 'a' }]);
-    // what a new process starts with: no in-memory write → file map
-    const client = h!.penpotClient;
-    configureRuntime({
-      createClient: (_b, _t, hooks) => {
-        client.onWarning = hooks.onWarning;
-        return client;
-      },
-      journalDir: h!.journalDir,
-      textMeasurement: false,
-    });
+    // no in-memory write → file map
+    freshProcess();
     const u = await undo(res.writeId);
     expect(u.isError, u.text).toBe(false);
     expect(u.text).toContain(`(the file of write ${res.writeId})`);

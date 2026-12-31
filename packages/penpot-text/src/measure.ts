@@ -501,7 +501,7 @@ export function measureTexts(
     const fontsToLoad = [...faces]
       .filter(([k]) => !missingFiles.has(k))
       .map(([k, f]) => [k, fontDescriptor(f)] as [string, string]);
-    // Sent as source with a `__name` shim: under tsx (the MCP), esbuild's
+    // Sent as source with a `__name` shim: under tsx (the CLI and the scripts), esbuild's
     // keepNames wraps named functions in `__name(…)`, which the page lacks.
     const out = (await page.evaluate(
       `(() => { const __name = (f) => f; return (${inPageMeasure.toString()})(${JSON.stringify(fontsToLoad)}); })()`,
