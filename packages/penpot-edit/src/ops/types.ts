@@ -528,6 +528,8 @@ export interface OpResult {
   note?: string;
   /** replace-color / replace-text: the pages with a layer changed. */
   pages?: Uuid[];
+  /** replace-color / replace-text: copy layers left to follow their changed main. */
+  followed?: number;
   /** move-to-page / copy-to-page / copy-to-file: the page the layers landed on. */
   page?: Uuid;
 }

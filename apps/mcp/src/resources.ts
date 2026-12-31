@@ -729,8 +729,10 @@ layers too and unlinks them.
 \`replace-text\` ignores case, keeps the style of each run (a match across runs
 takes the style it starts in) and finds inside words unless \`wholeWord\`. With
 \`/regex/i\`, \`replace\` takes \`$1\`. A match stays in one paragraph.
-Another font: \`{op:'set', selector:{font:'Roboto'}, props:{fontFamily:'Inter'}}\`,
+Another font: \`{op:'set', selector:{font:'Roboto', component:false}, props:{fontFamily:'Inter'}}\`,
 a call per page (\`find\` with \`allPages\` says which pages have it).
+\`component:false\` leaves component copies to follow their mains; what \`find\`
+still lists afterwards are copies with their own text style or of a library.
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fill:'#111'}}\`.
 Short forms: \`fill:'#1f7a4d'\` (none: no fill), \`border:'1px solid #ddd'\` (an inner

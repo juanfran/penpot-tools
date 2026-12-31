@@ -182,7 +182,14 @@ export function planEdit(
         index: i,
         label: `${op.op} ${op.op === 'replace-color' ? op.from : JSON.stringify(op.find)}`,
       });
-    results.push({ op: op.op, targets: r.changed, created: [], note: r.note, pages: r.pages });
+    results.push({
+      op: op.op,
+      targets: r.changed,
+      created: [],
+      note: r.note,
+      pages: r.pages,
+      followed: r.followed,
+    });
     ctx.rootIds.push(...r.changed);
   }
   ctx.label = '';
@@ -362,11 +369,14 @@ function replaceScopes(
   const errors = checkSelector(op.selector, 'selector');
   if (errors.length) ctx.fail(errors.join('; '));
   const selector = resolveSelectorRefs(op.selector!, (r) => resolveRef(ctx, r, results));
+  // `limit` counts over the file, as in `find`
+  let left = selector.limit ?? Infinity;
   const scopes = ctx.original.data.pages
-    .map((p) => ({
-      ctx: ctx.forPage(p),
-      roots: new PageQuery(ctx.work, p).select(selector),
-    }))
+    .map((p) => {
+      const roots = new PageQuery(ctx.work, p).select(selector).slice(0, left);
+      left -= roots.length;
+      return { ctx: ctx.forPage(p), roots };
+    })
     .filter((s) => s.roots.length);
   if (!scopes.length) {
     const hint = didYouMean(suggestShapes(ctx.work, selector));

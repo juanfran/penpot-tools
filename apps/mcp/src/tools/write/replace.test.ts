@@ -75,7 +75,7 @@ describe('edit replace-color / replace-text', () => {
     const edit = (op: Record<string, unknown>) => h!.callTool('edit', { ops: [op] });
     const more = await edit({ op: 'replace-color', from: '#f00', to: 'blue', expect: 2 });
     expect(more.isError).toBe(true);
-    expect(more.text).toMatch(/expect 2 layer\(s\), but it reached 1/);
+    expect(more.text).toMatch(/expect 2 layer\(s\), but it changes 1/);
     expect((await edit({ op: 'replace-text', find: 'a' })).text).toMatch(/replace/);
     expect((await edit({ op: 'replace-text', find: 'a', replace: 'b', regex: true })).text).toMatch(
       /regex/,

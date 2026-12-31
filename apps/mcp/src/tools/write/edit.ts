@@ -206,7 +206,8 @@ export function registerEditTool(server: McpServer): void {
         Record<string, unknown> | undefined
       >;
       const guardErrors = ops.flatMap(
-        (op, i) => expectError(i, op, plan.results[i]?.targets ?? []) ?? [],
+        (op, i) =>
+          expectError(i, op, plan.results[i]?.targets ?? [], plan.results[i]?.followed) ?? [],
       );
       // what the whole plan removes, however (a group then a delete of it…)
       // layers a move-to-page takes along are not removed
@@ -252,8 +253,9 @@ export function registerEditTool(server: McpServer): void {
             : []),
           ...scopeLines(
             file,
-            (args.ops as Array<{ selector?: unknown }>).flatMap((op, i) =>
-              op.selector !== undefined
+            // a replace on every page says where in its own line
+            (args.ops as Array<{ selector?: unknown; allPages?: unknown }>).flatMap((op, i) =>
+              op.selector !== undefined && op.allPages !== true
                 ? [{ index: i, pageId, ids: plan.results[i]?.targets ?? [] }]
                 : [],
             ),

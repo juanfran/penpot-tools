@@ -155,6 +155,45 @@ describe('replace-color', () => {
     expect(r.note).toMatch(/1 more layer on other pages: allPages: true/);
   });
 
+  it('the opacity of `from` is said not to count; an explicit one in `to`, also 1, is written; same colour: nothing', () => {
+    const f = makeFile();
+    const box = rect({ name: 'Box', fills: [solid(RED, 0.4)] });
+    seed(f, f.data.pages[0]!, [box]);
+    const run = (from: string, to: string) => {
+      const e = edit(f, [{ op: 'replace-color', from, to }]);
+      return { ...e, fills: (objectsOf(e.post, f.data.pages[0]!) as Rec)[box.id]['fills'] };
+    };
+    const low = run('rgba(255, 0, 0, 0.1)', '#00f');
+    expect(low.fills).toEqual([solid('#0000ff', 0.4)]);
+    expect(low.warnings).toMatch(/opacity of from \(0\.1\) is not compared/);
+    for (const to of ['#0000ffff', '#00ff', 'rgba(0, 0, 255, 1)', 'rgb(0 0 255 / 1)'])
+      expect(run(RED, to).fills, to).toEqual([solid('#0000ff', 1)]);
+    expect(run(RED, 'rgb(0, 0, 255)').fills).toEqual([solid('#0000ff', 0.4)]);
+    const same = planEdit(f, {
+      pageId: f.data.pages[0]!,
+      ops: [{ op: 'replace-color', from: RED, to: 'red' }],
+    });
+    expect(same.changes).toEqual([]);
+    expect(same.warnings.join()).toMatch(/same colour/);
+  });
+
+  it('allPages with a selector: `limit` counts over the file', () => {
+    const f = makeFile();
+    const box = () => rect({ name: 'Box', fills: [solid(RED)] });
+    seed(f, f.data.pages[0]!, [box()]);
+    addPage(f, 'Two', [box()]);
+    const { r } = edit(f, [
+      {
+        op: 'replace-color',
+        from: RED,
+        to: '#00f',
+        allPages: true,
+        selector: { name: 'Box', limit: 1 },
+      },
+    ]);
+    expect(r.targets).toHaveLength(1);
+  });
+
   it('allPages: the whole file; a selector narrows it on every page', () => {
     const f = makeFile();
     const one = rect({ name: 'Bar', fills: [solid(RED)] });
@@ -317,6 +356,16 @@ describe('replace-text', () => {
     ).toEqual(['año an']);
   });
 
+  it('regex: escapes unicode mode refuses, and $10 with one group, as JavaScript', () => {
+    const f = makeFile();
+    const t = text({ text: 'Acme-x', x: 0, y: 0, width: 100, height: 20 });
+    seed(f, f.data.pages[0]!, [t]);
+    const { post } = edit(f, [
+      { op: 'replace-text', find: "/(Acme)\\-[\\-x\\']/", replace: '$10' },
+    ]);
+    expect(runs((objectsOf(post, f.data.pages[0]!) as Rec)[t.id])).toEqual(['Acme0']);
+  });
+
   it('a line break in the replacement starts a paragraph; one in `find` is refused', () => {
     const s = one(text({ text: 'Hello world' }), { find: ' ', replace: '\n' }).s;
     expect(runs(s)).toEqual(['Hello', 'world']);
@@ -421,6 +470,30 @@ describe('replace in component copies', () => {
     expect((objectsOf(all.post, k.other) as Rec)[k.a[0]!]).toMatchObject({
       fills: [solid('#0000ff')],
     });
+  });
+
+  // before 2.21 such a copy takes nothing from a main whose paragraphs or runs change
+  it.each<[string, string, string, string[]]>([
+    ['a line break', ' ', '\n', ['Buy', 'now']],
+    ['a match across runs', 'buy now', 'Get', ['Get']],
+  ])('a copy text with its own colour: %s in its main reaches it', (_, find, replace, want) => {
+    const k = kit();
+    const o = objectsOf(k.f, k.pageId) as Rec;
+    for (const id of [k.label, k.a[1]!]) {
+      const p = o[id]['content'].children[0].children[0];
+      const leaf = { ...p.children[0] };
+      if (id !== k.label) leaf.fills = [solid('#00ff00')];
+      p.children = [
+        { ...leaf, text: 'Buy ' },
+        { ...leaf, text: 'now' },
+      ];
+    }
+    o[k.a[1]!]['touched'] = ['content-group', 'text-content-attribute'];
+    const { post } = edit(k.f, [{ op: 'replace-text', find, replace }]);
+    const after = objectsOf(post, k.pageId) as Rec;
+    expect(runs(after[k.label])).toEqual(want);
+    expect(runs(after[k.a[1]!])).toEqual(want);
+    expect(JSON.stringify(after[k.a[1]!]['content'])).toContain('#00ff00');
   });
 
   it('a copy text with its own style and other runs than its main still changes', () => {

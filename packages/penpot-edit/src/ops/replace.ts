@@ -31,6 +31,8 @@ export interface ReplaceReport {
   changed: Uuid[];
   /** Pages with a layer written. */
   pages: Uuid[];
+  /** Layers of component copies left to follow their changed main. */
+  followed: number;
   /** What was replaced and where, one line. */
   note: string;
 }
@@ -72,15 +74,15 @@ function overrides(s: ShapeRecord, e: Edit): boolean {
   return touched.includes(e.group) || (s.type === 'text' && textOverrides(touched).has(e.group));
 }
 
-/** The component sync gives copy `s` what `e` writes on its main. */
-function follows(s: ShapeRecord, main: ShapeRecord, e: Edit, v221: boolean): boolean {
+/** The component sync gives copy `s`, changed by `e`, the `value` its main gets. */
+function follows(s: ShapeRecord, value: unknown, e: Edit, v221: boolean): boolean {
   if (overrides(s, e)) return false;
   // before 2.21 a text with another override takes nothing from a main of other paragraphs or runs
   return (
     v221 ||
     e.attr !== 'content' ||
     !touchedOf(s).includes('content-group') ||
-    !textContentDiffType(s['content'], main['content']).has('text-content-structure')
+    !textContentDiffType(s['content'], value).has('text-content-structure')
   );
 }
 
@@ -113,8 +115,11 @@ function writeSites(
     const main = ref?.container.pageId
       ? sites.get(`${ref.container.pageId}|${String(ref.shape.id)}`)
       : undefined;
-    const inMain = (e: Edit) => main?.edits.some((m) => m.attr === e.attr && m.what === e.what);
-    const own = site.edits.filter((e) => !inMain(e) || !follows(s, ref!.shape, e, ctx.v221));
+    const inMain = (e: Edit) => main?.edits.find((m) => m.attr === e.attr && m.what === e.what);
+    const own = site.edits.filter((e) => {
+      const m = inMain(e);
+      return !m || !follows(s, m.value, e, ctx.v221);
+    });
     if (!own.length) {
       followed++;
       continue;
@@ -170,6 +175,7 @@ function report(
   return {
     changed: found.written.map((w) => w.id),
     pages: [...pages.keys()],
+    followed: found.followed,
     note: [
       `${what} in ${plural(found.written.length, 'layer')}${where}`,
       ...(found.followed
@@ -199,7 +205,7 @@ const elsewhere = (n: number) =>
 
 interface Paint {
   hex: string;
-  /** Given with the colour (`#11223380`): replaces the opacity too. */
+  /** Given with the colour (`#11223380`, `#112233ff`): replaces the opacity too. */
   opacity?: number;
 }
 
@@ -209,9 +215,14 @@ function readColor(ctx: PlanContext, v: unknown, key: string): Paint {
     ctx.fail(`${key}: expected a colour (#hex, rgb(), hsl(), a name), got ${JSON.stringify(v)}`);
   return {
     hex: c.hex,
-    ...(c.alpha < 1 ? { opacity: Math.round(c.alpha * 1000) / 1000 } : {}),
+    ...(c.alpha < 1 || ALPHA.test(String(v).trim())
+      ? { opacity: Math.round(c.alpha * 1000) / 1000 }
+      : {}),
   };
 }
+
+/** A colour written with its alpha, also when that is 1. */
+const ALPHA = /^#(?:[0-9a-f]{4}|[0-9a-f]{8})$|^(?:rgb|hsl)a?\((?:.*\/|[^,]*,[^,]*,[^,]*,)/i;
 
 /** How a paint names its colour, opacity, library colour and gradient. */
 const FILL = {
@@ -249,6 +260,12 @@ export function replaceColor(
   const to = readColor(ctx, op.to, 'to');
   if (op.tolerance !== undefined && !(op.tolerance >= 0))
     ctx.fail('tolerance: expected a number >= 0 (RGB distance)');
+  const same =
+    from.hex === to.hex && to.opacity === undefined && !op.tolerance && op.linked !== true;
+  if (same) {
+    ctx.warn(`from and to are the same colour (${from.hex}): nothing replaced`);
+    return report({ written: [], followed: 0 }, `${from.hex} → ${to.hex}: nothing`);
+  }
   const query = { color: from.hex, tolerance: op.tolerance ?? 0 };
   const matches = colorMatcher(query);
   const close = colorMatcher({ color: from.hex, tolerance: NEAR });
@@ -382,6 +399,10 @@ export function replaceColor(
         6,
       )}. Change it there once and every use follows; linked: true writes the colour on those layers instead and unlinks them`,
     );
+  if (from.opacity !== undefined && found.written.length)
+    ctx.warn(
+      `the opacity of from (${from.opacity}) is not compared: ${from.hex} was replaced at any opacity`,
+    );
   const sources = [...linked.keys()];
   const nearby = [...near].sort((a, b) => b[1] - a[1]).map(([hex]) => hex);
   // the pages not looked at count without the notes above
@@ -434,9 +455,18 @@ function expand(template: string, m: RegExpMatchArray): string {
     if (all === '$$') return '$';
     if (all === '$&') return m[0];
     if (name !== undefined) return m.groups ? (m.groups[name] ?? '') : all;
-    return Number(n) > 0 && Number(n) < m.length ? (m[Number(n)] ?? '') : all;
+    const group = (d: string) =>
+      Number(d) > 0 && Number(d) < m.length ? (m[Number(d)] ?? '') : null;
+    // as JavaScript: `$10` with fewer groups is `$1` and a 0
+    return group(n!) ?? (n!.length > 1 ? `${group(n![0]!) ?? `$${n![0]!}`}${n![1]!}` : all);
   });
 }
+
+/** `\-`, `\'`…: escapes unicode mode refuses, written so that it takes them. */
+const looseEscapes = (source: string) =>
+  source.replace(/\\([\s\S])/g, (all, c: string) =>
+    /[\w^$\\.*+?()[\]{}|/]/.test(c) && c !== '_' ? all : `\\u{${c.codePointAt(0)!.toString(16)}}`,
+  );
 
 function textFinder(ctx: PlanContext, op: ReplaceTextOp): (text: string) => Match[] {
   if (typeof op.find !== 'string' || !op.find) ctx.fail('find: expected the text to look for');
@@ -453,7 +483,7 @@ function textFinder(ctx: PlanContext, op: ReplaceTextOp): (text: string) => Matc
     const word = (s: string) =>
       op.wholeWord ? `(?<![\\p{L}\\p{N}_])(?:${s})(?![\\p{L}\\p{N}_])` : s;
     rx = re
-      ? new RegExp(word(re[1]!), [...new Set(`${re[2]!}gu`)].join(''))
+      ? new RegExp(word(looseEscapes(re[1]!)), [...new Set(`${re[2]!}gu`)].join(''))
       : new RegExp(word(escapeRegExp(op.find)), op.matchCase ? 'gu' : 'giu');
   } catch (e) {
     return ctx.fail(`find: invalid regular expression ${op.find}: ${(e as Error).message}`);
