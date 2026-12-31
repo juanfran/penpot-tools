@@ -11,7 +11,6 @@ import {
 import { FakePenpotClient, objectsOf } from '@penpot-tools/penpot-edit/testing';
 import { MarkupError, planMarkupPatch, type MarkupPatchInput } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
-import { previewMarkup } from '../preview.ts';
 import { pageObjects } from '../shapes.ts';
 import { cardFile, charWidthText, modsOf, sameSizeText, types } from './helpers.ts';
 
@@ -821,25 +820,5 @@ describe('plan plumbing', () => {
     });
     expect(res.status).toBe('refused');
     expect(res.failedPreconditions[0]?.reason).toMatch(/changed since it was read: fills/);
-  });
-
-  it('dry run + preview of the result', async () => {
-    const { file, ids, markup, plan } = await setup();
-    const p = await plan(markup.replace('>Start<', '>Preview me<'));
-    const client = new FakePenpotClient([file]);
-    const res = await executeWrite({
-      client,
-      store: new ReplicaStore(client),
-      fileId: file.id,
-      plan: p,
-      dryRun: true,
-      journal: null,
-      validate: null,
-    });
-    expect(res.status).toBe('dry-run');
-    const prev = await previewMarkup(p, file, { pageId: file.pageId });
-    expect(prev.html).toContain('Preview me');
-    expect(prev.approximate).toBe(true);
-    void ids;
   });
 });

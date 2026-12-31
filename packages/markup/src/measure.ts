@@ -55,14 +55,12 @@ export const defaultMeasure: MeasureFn = (html) =>
 
 const SENTINEL = '__mk_origin__';
 
-const KEEP_OVERFLOW = new Set(['overflow']);
-
 /** Declarations that matter for layout only. */
 export function layoutOnly(style: DeclMap): DeclMap {
   const out: DeclMap = new Map();
   const translate = { x: 0, y: 0 };
   for (const [k, v] of style) {
-    if (PAINT_PROPS.has(k) && !KEEP_OVERFLOW.has(k)) continue;
+    if (PAINT_PROPS.has(k) && k !== 'overflow') continue;
     if (
       k.startsWith('font') ||
       k.startsWith('text-') ||
@@ -125,10 +123,4 @@ export async function measureBoxes(
   }
   // Network/sandbox notes are irrelevant here (we load nothing).
   return { boxes, warnings: warnings.filter((w) => !/blocked request|webfont|font/i.test(w)) };
-}
-
-/** Round to 1/100 px and drop float noise. */
-export function snap(n: number): number {
-  const r = Math.round(n * 100) / 100;
-  return Object.is(r, -0) ? 0 : r;
 }

@@ -4,15 +4,7 @@
  * the moved shapes). Moves are minimal: the children already in a longest
  * increasing subsequence of the target order stay put.
  */
-import type { Uuid } from '@penpot-tools/penpot-edit';
-
-export function insertAtIndex<T>(list: readonly T[], index: number, items: readonly T[]): T[] {
-  const at = Math.max(0, Math.min(index, list.length));
-  const set = new Set(items);
-  const before = list.slice(0, at).filter((x) => !set.has(x));
-  const after = list.slice(at).filter((x) => !set.has(x));
-  return [...before, ...items, ...after];
-}
+import { insertAtIndex, type Uuid } from '@penpot-tools/penpot-edit';
 
 /** Indices (into `seq`) of one longest strictly increasing subsequence. */
 export function lis(seq: readonly number[]): Set<number> {
@@ -45,10 +37,9 @@ export type StructOp =
   | { kind: 'move'; ids: Uuid[]; parentId: Uuid; index: number };
 
 /**
- * Ops that turn `current` (the parent's list now, updated in place) into
- * `target`. `isNew(id)` = created by this plan; `fromElsewhere(id)` = an
- * existing shape currently under another parent (removed from its old list
- * by `onLeave`).
+ * Ops that turn `current` (the parent's list now) into `target`, and the
+ * resulting list. `isNew(id)` = created by this plan; `onLeave(id)` is told
+ * of a shape that comes from another parent (to drop it from its old list).
  */
 export function orderOps(
   parentId: Uuid,

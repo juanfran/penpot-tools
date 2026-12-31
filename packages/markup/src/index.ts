@@ -22,7 +22,6 @@ export {
   type MarkupImportInput,
   type MarkupImportPlan,
 } from './import.ts';
-export { previewMarkup, type PreviewOptions } from './preview.ts';
 export { ATTR, LEGEND, ELIDED } from './dialect.ts';
 export { parseHtml, serializeNodes, type MElement, type MNode, type MText } from './html.ts';
 export { parseStyle, serializeStyle, normalizeValue } from './css.ts';

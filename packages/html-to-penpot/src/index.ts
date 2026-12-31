@@ -63,6 +63,7 @@ export {
 } from './build/typography';
 export { gradientFillFromBackgroundImage, type GradientBox } from './visual/gradients';
 export { quoteLayer } from './visual/fills';
+export { textLayerName } from './build/names';
 export { shapesToAddChanges, regObjectsChange } from './changes/builder';
 
 type ShapeRecord = ReturnType<typeof buildTree>['shapes'][number];

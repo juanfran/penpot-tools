@@ -40,10 +40,11 @@ import {
 } from '@penpot-tools/penpot-edit';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { lengthSizing } from '@penpot-tools/html-to-penpot';
-import { parseColor, parseStyle, parseVar, serializeStyle, type DeclMap } from './css.ts';
+import { hex2, parseColor, parseStyle, parseVar, serializeStyle, type DeclMap } from './css.ts';
 import { ATTR, parseSizing, TEXT_PROPS } from './dialect.ts';
 import { cloneNode, textContent, type MElement, type MNode } from './html.ts';
 import {
+  MIN_MAX,
   fixedFlexBasis,
   flexGrowOf,
   layoutFromDecls,
@@ -666,12 +667,7 @@ async function instanceOverrides(run: Run, spec: InstanceSpec, id: Uuid, slot: R
       if (slot[k] !== undefined && !deepEqual(slot[k], copy[k])) attrs[k] = slot[k];
     }
     const style = parseStyle(spec.el.attrs.get('style'));
-    for (const [css, attr] of [
-      ['min-width', 'layoutItemMinW'],
-      ['max-width', 'layoutItemMaxW'],
-      ['min-height', 'layoutItemMinH'],
-      ['max-height', 'layoutItemMaxH'],
-    ] as const) {
+    for (const [css, attr] of MIN_MAX) {
       if (style.has(css) && slot[attr] !== undefined) attrs[attr] = slot[attr];
     }
     for (const [axis, attr] of [
@@ -696,9 +692,7 @@ async function instanceOverrides(run: Run, spec: InstanceSpec, id: Uuid, slot: R
       if (spec.authored[axis] && copy[attr] === 'auto') attrs[attr] = 'fix';
     }
     const style = parseStyle(spec.el.attrs.get('style'));
-    const minMax = ['min-width', 'max-width', 'min-height', 'max-height'].filter((p) =>
-      style.has(p),
-    );
+    const minMax = MIN_MAX.map(([p]) => p).filter((p) => style.has(p));
     if (minMax.length)
       run.warnings.push(
         `"${spec.label}": ${minMax.join(', ')} not kept: Penpot stores a min / max size only on a flex / grid child; give the copy a width / height instead`,
@@ -772,6 +766,13 @@ function resolveIn(run: Run, scopeId: Uuid, refs: string[], label: string): Uuid
   return undefined;
 }
 
+/** Push the attributes an override element sets, if any, and count it. */
+function pushOverride(run: Run, id: Uuid, attrs: Rec): void {
+  if (!Object.keys(attrs).length) return;
+  push(run, planOverride(run.scratch, id, attrs));
+  run.overrides++;
+}
+
 async function walkOverrides(
   run: Run,
   el: MElement,
@@ -801,11 +802,8 @@ async function walkOverrides(
       const recolored = parseStyle(c.attrs.get('style')).has('color');
       swapNested(run, id, ref, variant, `${label} / ${name}`, recolored);
       const target = objectsOf(run)[id]!;
-      const attrs = layerAttrs(run, c, target, `${label} / ${name}`, true);
-      if (Object.keys(attrs).length) {
-        push(run, planOverride(run.scratch, id, attrs));
-        run.overrides++;
-      }
+      const attrs = layerAttrs(run, c, target, `${label} / ${name}`);
+      pushOverride(run, id, attrs);
       await scopeOverrides(run, c, id, `${label} / ${name}`);
       continue;
     }
@@ -814,11 +812,8 @@ async function walkOverrides(
       await textOverride(run, c, id, `${label} / ${name}`, true);
       continue;
     }
-    const attrs = layerAttrs(run, c, target, `${label} / ${name}`, true);
-    if (Object.keys(attrs).length) {
-      push(run, planOverride(run.scratch, id, attrs));
-      run.overrides++;
-    }
+    const attrs = layerAttrs(run, c, target, `${label} / ${name}`);
+    pushOverride(run, id, attrs);
     await walkOverrides(run, c, scopeId, label, [...path, name]);
   }
 }
@@ -830,7 +825,7 @@ function swapNested(
   ref: string | undefined,
   variant: string | undefined,
   label: string,
-  recolored = false,
+  recolored: boolean,
 ): void {
   const target = objectsOf(run)[id]!;
   const current = target['componentId'] as Uuid | undefined;
@@ -862,19 +857,57 @@ function swapNested(
   }
 }
 
+/** How the CSS of an override maps on a layer of the copy (it stays where its main has it). */
+function copyContext(
+  run: Run,
+  shape: ShapeRec,
+  label: string,
+  ownLayout: MapContext['ownLayout'],
+): MapContext {
+  return {
+    shape,
+    type: String(shape.type),
+    parentLayout: null,
+    parentRow: true,
+    ownLayout,
+    size: boxOf(shape),
+    label: `"${label}"`,
+    tokens: run.tokens,
+    resolveImageUrl: DEFAULT_IMAGE_URL,
+    errors: run.errors,
+    warnings: run.warnings,
+  };
+}
+
+/** Set (null: drop) token slots of a layer; `attrs.appliedTokens` is written when they differ. */
+function applyTokenEdits(
+  shape: ShapeRec,
+  attrs: Rec,
+  edits: ReadonlyArray<[string, string | null]>,
+): void {
+  const applied = {
+    ...((attrs['appliedTokens'] ?? shape['appliedTokens']) as Record<string, string> | undefined),
+  };
+  for (const [k, v] of edits) {
+    if (v === null) delete applied[k];
+    else applied[k] = v;
+  }
+  if (!deepEqual(applied, shape['appliedTokens'] ?? {})) attrs['appliedTokens'] = applied;
+}
+
 /**
  * Attributes an override element sets on a (non-text) layer: `data-hidden`,
  * paint (`background`, `border`, `opacity`… with `var(--token)`) and, on a
  * board, its box (`boxAttrs`: padding, gap, flex alignment, overflow).
- * Anything else in its style is warned (`warnRest`: true, or a test of the
- * properties the caller handles itself), never silently dropped.
+ * Anything else in its style is warned (but the properties the caller of a
+ * copy root `handled` itself), never silently dropped.
  */
 function layerAttrs(
   run: Run,
   el: MElement,
   shape: ShapeRec,
   label: string,
-  warnRest: boolean | ((prop: string) => boolean),
+  handled?: (prop: string) => boolean,
 ): Rec {
   const attrs: Rec = {};
   if (el.attrs.has(ATTR.hidden) && !shape['hidden']) attrs['hidden'] = true;
@@ -888,33 +921,20 @@ function layerAttrs(
   if (tint !== undefined) Object.assign(attrs, tintAttrs(run, tint, label));
   const box = shape.type === 'frame' ? boxAttrs(run, style, shape, label) : undefined;
   if (box) Object.assign(attrs, box.attrs);
-  const handled = typeof warnRest === 'function' ? warnRest : () => false;
   const rest = [...style.keys()].filter(
     (p) =>
       !paint.has(p) &&
       !(p === 'color' && tint !== undefined) &&
       !(shape.type === 'text' && TEXT_PROPS.has(p)) &&
       !box?.used.has(p) &&
-      !handled(p),
+      !handled?.(p),
   );
-  if (warnRest !== false && rest.length)
+  if (rest.length)
     run.warnings.push(
-      `"${label}": ${rest.join(', ')} ignored on a ${typeof warnRest === 'function' ? 'component copy' : 'layer override'} (overrides take text, data-hidden, paint: background, border, opacity…, and a board's padding, gap and flex alignment)`,
+      `"${label}": ${rest.join(', ')} ignored on a ${handled ? 'component copy' : 'layer override'} (overrides take text, data-hidden, paint: background, border, opacity…, and a board's padding, gap and flex alignment)`,
     );
   if (paint.size && shape.type !== 'text') {
-    const ctx: MapContext = {
-      shape,
-      type: String(shape.type),
-      parentLayout: null,
-      parentRow: true,
-      ownLayout: layoutOf(shape),
-      size: boxOf(shape),
-      label: `"${label}"`,
-      tokens: run.tokens,
-      resolveImageUrl: DEFAULT_IMAGE_URL,
-      errors: run.errors,
-      warnings: run.warnings,
-    };
+    const ctx = copyContext(run, shape, label, layoutOf(shape));
     // colour-only declarations recolour what the main has; the rest maps as CSS
     const r: MapResult = { attrs: {}, tokens: {} };
     const own = new Map([...style].filter(([p]) => paint.has(p)));
@@ -927,14 +947,7 @@ function layerAttrs(
     }
     warnRemovedPaint(run, shape, r.attrs, label);
     for (const [k, v] of Object.entries(r.attrs)) if (!deepEqual(v, shape[k])) attrs[k] = v;
-    const applied = {
-      ...((attrs['appliedTokens'] ?? shape['appliedTokens']) as Record<string, string> | undefined),
-    };
-    for (const [k, v] of Object.entries(r.tokens)) {
-      if (v === null) delete applied[k];
-      else applied[k] = v;
-    }
-    if (!deepEqual(applied, shape['appliedTokens'] ?? {})) attrs['appliedTokens'] = applied;
+    applyTokenEdits(shape, attrs, Object.entries(r.tokens));
   } else if (paint.size) {
     run.warnings.push(
       `"${label}": ${[...paint].join(', ')} ignored: a text has no box (style the board around it)`,
@@ -1024,29 +1037,17 @@ function boxAttrs(
     if (!keep.has('row-gap')) decls.set('row-gap', `${Number(gap['rowGap'] ?? 0)}px`);
     if (!keep.has('column-gap')) decls.set('column-gap', `${Number(gap['columnGap'] ?? 0)}px`);
   }
-  const ctx: MapContext = {
-    shape,
-    type: String(shape.type),
-    parentLayout: null,
-    parentRow: true,
-    ownLayout: layout,
-    size: boxOf(shape),
-    label: `"${label}"`,
-    tokens: run.tokens,
-    resolveImageUrl: DEFAULT_IMAGE_URL,
-    errors: run.errors,
-    warnings: run.warnings,
-  };
+  const ctx = copyContext(run, shape, label, layout);
   const changed = new Set(keep);
   const m = mapDecls(changed, decls, ctx);
   for (const [k, v] of Object.entries(m.attrs)) if (!deepEqual(v, shape[k])) attrs[k] = v;
-  const applied = { ...(shape['appliedTokens'] as Record<string, string> | undefined) };
-  for (const [k, v] of Object.entries(m.tokens)) {
-    if (/^(p[1-4]|rowGap|columnGap)$/.test(k) && !written.has(k)) continue;
-    if (v === null) delete applied[k];
-    else applied[k] = v;
-  }
-  if (!deepEqual(applied, shape['appliedTokens'] ?? {})) attrs['appliedTokens'] = applied;
+  applyTokenEdits(
+    shape,
+    attrs,
+    Object.entries(m.tokens).filter(
+      ([k]) => written.has(k) || !/^(p[1-4]|rowGap|columnGap)$/.test(k),
+    ),
+  );
   return { attrs, used };
 }
 
@@ -1064,14 +1065,9 @@ function tintAttrs(run: Run, raw: string, label: string): Rec {
     return {};
   }
   const ref = parseVar(raw);
-  const hex = c.alpha < 1 ? `${c.hex}${alphaHex(c.alpha)}` : c.hex;
+  const hex = c.alpha < 1 ? `${c.hex}${hex2(c.alpha * 255)}` : c.hex;
   return { color: hex, ...(ref ? { colorToken: run.tokens.tokenName(ref.name) } : {}) };
 }
-
-const alphaHex = (a: number) =>
-  Math.round(Math.min(1, Math.max(0, a)) * 255)
-    .toString(16)
-    .padStart(2, '0');
 
 /** An override that takes fills or strokes away from what the main has: warned. */
 function warnRemovedPaint(run: Run, shape: ShapeRec, attrs: Rec, label: string): void {
@@ -1118,7 +1114,7 @@ async function textOverride(
   ownAttrs = false,
 ): Promise<void> {
   const shape = objectsOf(run)[id]!;
-  const attrs: Rec = ownAttrs ? layerAttrs(run, el, shape, label, true) : {};
+  const attrs: Rec = ownAttrs ? layerAttrs(run, el, shape, label) : {};
   const base = await storedParagraphs(run, id);
   const style = parseStyle(el.attrs.get('style'));
   const own = new Map([...style].filter(([k]) => TEXT_PROPS.has(k)));
@@ -1144,25 +1140,11 @@ async function textOverride(
     };
     const r = editTextContent(shape['content'] as Rec, base, next, ctx);
     if (!deepEqual(r.content, shape['content'])) attrs['content'] = r.content;
-    if (r.fillToken !== undefined) {
-      const applied = { ...(shape['appliedTokens'] as Record<string, string> | undefined) };
-      if (r.fillToken === null) delete applied['fill'];
-      else applied['fill'] = r.fillToken;
-      if (!deepEqual(applied, shape['appliedTokens'] ?? {})) attrs['appliedTokens'] = applied;
-    }
+    if (r.fillToken !== undefined) applyTokenEdits(shape, attrs, [['fill', r.fillToken]]);
   }
-  if (Object.keys(attrs).length) {
-    push(run, planOverride(run.scratch, id, attrs));
-    run.overrides++;
-  }
+  pushOverride(run, id, attrs);
 }
 
-/**
- * Patch: an existing copy whose `data-component` / `data-variant` changed.
- * A new component is a swap keeping the overrides; a new variant formula is
- * one `planSwitchVariant` with every changed property (Penpot's switch,
- * keeping overrides where both variants agree).
- */
 /** Copy-root attrs a switch replaces that this patch may have edited (geometry and name excepted: the copy keeps its place, the rename is noted). */
 const EDITABLE_ROOT_ATTRS = UPDATABLE_ATTRS.filter(
   (a) =>
@@ -1224,6 +1206,12 @@ function pushSwitch(
   );
 }
 
+/**
+ * Patch: an existing copy whose `data-component` / `data-variant` changed.
+ * A new component is a swap keeping the overrides; a new variant formula is
+ * one `planSwitchVariant` with every changed property (Penpot's switch,
+ * keeping overrides where both variants agree).
+ */
 function switchCopy(run: Run, sw: CopySwitch): string | undefined {
   const shape = objectsOf(run)[sw.id];
   if (!shape) return undefined;

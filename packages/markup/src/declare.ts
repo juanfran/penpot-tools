@@ -343,31 +343,29 @@ function storedProperties(file: ReplicaFile, set: SetDecl): Map<string, VariantP
 export function declaredFile(file: ReplicaFile, pageId: Uuid, decls: Declarations): ReplicaFile {
   const objects: Record<string, Rec> = { ...pageObjects(file, pageId) };
   const components: Record<string, unknown> = { ...file.data.components };
+  const standIn = (componentId: Uuid, fullName: string, variant?: Rec): Uuid => {
+    const stub = newId();
+    objects[stub] = { id: stub, type: 'frame', name: fullName, componentId, mainInstance: true };
+    const [path, name] = splitGroupName(fullName);
+    components[componentId] = {
+      id: componentId,
+      name,
+      path,
+      mainInstanceId: stub,
+      mainInstancePage: pageId,
+      ...variant,
+    };
+    return stub;
+  };
   for (const set of decls.sets) {
     const containerId = set.existing ?? (newId() as Uuid);
     const props = storedProperties(file, set);
-    const stubs: Uuid[] = [];
-    for (const m of set.members) {
-      const stub = newId();
-      stubs.push(stub);
-      objects[stub] = {
-        id: stub,
-        type: 'frame',
-        name: set.name,
-        componentId: m.componentId,
-        mainInstance: true,
-      };
-      const [path, name] = splitGroupName(set.name);
-      components[m.componentId] = {
-        id: m.componentId,
-        name,
-        path,
-        mainInstanceId: stub,
-        mainInstancePage: pageId,
+    const stubs = set.members.map((m) =>
+      standIn(m.componentId, set.name, {
         variantId: containerId,
         variantProperties: props.get(m.key) ?? [],
-      };
-    }
+      }),
+    );
     // Penpot order (variantComponents reads the container's children reversed)
     const order = reversedInLayers(set.el) ? [...stubs].reverse() : stubs;
     const prev = (objects[containerId]?.['shapes'] as Uuid[] | undefined) ?? [];
@@ -376,25 +374,7 @@ export function declaredFile(file: ReplicaFile, pageId: Uuid, decls: Declaration
       shapes: [...prev, ...order],
     };
   }
-  for (const m of decls.mains) {
-    if (m.set) continue;
-    const stub = newId();
-    objects[stub] = {
-      id: stub,
-      type: 'frame',
-      name: m.name,
-      componentId: m.componentId,
-      mainInstance: true,
-    };
-    const [path, name] = splitGroupName(m.name);
-    components[m.componentId] = {
-      id: m.componentId,
-      name,
-      path,
-      mainInstanceId: stub,
-      mainInstancePage: pageId,
-    };
-  }
+  for (const m of decls.mains) if (!m.set) standIn(m.componentId, m.name);
   const page = file.data.pagesIndex[pageId]!;
   return {
     ...file,

@@ -14,7 +14,6 @@ import {
   toEditableMarkup,
   planMarkupPatch,
   planMarkupImport,
-  previewMarkup,
   MarkupError,
 } from '@penpot-tools/markup';
 import { executeWrite } from '@penpot-tools/penpot-edit';
@@ -29,8 +28,6 @@ const plan = await planMarkupPatch({
   penpot: { baseUrl, token },         // text measurement (penpot-text)
 });
 const res = await executeWrite({ client, store, fileId: file.id, plan, dryRun });
-// dry run preview when Penpot's renderer is not available (approximate)
-const { html, tokensCss } = await previewMarkup(plan, file, { pageId });
 
 // import mode
 const imp = await planMarkupImport({ file, pageId, markup: html, parentId?, position?, name?, index?, above?, below?, libraries? });
@@ -44,18 +41,14 @@ const imp = await planMarkupImport({ file, pageId, markup: html, parentId?, posi
 | `planMarkupPatch`  | `(input: MarkupPatchInput) → Promise<WritePlan>`; throws `MarkupError { issues: string[] }` listing **every** problem.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `planMarkupImport` | `(input: MarkupImportInput) → Promise<MarkupImportPlan>` (`landed`: where each root went). Page: artboards (a width, `data-viewport`, components) side by side, a flowing document (blocks without a width) as one page board, on top. Into a board: one child per top-level element, document order — last items of a flex board, cells of a grid (`cell`, else the element's own `grid-row` / `grid-column` / `grid-area` as a patch reads them, else the next free one), on top elsewhere; `index`/`above`/`below` as penpot-edit `placementIndex`. |
 | `describeLanded`   | `(file, pageId, rootIds, parentId?) → string[]`: the `landed` lines (place + parent-relative bounds) read from any state of the file, e.g. the written one after the layout pass.                                                                                                                                                                                                                                                                                                                                                                      |
-| `previewMarkup`    | `(plan, file, { pageId }) → Promise<{ html, tokensCss, approximate: true, file }>`                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
-`EditableMarkupOptions`: `pageId`, `resolveImageUrl` (default
-`penpot-media:<id>`), `tokens` (default `extractTokens(objects)`, as
-`get_html`), `legend` (default true), `maxPathLength` (default 400; longer
+`EditableMarkupOptions`: `pageId`, `legend` (default true), `maxPathLength` (default 400; longer
 `d` → `d="…"`, which a patch reads as the stored data), `indent` (default true),
 `renderer` (`wasm` default | `svg`: angled linear gradients read as that
 Penpot renderer draws them).
 
 `MarkupPatchInput`: `file`, `pageId`, `target` (shape id or `'page'`),
-`markup`, `prune?`, `tokens?` (values by CSS name or token name; beat the
-file's), `penpot?` (`{ baseUrl, token, renderer? }` for penpot-text; `renderer`
+`markup`, `prune?`, `penpot?` (`{ baseUrl, token, renderer? }` for penpot-text; `renderer`
 also stores gradients for it), `measureText?` /
 `measure?` / `measureNormalLineHeights?` (test doubles), `serialize?`
 (**must be the options `get_html` used**), `fontCatalog?` (team fonts),

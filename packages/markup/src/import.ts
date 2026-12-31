@@ -216,10 +216,15 @@ export function tokenCssValue(t: { type: string; resolved: unknown }): string | 
   const v = t.resolved;
   let css: string | null = null;
   if (typeof v === 'number') css = PX_TYPES.has(t.type) ? `${v}px` : String(v);
-  else if (typeof v === 'string') css = /^-?[\d.]+$/.test(v) && PX_TYPES.has(t.type) ? `${v}px` : v;
+  else if (typeof v === 'string') css = v;
   else if (Array.isArray(v) && t.type === 'font-family')
     css = (v as string[]).map((f) => (/[\s,]/.test(f) ? JSON.stringify(f) : f)).join(', ');
   return css === null || /[;{}]/.test(css) ? null : css;
+}
+
+/** Resolved tokens by name: active sets win; tokens only in inactive sets keep their value. */
+function resolvedTokens(file: ReplicaFile) {
+  return new Map([...resolveTokens(file, { scope: 'all' }), ...resolveTokens(file)]);
 }
 
 /**
@@ -227,11 +232,6 @@ export function tokenCssValue(t: { type: string; resolved: unknown }): string | 
  * `var(--x)` the builder links is laid out (and filled) with the token's own
  * value, not the author's fallback.
  */
-/** Resolved tokens by name: active sets win; tokens only in inactive sets keep their value. */
-function resolvedTokens(file: ReplicaFile) {
-  return new Map([...resolveTokens(file, { scope: 'all' }), ...resolveTokens(file)]);
-}
-
 export function tokensCssOf(file: ReplicaFile): string {
   const decls: string[] = [];
   for (const t of resolvedTokens(file).values()) {
@@ -329,11 +329,7 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const at = placementIndex(
     ctx,
     parentId,
-    {
-      ...(input.index !== undefined ? { index: input.index } : {}),
-      ...(input.above !== undefined ? { above: input.above } : {}),
-      ...(input.below !== undefined ? { below: input.below } : {}),
-    },
+    { index: input.index, above: input.above, below: input.below },
     [],
   );
   // On the page the builder finds a free spot itself (`existingObjects`);
@@ -430,17 +426,17 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     ...shapesToAddChanges(built.shapes, pageId, { rootIds: built.rootIds }),
     regObjectsChange(pageId, [...built.rootIds, ...built.groupIds]),
   ] as unknown as Change[];
-  const rootIds = (built.rootIds ?? [built.rootShapeId]) as Uuid[];
+  const rootIds = built.rootIds;
   const rootSet = new Set<string>(rootIds);
   const nodeOf = (id: string) => built.measured[built.shapeToNode.get(id as Uuid) ?? -1];
   // data-strokes: the strokes after the first, as the editable markup prints them
   {
     const errors: string[] = [];
-    for (const c of changes as unknown as Array<Record<string, unknown>>) {
-      if (c['type'] !== 'add-obj') continue;
-      const value = nodeOf(c['id'] as string)?.dataAttrs[ATTR.strokes];
+    for (const c of changes) {
+      if (c.type !== 'add-obj') continue;
+      const value = nodeOf(c.id)?.dataAttrs[ATTR.strokes];
       if (value === undefined) continue;
-      const obj = c['obj'] as Rec;
+      const obj = c.obj as unknown as Rec;
       const ctx = {
         label: `"${String(obj['name'])}"`,
         size: { width: Number(obj['width'] ?? 0), height: Number(obj['height'] ?? 0) },
@@ -471,18 +467,18 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
       layout: flex ? ('flex' as const) : ('grid' as const),
       row: isRowFlex(parent as never),
     };
-    for (const c of changes as unknown as Array<Record<string, unknown>>) {
-      if (c['type'] !== 'add-obj' || !rootSet.has(c['id'] as string)) continue;
-      const node = nodeOf(c['id'] as string);
+    for (const c of changes) {
+      if (c.type !== 'add-obj' || !rootSet.has(c.id)) continue;
+      const node = nodeOf(c.id);
       if (!node) continue;
-      const obj = c['obj'] as Rec;
+      const obj = c.obj as unknown as Rec;
       const pos = node.computedStyle.position;
       // z-index orders layout items (flex items take it unpositioned too).
       const z = parseInt(node.computedStyle.zIndex ?? '', 10);
       if (Number.isFinite(z) && z !== 0) obj['layoutItemZIndex'] = z;
       if (pos === 'absolute' || pos === 'fixed') {
         // Out of the flow, where the browser drew it in the board.
-        positioned.add(c['id'] as string);
+        positioned.add(c.id);
         obj['layoutItemAbsolute'] = true;
         continue;
       }
@@ -515,10 +511,10 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     const segment = flex && !reverse ? [...order].reverse() : order;
     const rank = new Map(segment.map((id, k) => [id, k]));
     const inserted: number[] = [];
-    for (const c of changes as unknown as Array<Record<string, unknown>>) {
-      if (c['type'] !== 'add-obj' || !rootSet.has(c['id'] as string)) continue;
-      const r = rank.get(c['id'] as string) ?? inserted.length;
-      c['index'] = at + inserted.filter((k) => k < r).length;
+    for (const c of changes) {
+      if (c.type !== 'add-obj' || !rootSet.has(c.id)) continue;
+      const r = rank.get(c.id) ?? inserted.length;
+      c.index = at + inserted.filter((k) => k < r).length;
       inserted.push(r);
     }
   }
@@ -540,11 +536,11 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     // free auto cell.
     ctx.emit(...changes);
     let first = true;
-    for (const c of changes as unknown as Array<Record<string, unknown>>)
-      if (c['type'] === 'add-obj' && rootSet.has(c['id'] as string)) {
-        const id = c['id'] as Uuid;
-        const node = built.measured[built.shapeToNode.get(id) ?? -1];
-        const label = `"${String((c['obj'] as Rec | undefined)?.['name'] ?? id)}"`;
+    for (const c of changes)
+      if (c.type === 'add-obj' && rootSet.has(c.id)) {
+        const id = c.id;
+        const node = nodeOf(id);
+        const label = `"${String(c.obj.name ?? id)}"`;
         const at =
           first && input.cell
             ? input.cell
@@ -567,12 +563,11 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     // Roots filling an axis the target hugs (copies: their planned sizing):
     // the editor's rule, the target turns fixed (warned).
     const slotSpecs = new Map(specs.map((x) => [x.key as string, x]));
-    const sized = changes.map((c0) => {
-      const c = c0 as unknown as Record<string, unknown>;
-      if (c['type'] !== 'add-obj' || !rootSet.has(c['id'] as string)) return c0;
-      const spec = slotSpecs.get(nodeOf(c['id'] as string)?.dataAttrs[INSTANCE_ATTR] ?? '');
-      if (!spec?.sizing.w && !spec?.sizing.h) return c0;
-      const obj = { ...(c['obj'] as Rec) };
+    const sized = changes.map((c) => {
+      if (c.type !== 'add-obj' || !rootSet.has(c.id)) return c;
+      const spec = slotSpecs.get(nodeOf(c.id)?.dataAttrs[INSTANCE_ATTR] ?? '');
+      if (!spec?.sizing.w && !spec?.sizing.h) return c;
+      const obj = { ...c.obj } as unknown as Rec;
       if (spec.sizing.w) obj['layoutItemHSizing'] = spec.sizing.w;
       if (spec.sizing.h) obj['layoutItemVSizing'] = spec.sizing.h;
       return { ...c, obj } as unknown as Change;
@@ -601,6 +596,7 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
       parentId,
       rootId,
       decls,
+      preconditionAttrs(false, grid, given > 0),
     );
     const post = simulate(file, plan.changes, plan.intents ? { intents: plan.intents } : {}).post;
     return finish(plan, post);
@@ -625,10 +621,6 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     sim.post,
   );
 }
-
-/** The new layers go to a given slot of their parent (index / above / below). */
-const slotted = (input: MarkupImportInput) =>
-  input.index !== undefined || input.above !== undefined || input.below !== undefined;
 
 /**
  * What the import relies on in its parent. Its children list only when the
@@ -663,26 +655,24 @@ function mainsKeepTheirSize(
   objects: Record<string, Rec>,
   sets: ReadonlySet<string>,
 ): void {
-  for (const c of changes as unknown as Array<Record<string, unknown>>) {
-    if (c['type'] !== 'add-obj') continue;
-    const node = nodeOf(c['id'] as string);
+  for (const c of changes) {
+    if (c.type !== 'add-obj') continue;
+    const node = nodeOf(c.id);
     if (!node || node.dataAttrs[DECL_ATTR] === undefined) continue;
-    const obj = c['obj'] as Rec;
+    const obj = c.obj as unknown as Rec;
     if (sets.has(node.dataAttrs[DECL_ATTR]!)) continue;
     const parentNode = node.parentIndex !== null ? measured[node.parentIndex] : undefined;
     const inSet = parentNode
       ? sets.has(parentNode.dataAttrs[DECL_ATTR] ?? '')
       : objects[obj['parentId'] as string]?.['isVariantContainer'] === true;
-    if (!inSet) continue;
+    if (!inSet || parseSizing(node.dataAttrs[ATTR.sizing])) continue;
     const explicit = explicitFill(node, parentNode);
     const parentLayout = /flex|grid/.test(parentNode?.computedStyle.display ?? '');
     const hug = obj['layout'] === 'flex' || obj['layout'] === 'grid' ? 'auto' : 'fix';
-    const asked = parseSizing(node.dataAttrs[ATTR.sizing]);
-    for (const [axis, key, own] of [
-      ['w', 'layoutItemHSizing', asked?.[0]],
-      ['h', 'layoutItemVSizing', asked?.[1]],
+    for (const [axis, key] of [
+      ['w', 'layoutItemHSizing'],
+      ['h', 'layoutItemVSizing'],
     ] as const) {
-      if (own) continue;
       if (obj[key] === 'fill' && !explicit[axis]) obj[key] = hug;
       else if (explicit[axis] && obj[key] !== 'fill' && parentLayout) obj[key] = 'fill';
     }
@@ -691,14 +681,13 @@ function mainsKeepTheirSize(
 
 /**
  * Axes the element's CSS fills in its parent (computed values: a class
- * counts): `data-sizing` fill, a `%` size, growing on the main axis,
+ * counts): a `%` size, growing on the main axis,
  * `align-self` / `justify-self: stretch` written on the cross axis.
  */
 function explicitFill(
   node: MeasuredNode,
   parent: MeasuredNode | undefined,
 ): { w: boolean; h: boolean } {
-  const asked = parseSizing(node.dataAttrs[ATTR.sizing]);
   const pct = (v: string | undefined) => !!v && v.trim().endsWith('%');
   const cs = node.computedStyle;
   const ps = parent?.computedStyle;
@@ -709,13 +698,11 @@ function explicitFill(
   const stretch = cs.alignSelf === 'stretch';
   return {
     w:
-      asked?.[0] === 'fill' ||
       pct(node.authored?.['width']) ||
       (row && grows) ||
       (flex && !row && stretch) ||
       (grid && cs.justifySelf === 'stretch'),
     h:
-      asked?.[1] === 'fill' ||
       pct(node.authored?.['height']) ||
       (flex && !row && grows) ||
       (row && stretch) ||
@@ -737,16 +724,16 @@ function paddingOf(s: Rec): { top: number; right: number; bottom: number; left: 
  */
 function fixHugsAroundFills(plan: MarkupImportPlan, objects: Record<string, Rec>): void {
   const fixed: string[] = [];
-  for (const c of plan.changes as unknown as Array<Record<string, unknown>>) {
-    if (c['type'] !== 'add-obj') continue;
-    const s = objects[c['id'] as string];
+  for (const c of plan.changes) {
+    if (c.type !== 'add-obj') continue;
+    const s = objects[c.id];
     if (!s || s['type'] !== 'frame' || s['layout'] !== 'flex') continue;
     const kids = ((s['shapes'] as string[] | undefined) ?? [])
       .map((k) => objects[k])
       .filter((k): k is Rec => !!k);
     const fix = hugAxesToFix(s as never, kids as never);
     if (!fix.h && !fix.v) continue;
-    const obj = c['obj'] as Rec;
+    const obj = c.obj as unknown as Rec;
     if (fix.h) obj['layoutItemHSizing'] = 'fix';
     if (fix.v) obj['layoutItemVSizing'] = 'fix';
     const axes = [fix.h ? 'width' : '', fix.v ? 'height' : ''].filter(Boolean).join(' and ');
@@ -876,7 +863,8 @@ async function importWithInstances(
   warnings: string[],
   parentId: Uuid,
   pageRoot: Uuid,
-  decls: Declarations | null = null,
+  decls: Declarations | null,
+  parentAttrs: string[],
 ): Promise<MarkupImportPlan> {
   const { file, pageId } = input;
   let changes = changes0;
@@ -944,7 +932,6 @@ async function importWithInstances(
       warnings.push(
         `"${s.label}": its element has no box (display:none or zero size?): no copy made`,
       );
-  const grid = (pageObjects(file, pageId)[parentId] as Rec | undefined)?.['layout'] === 'grid';
   const plan = await planInstanceSlots({
     file,
     pageId,
@@ -952,18 +939,13 @@ async function importWithInstances(
     base: {
       changes,
       inverse: [],
-      preconditions: capturePreconditions(
-        file,
-        pageId,
-        [parentId],
-        preconditionAttrs(false, grid, slotted(input)),
-      ),
+      preconditions: capturePreconditions(file, pageId, [parentId], parentAttrs),
       diff: [],
       warnings,
       rootIds: built.rootIds as Uuid[],
     },
     slots,
-    tokens: tokenResolver(file, undefined, warnings),
+    tokens: tokenResolver(file, warnings),
     ...(input.build?.fontCatalog ? { catalog: input.build.fontCatalog } : {}),
     ...(steps ? { steps } : {}),
   });
