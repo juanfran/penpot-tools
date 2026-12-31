@@ -9,30 +9,27 @@
  * Penpot's renders to tmp/verify/mcp/, logs timings and response sizes to
  * tmp/verify/mcp/log.md, and deletes the file (KEEP=1 keeps it).
  *
- * Token: PENPOT_TOKEN, else `token` of ~/.config/penpot-tools/state.json
- * (read, never printed; the user's selection there is not touched). Exits 1
- * when a step or a check fails.
+ * Instance, project and token: `conformanceEnv()`, as every live suite (the
+ * token is never printed; the user's selection is not touched). Exits 1 when
+ * a step or a check fails.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { PenpotClient, type ReplicaFile } from '@penpot-tools/penpot-edit';
+import { conformanceEnv } from '../../../packages/penpot-edit/src/testing/conformance-env.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, '../../..');
 const OUT = join(ROOT, 'tmp/verify/mcp');
-const BASE = process.env['PENPOT_BASE_URL'] ?? 'http://localhost:3450';
-const PROJECT = process.env['PENPOT_TEST_PROJECT_ID'] ?? '08e7d139-a774-812a-8009-01b8a3e029e3';
-const TOKEN =
-  process.env['PENPOT_TOKEN'] ??
-  (
-    JSON.parse(readFileSync(join(homedir(), '.config/penpot-tools/state.json'), 'utf8')) as {
-      token: string;
-    }
-  ).token;
+const CONF = conformanceEnv();
+const BASE = CONF.baseUrl;
+const PROJECT = CONF.projectId;
+if (!PROJECT) throw new Error(`${BASE} needs PENPOT_TEST_PROJECT_ID`);
+const TOKEN = CONF.token();
 
 mkdirSync(OUT, { recursive: true });
 const tmp = mkdtempSync(join(tmpdir(), 'pt-mcp-e2e-'));
