@@ -26,6 +26,18 @@ export function sortedCells<C extends Rec>(board: ShapeRecord, cells: Record<str
   });
 }
 
+/** Point the cells of `shape` (a copied grid board) at the copies of their layers. */
+export function remapGridCells(shape: ShapeRecord, ids: Map<Uuid, Uuid>): void {
+  const cells = shape['layoutGridCells'] as Record<string, Rec> | undefined;
+  if (!cells || typeof cells !== 'object') return;
+  const out: Record<string, Rec> = {};
+  for (const [k, cell] of Object.entries(cells)) {
+    const shapes = (cell['shapes'] as Uuid[] | undefined) ?? [];
+    out[k] = { ...cell, shapes: shapes.map((s) => ids.get(s) ?? s) };
+  }
+  shape['layoutGridCells'] = out;
+}
+
 /** A new empty `auto` cell, as Penpot adds one with a track. */
 export const autoCell = (id: string, row: number, column: number) => ({
   id,

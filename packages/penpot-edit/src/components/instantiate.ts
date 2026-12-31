@@ -45,6 +45,7 @@ import {
   type Rec,
   type ShapeRecord,
 } from './model.ts';
+import { remapGridCells } from '../layout/grid-cells.ts';
 
 /** Attrs a copy root never inherits from its main (Penpot `swap-keep-attrs`). */
 export const SWAP_KEEP_ATTRS = [
@@ -148,17 +149,6 @@ function withoutSwapKeepAttrs(shape: ShapeRecord): ShapeRecord {
   return out as ShapeRecord;
 }
 
-function remapGridCells(shape: ShapeRecord, ids: Map<Uuid, Uuid>): void {
-  const cells = shape['layoutGridCells'] as Record<string, Rec> | undefined;
-  if (!cells || typeof cells !== 'object') return;
-  const out: Record<string, Rec> = {};
-  for (const [k, cell] of Object.entries(cells)) {
-    const shapes = (cell['shapes'] as Uuid[] | undefined) ?? [];
-    out[k] = { ...cell, shapes: shapes.map((s) => ids.get(s) ?? s) };
-  }
-  shape['layoutGridCells'] = out;
-}
-
 /** Default placement: right of everything on the page, top-aligned. */
 export function freeSpotRightOf(objects: Objects): { x: number; y: number } {
   let maxx = -Infinity;
@@ -256,7 +246,7 @@ export function cloneComponent(
         : (created.find((c) => c.id === n.parentId)!.frameId as Uuid);
       delete n.componentRoot;
     }
-    if (n['layoutGridCells']) remapGridCells(n, ids);
+    remapGridCells(n, ids);
     created.push(n);
   }
 

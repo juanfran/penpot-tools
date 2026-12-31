@@ -36,7 +36,6 @@ import { PenpotOracle } from '../components/conformance/oracle.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
 import { Journal } from '../journal.ts';
-import { createFileInProject } from '../pages/pages.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../testing/conformance-env.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
@@ -101,11 +100,7 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
   beforeAll(async () => {
     client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
     fileId = (
-      await createFileInProject(
-        client,
-        CONF.projectId as Uuid,
-        `bool-content-${new Date().toISOString()}`,
-      )
+      await client.createFile(CONF.projectId as Uuid, `bool-content-${new Date().toISOString()}`)
     ).id;
   }, 60_000);
 
@@ -277,11 +272,7 @@ describe.skipIf(!CONF.enabled)('type changes in one session (no re-read between 
     const journal = new Journal({ dir: join(dir, 'journal') });
     const lock = { dir: join(dir, 'locks') };
     const fileId = (
-      await createFileInProject(
-        client,
-        CONF.projectId as Uuid,
-        `bool-types-${new Date().toISOString()}`,
-      )
+      await client.createFile(CONF.projectId as Uuid, `bool-types-${new Date().toISOString()}`)
     ).id;
     try {
       const pageId = (await store.get(fileId)).data.pages[0]!;
@@ -329,11 +320,7 @@ describe.skipIf(!CONF.enabled)('undo of an approximate boolean', () => {
     const journal = new Journal({ dir: join(dir, 'journal') });
     const lock = { dir: join(dir, 'locks') };
     const fileId = (
-      await createFileInProject(
-        client,
-        CONF.projectId as Uuid,
-        `bool-undo-${new Date().toISOString()}`,
-      )
+      await client.createFile(CONF.projectId as Uuid, `bool-undo-${new Date().toISOString()}`)
     ).id;
     try {
       const pageId = (await store.get(fileId)).data.pages[0]!;
@@ -534,11 +521,7 @@ describe.skipIf(!devBuild)('booleans, masks and flatten vs the Penpot editor (or
     dir = mkdtempSync(join(tmpdir(), 'penpot-bool-conf-'));
     journal = new Journal({ dir: join(dir, 'journal') });
     fileId = (
-      await createFileInProject(
-        client,
-        CONF.projectId as Uuid,
-        `ops-bool-oracle-${new Date().toISOString()}`,
-      )
+      await client.createFile(CONF.projectId as Uuid, `ops-bool-oracle-${new Date().toISOString()}`)
     ).id;
     pageId = (await store.get(fileId)).data.pages[0]!;
     const changes: Change[] = [];

@@ -46,7 +46,9 @@ import { deleteCleanupOf } from './prototype.ts';
 import { refuseVariant, reparent } from './structure.ts';
 import {
   cleanLoops,
+  dropEmptyGroups,
   emptyGroupsAfter,
+  unmaskLosing,
   fixFlexSizing,
   freeGridCells,
   inCopyNotHead,
@@ -58,6 +60,7 @@ import {
 } from './tree.ts';
 import type { Placement } from './types.ts';
 import { effectiveTokensLib } from '../tokens/source.ts';
+import { remapGridCells } from '../layout/grid-cells.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -194,15 +197,7 @@ export function transfer(
     n.frameId = (inSet.has(s.frameId as Uuid) ? map(s.frameId) : ROOT_ID) as ShapeRecord['frameId'];
     if (Array.isArray(s['shapes'])) n['shapes'] = [];
     if (mode === 'copy') delete n['useForThumbnail'];
-    if (n['layoutGridCells']) {
-      const cells = n['layoutGridCells'] as Record<string, Rec>;
-      n['layoutGridCells'] = Object.fromEntries(
-        Object.entries(cells).map(([k, c]) => [
-          k,
-          { ...c, shapes: ((c['shapes'] as Uuid[]) ?? []).map((sid) => map(sid)) },
-        ]),
-      );
-    }
+    remapGridCells(n, idsMap);
     if (Array.isArray(n['interactions'])) {
       const list = n['interactions'] as unknown as Rec[];
       const kept = list.filter(
@@ -461,8 +456,8 @@ export function transfer(
 
   // --- flows and guides --------------------------------------------------------
   const dstPage = () => dst.work.data.pagesIndex[dst.pageId] as unknown as Rec;
-  const sameSpot = !samePage && mode === 'move';
-  for (const f of Object.values((srcPage['flows'] ?? {}) as Record<string, Rec>)) {
+  const sameSpot = mode === 'move';
+  for (const f of Object.values(srcPage['flows'] as Record<string, Rec>)) {
     if (!inSet.has(f['startingFrame'] as Uuid)) continue;
     const used = new Set(
       Object.values((dstPage()['flows'] ?? {}) as Record<string, Rec>).map((x) =>
@@ -489,7 +484,7 @@ export function transfer(
         : `flow "${name}" starts at the copy of ${src.describe(f['startingFrame'] as Uuid)} (as Penpot)`,
     );
   }
-  for (const g of Object.values((srcPage['guides'] ?? {}) as Record<string, Rec>)) {
+  for (const g of Object.values(srcPage['guides'] as Record<string, Rec>)) {
     if (!inSet.has(g['frameId'] as Uuid)) continue;
     const taken = !!(dstPage()['guides'] as Rec | undefined)?.[g['id'] as string];
     const id = sameSpot && !taken ? (g['id'] as Uuid) : dst.newId();
@@ -505,7 +500,6 @@ export function transfer(
       params: {
         ...g,
         id,
-        axis: g['axis'],
         position: (g['position'] as number) + d,
         frameId: map(g['frameId']),
       },
@@ -513,26 +507,23 @@ export function transfer(
   }
 
   // --- moved mains: their components point at the new page -----------------
-  if (mode === 'move') {
-    for (const x of movedMains) {
-      const s = records.find((r) => r.id === x)!;
-      const comp = components[String(s.componentId)];
-      if (!comp || comp['mainInstanceId'] !== x || comp['mainInstancePage'] !== src.pageId)
-        continue;
-      const mod: Rec = {
-        type: 'mod-component',
-        id: comp['id'] ?? s.componentId,
-        name: comp['name'],
-        path: comp['path'] ?? '',
-        mainInstanceId: x,
-        mainInstancePage: dst.pageId,
-      };
-      if (comp['annotation'] != null) mod['annotation'] = comp['annotation'];
-      if (comp['variantId']) mod['variantId'] = comp['variantId'];
-      if (comp['variantProperties'] != null)
-        mod['variantProperties'] = structuredClone(comp['variantProperties']);
-      dst.emit(mod as unknown as Change);
-    }
+  for (const x of movedMains) {
+    const s = records.find((r) => r.id === x)!;
+    const comp = components[String(s.componentId)];
+    if (!comp || comp['mainInstanceId'] !== x || comp['mainInstancePage'] !== src.pageId) continue;
+    const mod: Rec = {
+      type: 'mod-component',
+      id: comp['id'] ?? s.componentId,
+      name: comp['name'],
+      path: comp['path'] ?? '',
+      mainInstanceId: x,
+      mainInstancePage: dst.pageId,
+    };
+    if (comp['annotation'] != null) mod['annotation'] = comp['annotation'];
+    if (comp['variantId']) mod['variantId'] = comp['variantId'];
+    if (comp['variantProperties'] != null)
+      mod['variantProperties'] = structuredClone(comp['variantProperties']);
+    dst.emit(mod as unknown as Change);
   }
 
   // --- warnings --------------------------------------------------------------
@@ -613,28 +604,14 @@ function removeFromSource(src: PlanContext, dst: PlanContext, ids: Uuid[], gone:
       params: null,
     } as Change);
   const parents = [...new Set(ids.map((id) => src.need(id).parentId as Uuid))];
-  for (const id of ids) {
-    const p = src.parentOf(id);
-    if (
-      p &&
-      p['maskedGroup'] === true &&
-      src.children(p.id as Uuid)[0] === id &&
-      !gone.has(p.id as Uuid)
-    ) {
-      src.mod(p.id as Uuid, { maskedGroup: false });
-      src.warn(
-        `${src.describe(p.id as Uuid)} lost its mask (${src.describe(id)}) and is now a plain group`,
-      );
-    }
-  }
+  for (const [group, mask] of unmaskLosing(src, ids, (g) => gone.has(g)))
+    src.warn(
+      `${src.describe(group)} lost its mask (${src.describe(mask)}) and is now a plain group`,
+    );
   const empty = emptyGroupsAfter(src, ids, null);
   for (const p of parents) freeGridCells(src, p, ids);
   for (const id of ids) src.emit({ type: 'del-obj', pageId: src.pageId, id } as Change);
-  for (const e of empty) {
-    if (!src.shape(e)) continue;
-    src.warn(`group ${src.describe(e)} was left empty and was deleted (Penpot does the same)`);
-    src.emit({ type: 'del-obj', pageId: src.pageId, id: e } as Change);
-  }
+  dropEmptyGroups(src, empty);
   const live = parents.filter((p) => src.shape(p));
   for (const p of live) fixFlexSizing(src, p);
   regObjects(src, live);

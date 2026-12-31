@@ -96,6 +96,7 @@ import {
 } from './placement.ts';
 import { CONSTRAINT_ATTRS, setSwapRef, takeConstraints, takePosition } from './swap-position.ts';
 import { textChangeValue } from './text.ts';
+import { remapGridCells } from '../layout/grid-cells.ts';
 
 /** Penpot `updatable-attrs`: synced attrs minus swap-keep ones and grid cells. */
 export const UPDATABLE_ATTRS: readonly string[] = Object.keys(SYNC_ATTRS).filter(
@@ -1825,18 +1826,7 @@ function addShapeToMain(
     n.id = ids.get(cid)!;
     if (Array.isArray(n['shapes']))
       n['shapes'] = (n['shapes'] as Uuid[]).map((c) => ids.get(c) ?? c);
-    if (n['layoutGridCells'] && typeof n['layoutGridCells'] === 'object') {
-      const cells = n['layoutGridCells'] as Record<string, Rec>;
-      n['layoutGridCells'] = Object.fromEntries(
-        Object.entries(cells).map(([k, cell]) => [
-          k,
-          {
-            ...cell,
-            shapes: ((cell['shapes'] as Uuid[] | undefined) ?? []).map((s) => ids.get(s) ?? s),
-          },
-        ]),
-      );
-    }
+    remapGridCells(n, ids);
     if (i === 0) {
       n.parentId = parentId;
       n.frameId = (parent.type === 'frame' ? parent.id : parent.frameId) as Uuid;

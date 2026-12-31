@@ -54,11 +54,11 @@ describe('edit on a variant set', () => {
       }),
     );
     expect(obj(back, s.p, s.set).selrect).toMatchObject({ x: 0, y: 1100 });
-    roundTrip(
+    const reordered = roundTrip(
       s.f,
       planEdit(s.f, { pageId: s.p, ops: [{ op: 'reorder', ids: s.set, to: 'back' }] }),
     );
-    expect(obj(s.f, s.p, s.set).parentId).toBe(ROOT_ID);
+    expect(obj(reordered, s.p, ROOT_ID)['shapes'][0]).toBe(s.set);
   });
 
   it('a variant reorders inside its set', () => {
@@ -279,6 +279,5 @@ describe('edit on a variant set', () => {
       planEdit(s.f, { pageId: s.p, ops: [{ op: 'reparent', ids: s.set, parent: s.card }] }),
     );
     expect(msg).toMatch(/component main/);
-    void (null as unknown as Uuid);
   });
 });

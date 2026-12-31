@@ -101,6 +101,40 @@ function scene() {
   return { f, p, p2, a, r1, r2, b, main, mr, comp };
 }
 
+/** A copy of Main (with its child) on page 1. */
+function addCopy(s: ReturnType<typeof scene>) {
+  const copy = frame({ name: 'Main', x: 600, y: 0, width: 50, height: 50 });
+  const cr = rect({
+    name: 'mr',
+    parentId: copy.id,
+    frameId: copy.id,
+    x: 605,
+    y: 5,
+    width: 10,
+    height: 10,
+  });
+  seed(s.f, s.p, [copy, cr]);
+  Object.assign(objectsOf(s.f, s.p)[copy.id]!, {
+    componentId: s.comp,
+    componentFile: s.f.id,
+    componentRoot: true,
+    shapeRef: s.main.id,
+  });
+  objectsOf(s.f, s.p)[cr.id]!['shapeRef'] = s.mr.id;
+  return { copy, cr };
+}
+
+const brandSans = (id: string) =>
+  catalogWithTeamFonts([
+    {
+      id,
+      family: 'Brand Sans',
+      name: 'Brand Sans',
+      backend: 'custom',
+      variants: [{ id: 'normal-400', name: '400', weight: '400', style: 'normal', files: {} }],
+    },
+  ]);
+
 describe('move-to-page', () => {
   it('moves layers with their ids; flows and guides follow; links to them are removed', () => {
     const s = scene();
@@ -183,48 +217,14 @@ describe('move-to-page', () => {
 
   it('refuses a layer inside a component copy', () => {
     const s = scene();
-    const copy = frame({ name: 'Copy', x: 600, y: 0, width: 50, height: 50 });
-    const cr = rect({
-      name: 'cr',
-      parentId: copy.id,
-      frameId: copy.id,
-      x: 605,
-      y: 5,
-      width: 10,
-      height: 10,
-    });
-    seed(s.f, s.p, [copy, cr]);
-    Object.assign(objectsOf(s.f, s.p)[copy.id]!, {
-      componentId: s.comp,
-      componentFile: s.f.id,
-      componentRoot: true,
-      shapeRef: s.main.id,
-    });
-    objectsOf(s.f, s.p)[cr.id]!['shapeRef'] = s.mr.id;
+    const { cr } = addCopy(s);
     expect(() =>
       planEdit(s.f, { pageId: s.p, ops: [{ op: 'move-to-page', ids: cr.id, page: s.p2 }] }),
     ).toThrow(PlanError);
   });
   it('its undo (children deleted before the main) leaves the copies of the main alone', () => {
     const s = scene();
-    const copy = frame({ name: 'Main', x: 600, y: 0, width: 50, height: 50 });
-    const cr = rect({
-      name: 'mr',
-      parentId: copy.id,
-      frameId: copy.id,
-      x: 605,
-      y: 5,
-      width: 10,
-      height: 10,
-    });
-    seed(s.f, s.p, [copy, cr]);
-    Object.assign(objectsOf(s.f, s.p)[copy.id]!, {
-      componentId: s.comp,
-      componentFile: s.f.id,
-      componentRoot: true,
-      shapeRef: s.main.id,
-    });
-    objectsOf(s.f, s.p)[cr.id]!['shapeRef'] = s.mr.id;
+    addCopy(s);
     const plan = planEdit(s.f, {
       pageId: s.p,
       ops: [{ op: 'move-to-page', ids: s.main.id, page: s.p2 }],
@@ -272,24 +272,7 @@ describe('copy-to-page', () => {
 
   it('a layer from inside a copy becomes a plain layer', () => {
     const s = scene();
-    const copy = frame({ name: 'Copy', x: 600, y: 0, width: 50, height: 50 });
-    const cr = rect({
-      name: 'cr',
-      parentId: copy.id,
-      frameId: copy.id,
-      x: 605,
-      y: 5,
-      width: 10,
-      height: 10,
-    });
-    seed(s.f, s.p, [copy, cr]);
-    Object.assign(objectsOf(s.f, s.p)[copy.id]!, {
-      componentId: s.comp,
-      componentFile: s.f.id,
-      componentRoot: true,
-      shapeRef: s.main.id,
-    });
-    objectsOf(s.f, s.p)[cr.id]!['shapeRef'] = s.mr.id;
+    const { cr } = addCopy(s);
     const plan = planEdit(s.f, {
       pageId: s.p,
       ops: [{ op: 'copy-to-page', ids: cr.id, page: s.p2 }],
@@ -418,15 +401,7 @@ describe('copy-to-file', () => {
     const s = scene();
     const tx = text({ name: 'Label', text: 'Hi', x: 0, y: 700 });
     seed(s.f, s.p, [tx]);
-    const catalog = catalogWithTeamFonts([
-      {
-        id: 'custom-33333333-3333-3333-3333-333333333333',
-        family: 'Brand Sans',
-        name: 'Brand Sans',
-        backend: 'custom',
-        variants: [{ id: 'normal-400', name: '400', weight: '400', style: 'normal', files: {} }],
-      },
-    ]);
+    const catalog = brandSans('custom-33333333-3333-3333-3333-333333333333');
     const ops = [{ op: 'set', ids: tx.id, props: { fontFamily: 'Brand Sans' } }] as never;
     const without = planEdit(s.f, { pageId: s.p, ops });
     expect(without.warnings.join('\n')).toMatch(/not available/);
@@ -454,15 +429,7 @@ describe('copy-to-file', () => {
       fontStyle: 'normal',
     });
     const { t } = target();
-    const catalog = catalogWithTeamFonts([
-      {
-        id: 'custom-22222222-2222-2222-2222-222222222222',
-        family: 'Brand Sans',
-        name: 'Brand Sans',
-        backend: 'custom',
-        variants: [{ id: 'normal-400', name: '400', weight: '400', style: 'normal', files: {} }],
-      },
-    ]);
+    const catalog = brandSans('custom-22222222-2222-2222-2222-222222222222');
     const plan = planEdit(
       s.f,
       { pageId: s.p, ops: [{ op: 'copy-to-file', ids: tx.id, file: t.id }] },

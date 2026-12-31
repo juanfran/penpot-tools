@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planPages, uniqueName, createFileInProject } from './pages.ts';
+import { planPages, uniqueName } from './pages.ts';
 import { frame, makeFile, obj, rect, roundTrip, ROOT_ID, seed, uuid } from '../ops/test-helpers.ts';
 import type { Uuid } from '../types.ts';
 
@@ -210,15 +210,8 @@ describe('planPages', () => {
     expect(() => planPages(s.f, [{ op: 'nuke' } as never])).toThrow(/unknown page op/);
   });
 
-  it('uniqueName and createFileInProject', async () => {
+  it('uniqueName', () => {
     expect(uniqueName('Page', new Set(['Page 1', 'Page 2']), (n) => ` ${n}`, true)).toBe('Page 3');
     expect(uniqueName('A', new Set(['B']), (n) => ` ${n}`)).toBe('A');
-    const calls: unknown[] = [];
-    const client = {
-      createFile: async (p: Uuid, n: string) => (calls.push([p, n]), { id: 'x' }),
-    } as never;
-    await createFileInProject(client, 'proj' as Uuid, '  My file ');
-    expect(calls).toEqual([['proj', 'My file']]);
-    await expect(createFileInProject(client, 'proj' as Uuid, ' ')).rejects.toThrow(/file name/);
   });
 });

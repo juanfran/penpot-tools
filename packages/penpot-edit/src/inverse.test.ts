@@ -13,30 +13,10 @@ import {
   seed,
   uuid,
 } from './testing/fixtures.ts';
+import { normalize } from './ops/test-helpers.ts';
 import type { ReplicaFile, Uuid } from './types.ts';
 
 const ch = (c: unknown) => c as Change;
-
-/** Equality modulo JSON nulls on shapes (Penpot treats nil and absent alike) and false flips. */
-export function normalize(f: ReplicaFile): unknown {
-  const c = structuredClone(f) as unknown as Record<string, any>;
-  // flipX/flipY false ≡ absent: reg-objects writes `false` on groups that had none.
-  const strip = (o: Record<string, unknown>) => {
-    for (const k of Object.keys(o)) {
-      if (o[k] === null || o[k] === undefined) delete o[k];
-      else if ((k === 'flipX' || k === 'flipY') && o[k] === false) delete o[k];
-    }
-    return o;
-  };
-  for (const page of Object.values(c['data'].pagesIndex) as any[]) {
-    for (const s of Object.values(page.objects) as any[]) strip(s);
-  }
-  for (const comp of Object.values(c['data'].components ?? {}) as any[]) {
-    for (const s of Object.values(comp.objects ?? {}) as any[]) strip(s);
-  }
-  if (c['tokens']) for (const t of c['tokens'].themes) t.sets = [...t.sets].sort();
-  return c;
-}
 
 function base() {
   const f = makeFile();

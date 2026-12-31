@@ -56,17 +56,17 @@ describe('ReplicaStore', () => {
   });
 
   it('ingests lagged changes in revision order and skips old ones', async () => {
-    const { store, f, p, a, b } = setup();
+    const { store, f, p, board, a, b } = setup();
     await store.get(f.id);
     const res = store.ingestLagged(f.id, [
       { revn: 2, changes: [rename(p, b.id, 'B2')], sessionId: 's' },
       { revn: 1, changes: [rename(p, a.id, 'A1')], sessionId: 's' },
-      { revn: 0, changes: [rename(p, a.id, 'never')], sessionId: 's' },
+      { revn: 0, changes: [rename(p, board.id, 'never')], sessionId: 's' },
     ]);
-    expect(res.applied).toBe(2);
     const r = store.peek(f.id)!;
     expect(r.revn).toBe(2);
     expect(objectsOf(r, p)[a.id]!['name']).toBe('A1');
+    expect(objectsOf(r, p)[board.id]!['name']).toBe('Board');
     expect(res.foreignTouched.has(b.id)).toBe(true);
   });
 

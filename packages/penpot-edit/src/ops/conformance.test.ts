@@ -24,7 +24,7 @@ import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
 import { Journal } from '../journal.ts';
 import { ReplicaStore } from '../replica.ts';
-import { planPages, createFileInProject } from '../pages/pages.ts';
+import { planPages } from '../pages/pages.ts';
 import type { ReplicaFile, Shape, Uuid } from '../types.ts';
 import { planEdit } from './plan.ts';
 import { frame, groupOf, path, rect, rotatedRect, ROOT_ID, text } from './test-helpers.ts';
@@ -72,11 +72,7 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
 
   beforeAll(async () => {
     client = new PenpotClient({ baseUrl: BASE, token: CONF.token() });
-    const created = await createFileInProject(
-      client,
-      PROJECT,
-      `ops-conformance-${new Date().toISOString()}`,
-    );
+    const created = await client.createFile(PROJECT, `ops-conformance-${new Date().toISOString()}`);
     fileId = created.id;
     dir = mkdtempSync(join(tmpdir(), 'penpot-ops-conf-'));
     journal = new Journal({ dir: join(dir, 'journal') });

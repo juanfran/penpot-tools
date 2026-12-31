@@ -12,7 +12,6 @@ import type { Change } from '@penpot-tools/penpot-model';
 import { PenpotClient } from '../client/client.ts';
 import { PenpotOracle } from '../components/conformance/oracle.ts';
 import { executeWrite } from '../execute.ts';
-import { createFileInProject } from '../pages/pages.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../testing/conformance-env.ts';
 import type { ReplicaFile, Shape, Uuid } from '../types.ts';
@@ -58,11 +57,7 @@ describe.skipIf(!devBuild)('set on texts vs the Penpot editor (oracle)', () => {
     client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
     store = new ReplicaStore(client);
     fileId = (
-      await createFileInProject(
-        client,
-        CONF.projectId as Uuid,
-        `ops-text-oracle-${new Date().toISOString()}`,
-      )
+      await client.createFile(CONF.projectId as Uuid, `ops-text-oracle-${new Date().toISOString()}`)
     ).id;
     const file = await store.get(fileId);
     pageId = file.data.pages[0]!;

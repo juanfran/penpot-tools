@@ -456,10 +456,9 @@ export function placeInGrid(
       target = undefined;
     }
   } else if (at) {
-    rs = Math.max(1, Math.floor(at.rowSpan ?? 1));
-    cs = Math.max(1, Math.floor(at.columnSpan ?? 1));
-    const r = at.row === undefined ? undefined : Math.max(1, Math.floor(at.row));
-    const c = at.column === undefined ? undefined : Math.max(1, Math.floor(at.column));
+    rs = at.rowSpan ?? 1;
+    cs = at.columnSpan ?? 1;
+    const { row: r, column: c } = at;
     // refused before any search (a span alone counts from row 1)
     if ((r ?? 1) + rs - 1 > maxRows)
       throw new Error(
@@ -618,6 +617,36 @@ export function emptyGroupsAfter(ctx: PlanContext, removed: Uuid[], keep: Uuid |
       out.push(pid);
       queue.push(p.parentId as Uuid);
     }
+  }
+  return out;
+}
+
+/** Delete the groups {@link emptyGroupsAfter} found, warned. */
+export function dropEmptyGroups(ctx: PlanContext, empty: readonly Uuid[]): void {
+  for (const e of empty) {
+    if (!ctx.shape(e)) continue;
+    ctx.warn(`group ${ctx.describe(e)} was left empty and was deleted (Penpot does the same)`);
+    ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: e } as Change);
+  }
+}
+
+/**
+ * Masked groups whose mask (their bottom layer) is in `ids` become plain
+ * groups, but for the ones the mask `stays` in. Returns `[group, mask]` pairs.
+ */
+export function unmaskLosing(
+  ctx: PlanContext,
+  ids: readonly Uuid[],
+  stays: (group: Uuid) => boolean,
+): Array<[Uuid, Uuid]> {
+  const out: Array<[Uuid, Uuid]> = [];
+  for (const id of ids) {
+    const p = ctx.parentOf(id);
+    if (p?.['maskedGroup'] !== true) continue;
+    const group = p.id as Uuid;
+    if (ctx.children(group)[0] !== id || stays(group)) continue;
+    ctx.mod(group, { maskedGroup: false });
+    out.push([group, id]);
   }
   return out;
 }

@@ -100,7 +100,7 @@ export interface TokensStatusModel {
 /**
  * Snapshot of the attributes of one shape we are about to touch. Before
  * sending, the engine re-reads the shape and compares the hash; a mismatch
- * aborts that shape's part of the plan (section 6 of the plan).
+ * aborts that shape's part of the plan.
  */
 export interface Precondition {
   pageId: Uuid;

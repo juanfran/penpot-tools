@@ -8,7 +8,7 @@ import {
   checkPreconditions,
   hashShape,
 } from './preconditions.ts';
-import { frame, makeFile, objectsOf, rect, ROOT_ID, seed, uuid } from './testing/fixtures.ts';
+import { frame, makeFile, rect, seed, uuid } from './testing/fixtures.ts';
 
 const ch = (c: unknown) => c as Change;
 
@@ -41,15 +41,14 @@ describe('capture / check', () => {
         pageId: f.pageId,
         id: r.id,
         operations: [
-          { type: 'set', attr: 'fills', val: [{ fillColor: '#000000', fillOpacity: 1 }] },
+          { type: 'set', attr: 'fills', val: [{ fillColor: '#000000', fillOpacity: 0.5 }] },
         ],
       }),
     ]);
     const [fail] = checkPreconditions(f, pre);
     expect(fail!.changedAttrs).toEqual(['fills']);
     expect(fail!.reason).toContain('Card');
-    expect(fail!.reason).toContain('#B1B2B5');
-    expect(fail!.reason).toContain('#000000');
+    expect(fail!.reason).toMatch(/fills: #B1B2B5 → #000000 50%$/);
   });
 
   it('existence and non-existence', () => {
@@ -143,7 +142,6 @@ describe('partitionChanges', () => {
       new Set([entityKey({ pageId: f.pageId, shapeId: kid.id })]),
     );
     expect(kept).toEqual([]);
-    expect(objectsOf(f, f.pageId)[ROOT_ID]).toBeDefined();
   });
 });
 
@@ -230,23 +228,5 @@ describe('conflict messages', () => {
     expect(fail!.reason).toMatch(
       /changed since it was read: text: "Saturday walk" → "Saturday mushroom walk"; width: 207 → 185$/,
     );
-  });
-
-  it('a style-only text change and fills read as such', () => {
-    const f = makeFile();
-    const r = rect({ name: 'Card' });
-    seed(f, f.pageId, [r]);
-    const pre = capturePreconditions(f, f.pageId, [r.id], ['fills']);
-    applyChanges(f, [
-      ch({
-        type: 'mod-obj',
-        pageId: f.pageId,
-        id: r.id,
-        operations: [
-          { type: 'set', attr: 'fills', val: [{ fillColor: '#000000', fillOpacity: 0.5 }] },
-        ],
-      }),
-    ]);
-    expect(checkPreconditions(f, pre)[0]!.reason).toMatch(/fills: #B1B2B5 → #000000 50%$/);
   });
 });

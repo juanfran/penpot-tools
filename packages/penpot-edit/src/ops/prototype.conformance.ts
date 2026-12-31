@@ -23,7 +23,7 @@ import { PenpotOracle } from '../components/conformance/oracle.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
 import { Journal } from '../journal.ts';
-import { createFileInProject, planPages } from '../pages/pages.ts';
+import { planPages } from '../pages/pages.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../testing/conformance-env.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
@@ -154,8 +154,7 @@ describe.skipIf(!devBuild)('prototype and export settings vs the Penpot editor (
     dir = mkdtempSync(join(tmpdir(), 'penpot-proto-conf-'));
     journal = new Journal({ dir: join(dir, 'journal') });
     fileId = (
-      await createFileInProject(
-        client,
+      await client.createFile(
         CONF.projectId as Uuid,
         `ops-prototype-oracle-${new Date().toISOString()}`,
       )

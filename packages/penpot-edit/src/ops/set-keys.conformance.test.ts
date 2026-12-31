@@ -14,7 +14,6 @@ import { PenpotClient } from '../client/client.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
 import { Journal } from '../journal.ts';
-import { createFileInProject } from '../pages/pages.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
@@ -176,7 +175,7 @@ describe.skipIf(!CONF.enabled)('set, one property at a time (real backend)', () 
     client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
     store = new ReplicaStore(client);
     const name = `set-keys-conformance-${new Date().toISOString()}`;
-    fileId = (await createFileInProject(client, CONF.projectId as Uuid, name)).id;
+    fileId = (await client.createFile(CONF.projectId as Uuid, name)).id;
     pageId = (await store.get(fileId)).data.pages[0]!;
     const changes = [flex, grid, board, item, box, label].map(
       (obj) =>

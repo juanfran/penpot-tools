@@ -1,6 +1,6 @@
 /**
- * `planPages(file, ops)`: page-level edits as one {@link WritePlan}, plus thin
- * file helpers over the client. Spec (read, re-implemented):
+ * `planPages(file, ops)`: page-level edits as one {@link WritePlan}, plus a thin
+ * rename over the client. Spec (read, re-implemented):
  * `create-page`, `duplicate-page`, `delete-page`, `rename-page` in Penpot's
  * `frontend/src/app/main/data/workspace/pages.cljs`, `generate-unique-name`
  * in `common/files/helpers.cljc`.
@@ -19,6 +19,7 @@ import { mergePathItem } from '../components/model.ts';
 import type { PenpotClient } from '../client/client.ts';
 import { captureEntityPrecondition } from '../preconditions.ts';
 import { applyChanges } from '../apply/index.ts';
+import { layerPath } from '../diff.ts';
 import { checkPluginData, pluginDataEdits } from '../plugin-data.ts';
 import { finalizePlan, PlanError, runLabelled } from '../ops/context.ts';
 import type { Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
@@ -280,9 +281,8 @@ export function planPages(
         const srcIndex = work.data.pages.indexOf(op.pageId);
         landAt(id, op.index ?? srcIndex + 1);
         pages.push(id);
-        const layers = built.ordered.filter((x) => x.id !== ROOT_ID).length;
         say(
-          `duplicated page ${nameOf(op.pageId)} as ${nameOf(id)} ${id} (${layers} layer(s); layer ids are kept, as in Penpot: pass pageId with them)`,
+          `duplicated page ${nameOf(op.pageId)} as ${nameOf(id)} ${id} (${built.ordered.length} layer(s); layer ids are kept, as in Penpot: pass pageId with them)`,
         );
         break;
       }
@@ -563,18 +563,8 @@ function duplicatePageObjects(
 }
 
 // ---------------------------------------------------------------------------
-// File helpers
+// File helper
 // ---------------------------------------------------------------------------
-
-/** Create an empty file in a project (one page, the team's features). */
-export async function createFileInProject(
-  client: Pick<PenpotClient, 'createFile'>,
-  projectId: Uuid,
-  name: string,
-) {
-  if (!name?.trim()) throw new PlanError(['name: expected a non-empty file name']);
-  return client.createFile(projectId, name.trim());
-}
 
 export async function renameFile(
   client: Pick<PenpotClient, 'renameFile'>,
@@ -583,17 +573,6 @@ export async function renameFile(
 ) {
   if (!name?.trim()) throw new PlanError(['name: expected a non-empty file name']);
   return client.renameFile(fileId, name.trim());
-}
-
-/** `"Screen / Card"`: the names of a layer's ancestors (the root aside) and its own. */
-function layerPath(objects: Objects, id: Uuid): string {
-  const names: string[] = [];
-  let cur = objects[id];
-  for (let n = 0; cur && cur.id !== ROOT_ID && n < 1000; n++) {
-    names.unshift(String(cur.name));
-    cur = objects[cur.parentId as Uuid];
-  }
-  return names.join(' / ');
 }
 
 /**

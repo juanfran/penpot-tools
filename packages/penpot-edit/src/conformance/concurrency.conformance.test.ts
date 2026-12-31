@@ -17,7 +17,7 @@ import { PenpotClient } from '../client/client.ts';
 import { executeWrite } from '../execute.ts';
 import { planEdit } from '../ops/plan.ts';
 import { frame, rect } from '../ops/test-helpers.ts';
-import { createFileInProject, planPages } from '../pages/pages.ts';
+import { planPages } from '../pages/pages.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { EditOp } from '../ops/types.ts';
@@ -90,8 +90,7 @@ describe.skipIf(!CONF.enabled)('concurrent edits (real backend)', () => {
   beforeAll(async () => {
     client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
     store = new ReplicaStore(client);
-    const created = await createFileInProject(
-      client,
+    const created = await client.createFile(
       CONF.projectId as Uuid,
       `concurrency-conformance-${new Date().toISOString()}`,
     );
