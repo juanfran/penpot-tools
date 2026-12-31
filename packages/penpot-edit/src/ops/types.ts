@@ -263,6 +263,8 @@ export interface SetProps {
   blocked?: boolean;
   fills?: unknown[];
   strokes?: unknown[];
+  /** A colour: recolours the strokes it has (none: one of 1px inside). `1px solid #ddd` is a `border`. */
+  stroke?: string | null;
   /** Penpot `shadow` (alias `shadows`). */
   shadow?: unknown;
   shadows?: unknown[];

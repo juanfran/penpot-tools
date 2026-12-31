@@ -31,6 +31,85 @@ function twoRuns(attrs: Rec) {
 const paragraph = (s: Rec) => s['content'].children[0].children[0];
 const red = [{ fillColor: '#ff0000', fillOpacity: 1 }];
 
+describe('set: stroke', () => {
+  const wide = {
+    strokeColor: '#111111',
+    strokeOpacity: 0.5,
+    strokeWidth: 4,
+    strokeAlignment: 'outer',
+    strokeStyle: 'dashed',
+  };
+  const libColor = '00000000-0000-0000-0000-0000000000cc';
+  const stop = { color: '#111111', opacity: 1 };
+  const withStrokes = (attrs: Rec) => {
+    const s = scene();
+    Object.assign(obj(s.f, s.f.pageId, s.dot.id) as Rec, attrs);
+    return s;
+  };
+
+  it('a colour recolours the strokes the layer has and keeps the rest of them', () => {
+    const { dot, set } = withStrokes({
+      strokes: [
+        { ...wide, strokeColorRefId: libColor, strokeColorRefFile: libColor },
+        { ...wide, strokeWidth: 1 },
+      ],
+      appliedTokens: { strokeColor: 'line', strokeWidth: 'thin' },
+    });
+    const { shape, plan } = set(dot.id, { stroke: '#ff0000' });
+    const red = { ...wide, strokeColor: '#ff0000', strokeOpacity: 1 };
+    expect(shape['strokes']).toEqual([red, { ...red, strokeWidth: 1 }]);
+    // the width was not set: its token stays
+    expect(shape['appliedTokens']).toEqual({ strokeWidth: 'thin' });
+    expect(plan.warnings.join()).toMatch(/token on strokeColor unapplied because stroke was set/);
+  });
+
+  it('a layer without strokes gets one of 1px inside', () => {
+    const { dot, set } = scene();
+    expect(set(dot.id, { stroke: 'rgba(255, 0, 0, 0.5)' }).shape['strokes']).toEqual([
+      {
+        strokeColor: '#ff0000',
+        strokeOpacity: 0.5,
+        strokeWidth: 1,
+        strokeAlignment: 'inner',
+        strokeStyle: 'solid',
+      },
+    ]);
+  });
+
+  it('a gradient stroke becomes the colour, said in a warning', () => {
+    const gradient = { type: 'linear', startX: 0, startY: 0, endX: 1, endY: 1, width: 1 };
+    const { dot, set } = withStrokes({
+      strokes: [
+        {
+          strokeWidth: 3,
+          strokeColorGradient: {
+            ...gradient,
+            stops: [
+              { ...stop, offset: 0 },
+              { ...stop, offset: 1 },
+            ],
+          },
+        },
+      ],
+    });
+    const { shape, plan } = set(dot.id, { stroke: '#ff0000' });
+    expect(shape['strokes']).toEqual([
+      { strokeWidth: 3, strokeColor: '#ff0000', strokeOpacity: 1 },
+    ]);
+    expect(plan.warnings.join()).toMatch(/stroke replaced a gradient or image stroke/);
+  });
+
+  it('a whole stroke or none is read as border', () => {
+    const { dot, set } = withStrokes({ strokes: [wide] });
+    expect(set(dot.id, { stroke: '2px solid #ff0000' }).shape['strokes']).toMatchObject([
+      { strokeColor: '#ff0000', strokeWidth: 2, strokeAlignment: 'inner' },
+    ]);
+    expect(set(dot.id, { stroke: 'none' }).shape['strokes']).toEqual([]);
+    expect(() => set(dot.id, { stroke: 'wavy' })).toThrow(/props\.stroke: expected a colour/);
+    expect(() => set(dot.id, { stroke: '#f00', border: 'none' })).toThrow(/stroke or border/);
+  });
+});
+
 describe('set: blurs and shadows', () => {
   it('backgroundBlur / backdropFilter: a number or CSS, beside a layer blur', () => {
     const { dot, set } = scene();
