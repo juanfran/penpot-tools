@@ -707,6 +707,33 @@ describe('rename {index} in reading order', () => {
     expect([g1, g2, g3].map((x) => obj(post, p, x.id).name)).toEqual(['G1', 'G2', 'G3']);
     expect([k3, k1].map((x) => obj(post, p, x.id).name)).toEqual(['X1', 'X2']);
   });
+
+  it.each(['row', 'column', 'row-reverse', 'column-reverse'])(
+    '%s: {index} counts in the order the items show',
+    (layoutFlexDir) => {
+      const f = makeFile();
+      const p = f.pageId;
+      const board = frame({
+        name: 'Board',
+        width: 300,
+        height: 300,
+        layout: 'flex',
+        layoutFlexDir,
+      });
+      const along = layoutFlexDir.startsWith('row') ? 'x' : 'y';
+      const kids = [0, 50, 100].map((at) =>
+        rect({ parentId: board.id, frameId: board.id, width: 40, height: 40, [along]: at }),
+      );
+      const shapes = layoutFlexDir.endsWith('reverse') ? kids : [...kids].reverse();
+      seed(f, p, [board, ...shapes]);
+      const plan = planEdit(f, {
+        pageId: p,
+        ops: [{ op: 'rename', selector: { childOf: board.id }, name: '{index}' }],
+      });
+      const post = roundTrip(f, plan);
+      expect(kids.map((k) => obj(post, p, k.id).name)).toEqual(['1', '2', '3']);
+    },
+  );
 });
 
 describe('set grid tracks', () => {
