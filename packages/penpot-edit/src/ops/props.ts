@@ -13,7 +13,7 @@ import {
 } from '@penpot-tools/penpot-text';
 import { deepEqual, inComponentCopy, ROOT_ID, type ShapeRecord } from '../apply/util.ts';
 import { layerRename } from '../components/create.ts';
-import { ComponentError } from '../components/model.ts';
+import { ComponentError, findRefShape } from '../components/model.ts';
 import { newGridCells, reorderGridChildren, resizeGridTracks } from '../layout/grid-cells.ts';
 import {
   calculateFlexParams,
@@ -22,6 +22,7 @@ import {
   type ParamShape,
   stackAxis,
 } from '../layout/params.ts';
+import { COPY_BULLETS_NOTE, losesBullets } from './bullets.ts';
 import { PageQuery, shapeText } from '../find/find.ts';
 import {
   mapTextNodes,
@@ -114,11 +115,18 @@ export const FONT_KEYS = [
   'textDecoration',
   'textAlign',
   'textDirection',
+  'listStyleType',
   'verticalAlign',
 ] as const;
 
 /** The ones a library typography does not hold: setting them keeps it linked. */
-const NOT_TYPOGRAPHY = new Set(['textDecoration', 'textAlign', 'textDirection', 'verticalAlign']);
+const NOT_TYPOGRAPHY = new Set([
+  'textDecoration',
+  'textAlign',
+  'textDirection',
+  'listStyleType',
+  'verticalAlign',
+]);
 
 /** Every key `set` accepts, documented in README.md. */
 export const SET_KEYS: readonly string[] = [
@@ -558,11 +566,44 @@ export function applySetProps(
   if (tokensChanged) attrs['appliedTokens'] = Object.keys(tokens).length ? tokens : null;
   const name = attrs['name'];
   delete attrs['name'];
+  const constraints = { constraintsH: s['constraintsH'], constraintsV: s['constraintsV'] };
   ctx.mod(id, attrs);
+  keepConstraintPlace(ctx, id, constraints);
   if (typeof name === 'string') renameLayer(ctx, id, name);
   if (itemKeys.length) fixLayoutSizing(ctx, id);
   const { width, height } = props as { width?: number; height?: number };
   if (width !== undefined || height !== undefined) resizeLayer(ctx, id, { width, height }, props);
+}
+
+/**
+ * 2.21 (`generate-author-constraint-places`): a copy's layer whose constraint
+ * changes, in a board of another size than its main's on that axis, keeps the
+ * place it has as its own: a sync would put it through the new constraint.
+ */
+function keepConstraintPlace(ctx: PlanContext, id: Uuid, was: Rec): void {
+  const now = ctx.need(id);
+  if (!ctx.v221 || !now.shapeRef) return;
+  const axes = (['constraintsH', 'constraintsV'] as const)
+    .filter((k) => now[k] !== was[k])
+    .map((k) => (k === 'constraintsH' ? 'width' : 'height'));
+  const touched = now.touched ?? [];
+  if (!axes.length || touched.includes('geometry-group')) return;
+  if (hasLayout(ctx.parentOf(id)) && now['layoutItemAbsolute'] !== true) return;
+  const board = ctx.shape(now.frameId as Uuid);
+  if (!board?.shapeRef) return;
+  const main = findRefShape(new Map([[ctx.work.id, ctx.work]]), ctx.objects(), board)?.shape;
+  const size = (s: ShapeRecord) => s.selrect as unknown as Record<string, number>;
+  // a library's main is not at hand: a board resized by hand has its own size
+  const differs = main
+    ? axes.some((k) => Math.abs(size(board)[k]! - size(main)[k]!) >= 0.01)
+    : (board.touched ?? []).includes('geometry-group');
+  if (!differs) return;
+  ctx.emit({
+    type: 'mod-obj',
+    pageId: ctx.pageId,
+    id,
+    operations: [{ type: 'set-touched', touched: [...touched, 'geometry-group'] }],
+  } as Change);
 }
 
 const typeName = (s: ShapeRecord) => (s.type === 'frame' ? 'board' : String(s.type));
@@ -867,6 +908,7 @@ function checkFontProps(ctx: PlanContext, p: Rec): void {
 const TEXT_WORDS: Record<string, readonly string[]> = {
   textTransform: ['none', 'uppercase', 'lowercase', 'capitalize'],
   textDirection: ['ltr', 'rtl'],
+  listStyleType: ['none', 'disc'],
 };
 
 /** Style of a run that a new text or fill flattens. */
@@ -1028,6 +1070,10 @@ function writeText(
     content = placed;
     relayout = true;
   }
+  if ('listStyleType' in props)
+    content = writeBullets(content, props['listStyleType'], warn, ctx.v221);
+  if ('listStyleType' in props && s['shapeRef'] && losesBullets(s.touched, s['content'], content))
+    warn(COPY_BULLETS_NOTE);
   const grow = props['growType'] ?? s['growType'];
   if ('growType' in props && grow !== (s['growType'] ?? 'fixed')) {
     attrs['growType'] = grow;
@@ -1066,6 +1112,26 @@ function writeText(
     }));
   }
   return { attrs, byValue };
+}
+
+/** A bullet on every paragraph, or none. It hangs outside the box: nothing to measure again. */
+function writeBullets(
+  content: unknown,
+  value: unknown,
+  warn: (m: string) => void,
+  v221: boolean,
+): unknown {
+  if (value === 'disc' && !v221) {
+    warn(
+      'listStyleType not written: the texts of this Penpot have no bullets (they need 2.21); put "• " in the text',
+    );
+    return content;
+  }
+  return mapTextNodes(content, (node, kind) =>
+    kind === 'paragraph' && (node['listStyleType'] ?? 'none') !== value
+      ? { ...node, listStyleType: value }
+      : node,
+  );
 }
 
 /** `typographyRefId` of the paragraphs and runs of `content`. */
@@ -1114,7 +1180,10 @@ function warnDetached(
 
 type TextNode = Rec & { children?: TextNode[] };
 
-/** Text content with `text`, keeping the first paragraph's and first run's style. */
+/**
+ * Text content with `text`, keeping the first paragraph's and first run's
+ * style. Bullets stay line by line; lines past the last one take its own.
+ */
 export function replaceText(s: ShapeRecord, text: string): Rec {
   const root = structuredClone((s['content'] as TextNode | null | undefined) ?? null);
   const set = root?.children?.[0];
@@ -1127,6 +1196,12 @@ export function replaceText(s: ShapeRecord, text: string): Rec {
   };
   const paraAttrs = { ...strip(para), type: 'paragraph' };
   const leafAttrs = strip(leaf);
+  const bullets = (set?.children ?? []).map((p) => p['listStyleType']);
+  const lineAttrs = (i: number): Rec => {
+    const { listStyleType: _l, ...rest } = paraAttrs as Rec;
+    const own = bullets[Math.min(i, bullets.length - 1)];
+    return own === undefined ? rest : { ...rest, listStyleType: own };
+  };
   const lines = text.split('\n');
   return {
     ...strip(root ?? undefined),
@@ -1135,7 +1210,10 @@ export function replaceText(s: ShapeRecord, text: string): Rec {
       {
         ...strip(set),
         type: 'paragraph-set',
-        children: lines.map((line) => ({ ...paraAttrs, children: [{ ...leafAttrs, text: line }] })),
+        children: lines.map((line, i) => ({
+          ...lineAttrs(i),
+          children: [{ ...leafAttrs, text: line }],
+        })),
       },
     ],
   };

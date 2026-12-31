@@ -748,6 +748,8 @@ export interface ParagraphNode extends TextInlineStyle {
   type: 'paragraph';
   key?: string;
   textDirection?: string;
+  /** Penpot ≥ 2.21: a list item, its bullet hanging before the text box. Absent = none. */
+  listStyleType?: 'none' | 'disc';
   fills?: Fill[] | null;
   children: [TextLeaf, ...TextLeaf[]];
 }

@@ -38,6 +38,7 @@ import { CONTAINER_ATTRS, GEOMETRY_ATTRS, ITEM_ATTRS, layoutAbove, layoutKind } 
 import { assignCellPositions, reorderGridChildren } from './grid-cells.ts';
 import { LayoutWork, type ReflowOptions, type TextMeasurer } from './reflow.ts';
 import type { EditorRenderer } from '../client/editor-renderer.ts';
+import { isPenpot221File } from '../client/save-command.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -186,12 +187,20 @@ interface Seeds {
   texts: Set<Uuid>;
 }
 
+const OWN_BOUND_ATTRS = new Set([
+  'layoutItemMinW',
+  'layoutItemMaxW',
+  'layoutItemMinH',
+  'layoutItemMaxH',
+]);
+
 function seedsOf(
   pre: ReplicaFile,
   post: ReplicaFile,
   changes: readonly Change[],
 ): Map<Uuid, Seeds> {
   const pages = new Map<Uuid, Seeds>();
+  const v221 = isPenpot221File(post);
   const of = (pageId: Uuid) => {
     let s = pages.get(pageId);
     if (!s) pages.set(pageId, (s = { boards: new Set(), items: new Set(), texts: new Set() }));
@@ -225,7 +234,9 @@ function seedsOf(
               CONTAINER_ATTRS.has(a) ||
               GEOMETRY_ATTRS.has(a) ||
               a === 'layoutItemHSizing' ||
-              a === 'layoutItemVSizing',
+              a === 'layoutItemVSizing' ||
+              // 2.21: its own min / max bound the size its content gives it
+              (v221 && OWN_BOUND_ATTRS.has(a)),
           )
         )
           seeds.boards.add(id);
@@ -364,6 +375,7 @@ function reflowOptions(opts: LayoutPassOptions, file: ReplicaFile): ReflowOption
     ...(opts.measureText !== undefined ? { measureText: opts.measureText } : {}),
     ...(opts.maxRounds !== undefined ? { maxRounds: opts.maxRounds } : {}),
     ...(opts.renderer ? { renderer: opts.renderer } : {}),
+    ...(isPenpot221File(file) ? { v221: true } : {}),
   };
 }
 

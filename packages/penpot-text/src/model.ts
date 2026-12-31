@@ -46,6 +46,8 @@ export interface TextLeafModel {
 export interface TextParagraphModel {
   align?: TextAlign;
   direction?: TextDirection;
+  /** A list item with a bullet (Penpot ≥ 2.21). */
+  bullet?: boolean;
   /** Paragraph defaults; leaves override. `lineHeight` belongs here. */
   style?: TextStyle;
   leaves: TextLeafModel[];
@@ -89,6 +91,8 @@ export interface PenpotParagraph extends PenpotTextAttrs {
   key?: string;
   textAlign: TextAlign;
   textDirection: TextDirection;
+  /** Penpot ≥ 2.21 only: older versions refuse nothing, and draw no bullet. */
+  listStyleType?: 'none' | 'disc';
   lineHeight: string;
   children: [PenpotTextLeaf, ...PenpotTextLeaf[]];
 }

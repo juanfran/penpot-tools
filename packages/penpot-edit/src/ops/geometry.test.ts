@@ -13,6 +13,7 @@ import {
   seed,
   text,
 } from './test-helpers.ts';
+import { group } from '../testing/index.ts';
 import type { Uuid } from '../types.ts';
 
 const close = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(1e-6);
@@ -380,6 +381,34 @@ describe('resize', () => {
     expect(obj(post, s.p, s.g.id).selrect).toMatchObject({ width: 120, height: 120 });
     expect(obj(post, s.p, s.t.id).positionData).toBeUndefined();
     expect(plan.warnings.join('\n')).toMatch(/position-data\) is cleared/);
+  });
+
+  it('a group in a resized board follows its own constraints, its layers follow the group', () => {
+    const f = makeFile();
+    const p = f.pageId;
+    const board = frame({ name: 'Hero', x: 0, y: 0, width: 200, height: 100 });
+    const inBoard = { parentId: board.id, frameId: board.id };
+    const box = { x: 10, y: 10, width: 60, height: 40 };
+    const still = group({ name: 'Still', ...box, ...inBoard });
+    const wide = group({ name: 'Wide', ...box, ...inBoard, constraintsH: 'leftright' });
+    const leaf = (g: { id: Uuid }, x: number, o = {}) =>
+      rect({ x, y: 10, width: 20, height: 40, parentId: g.id, frameId: board.id, ...o });
+    const [a, b] = [leaf(still, 10), leaf(still, 50)];
+    const [c, d] = [leaf(wide, 10), leaf(wide, 50, { constraintsH: 'right' })];
+    seed(f, p, [board, still, a, b, wide, c, d]);
+    const plan = planEdit(f, { pageId: p, ops: [{ op: 'resize', ids: board.id, width: 260 }] });
+    const post = roundTrip(f, plan);
+    const at = (s: { id: Uuid }) => obj(post, p, s.id).selrect;
+    expect(at(still)).toMatchObject({ x: 10, width: 60 });
+    expect([at(a), at(b)]).toMatchObject([
+      { x: 10, width: 20 },
+      { x: 50, width: 20 },
+    ]);
+    expect(at(wide)).toMatchObject({ x: 10, width: 120 });
+    expect([at(c), at(d)]).toMatchObject([
+      { x: 10, width: 40 },
+      { x: 110, width: 20 },
+    ]);
   });
 
   it('paths are rescaled in their content', () => {

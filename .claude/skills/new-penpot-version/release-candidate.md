@@ -1,31 +1,39 @@
 # A Penpot tag without a Docker image
 
-Its backend runs from source in Penpot's development image, in about 20 s. Done
-for 2.21.0-RC1, where it showed differences that our simulated server did not
-have.
+Build the images here, over those of the last release: about 10 minutes, and
+then the candidate is checked like any version, its editor and renderer too.
+Done for 2.21.0-RC1.
 
 Look first: `docker manifest inspect penpotapp/backend:<tag>`. With an image,
 `PPV_PENPOT_VERSION=<tag> pnpm penpot:docker up` is all you need.
 
-1. In a work folder, `git -C <penpot clone> archive <tag> backend common docker/devenv | tar x`.
-   Copy `/home/penpot/.m2` and `/home/penpot/.gitlibs` out of a running devenv
-   container into `home/`, to avoid the downloads.
-2. A Compose file with Postgres (on tmpfs), Valkey and `penpotapp/devenv:latest`:
-   user 1000, entrypoint `bash -c`, workdir `/work/backend`, volumes
-   `./home:/home/penpot` and `./:/work`, port 6060, file-system storage, command
-   `mkdir -p /tmp/assets && clojure -A:dev -M -m app.main`. `PENPOT_FLAGS`:
-   `enable-access-tokens enable-registration disable-email-verification enable-file-validation enable-file-schema-validation disable-admin-console disable-nexus`.
-3. `seedBot` and `ensureProject` of `scripts/lib/penpot-instance.mjs` give the
-   token and the project. Pass them as `PENPOT_BASE_URL`, `PENPOT_TOKEN`,
-   `PENPOT_TEST_PROJECT_ID` and `PENPOT_TEST_TEAM_ID` to
-   `pnpm test:conformance --only <suites>`.
+1. The sources, in the owner's checkout or your clone:
+   `mkdir -p tmp/penpot-rc/src && git -C <penpot clone> archive <tag> | tar x -C tmp/penpot-rc/src`.
+2. Build backend, then frontend, in Penpot's devenv image (4 GB and 9 GB of
+   memory: one at a time). `BUILD_WASM=` and `BUILD_STORYBOOK=` empty skip the
+   Rust build (the render-wasm files are in the repository) and Storybook:
 
-There is no frontend. `render`, `html-to-penpot`, `cli` and the font test of
-`api` need one: a proxy that sends `/api` and `/assets` here and the rest to
-the devenv serves them. Leave out `ops`, `components`, `components-sync` and
-`layout`: through that proxy they would drive the devenv's older editor, and
-hang.
+   ```bash
+   docker volume create penpot-rc-home
+   for part in backend frontend; do
+     docker run --rm --memory 9g --mount source=penpot-rc-home,target=/home/penpot \
+       --mount type=bind,source=$PWD/tmp/penpot-rc/src,target=/home/penpot/penpot \
+       -e EXTERNAL_UID=$(id -u) -e CI=true -e BUILD_WASM= -e BUILD_STORYBOOK= \
+       -w /home/penpot/penpot/$part penpotapp/devenv:latest \
+       sudo -EH -u penpot ./scripts/build <tag>
+   done
+   ```
 
-So a release candidate checked this way is only half checked. Write in the
-ledger that the editor and the renderer are missing, and run the skill again
-when the image is out.
+3. A Dockerfile with two stages, `FROM penpotapp/backend:<old>` and
+   `FROM penpotapp/frontend:<old>`, that replaces `/opt/penpot/backend` with
+   `backend/target/dist/`, `/var/www/app` with `frontend/target/dist/`, and the
+   frontend's nginx files and `config.js` with those of `docker/images/files/`:
+   read the tag's `docker/images/Dockerfile.{backend,frontend}` for the paths
+   (their own bases, `dhi.io`, need a login). Tag them
+   `penpotapp/{backend,frontend}:<tag>`, and the old exporter as
+   `penpotapp/exporter:<tag>`.
+4. `PPV_PENPOT_VERSION=<tag> pnpm penpot:docker up --dev-frontend`, and on with
+   the skill.
+
+Afterwards remove the images, the `penpot-rc-home` volume and `tmp/penpot-rc`.
+A candidate is not the release: run the skill again when that is out.

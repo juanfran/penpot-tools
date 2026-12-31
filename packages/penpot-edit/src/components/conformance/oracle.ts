@@ -335,20 +335,22 @@ export class PenpotOracle {
   /**
    * Dispatch an event and wait until the editor has called `command` for it
    * and saved. A save the instance refuses throws `EditorSaveRefused`: the
-   * editor takes that edit back and never gets to `command`.
+   * editor takes that edit back and never gets to `command`. Null `command`:
+   * any answered save will do (2.21 marks a library synced only when all of
+   * it is, not after an update-main).
    */
-  async emitUntilCalled(build: string, command: string): Promise<void> {
+  async emitUntilCalled(build: string, command: string | null): Promise<void> {
     if (!this.page) throw new Error('oracle: no page open');
     let refused: string | undefined;
     const answered = this.page.waitForResponse(
       async (res) => {
         if (!res.ok()) return false;
-        if (res.url().includes(`/${command}`)) return true;
-        if (!/\/update-file(\?|$)/.test(res.url())) return false;
+        if (command && res.url().includes(`/${command}`)) return true;
+        if (!/\/update-file(-v2)?(\?|$)/.test(res.url())) return false;
         const body = await res.text();
         const at = body.indexOf('"~:rejected"');
         if (at >= 0) refused = body.slice(at, at + 1500);
-        return at >= 0;
+        return at >= 0 || command === null;
       },
       { timeout: this.timeout },
     );

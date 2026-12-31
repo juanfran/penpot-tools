@@ -23,6 +23,7 @@ import {
 } from './index.ts';
 import { syncPlan } from './sync.ts';
 import { invertChanges } from '../inverse.ts';
+import { as221 } from '../testing/overrides-221.ts';
 
 type Rec = Record<string, any>;
 const objectsOf = (f: ReplicaFile, p: Uuid) => rawObjects(f, p) as Record<string, Rec>;
@@ -68,6 +69,33 @@ describe('update-main', () => {
     expect(objectsOf(back, k.p)[k.bgId]!['fills'][0].fillColor).toBe('#ffffff');
     expect(k.kid(back, k.a)['touched']).toContain('fill-group');
     expect(k.kid(back, k.b)['fills'][0].fillColor).toBe('#ffffff');
+  });
+
+  it('2.21 pushes only what the copy overrides, not what it shows; before, everything', () => {
+    for (const v221 of [true, false]) {
+      const k = kit();
+      const f0 = v221 ? as221(k.f) : k.f;
+      const bg = k.kid(f0, k.a)['id'] as Uuid;
+      // a stale value, no override of it: the copy lags behind its main
+      const f1 = step(f0, {
+        changes: [
+          {
+            type: 'mod-obj',
+            pageId: k.p,
+            id: bg,
+            operations: [{ type: 'set', attr: 'opacity', val: 0.5, ignoreTouched: true }],
+          },
+        ] as unknown as Change[],
+      });
+      const f2 = step(
+        f1,
+        planOverride(f1, bg, { fills: [{ fillColor: '#ff0000', fillOpacity: 1 }] }),
+      );
+      const f3 = step(f2, planUpdateMain(f2, k.a));
+      const main = objectsOf(f3, k.p)[k.bgId]!;
+      expect(main['fills'][0].fillColor).toBe('#ff0000');
+      expect(main['opacity'] ?? 1).toBe(v221 ? 1 : 0.5);
+    }
   });
 
   it('nothing to push: a no-op; a library copy and a non-copy are refused', () => {

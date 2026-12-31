@@ -21,14 +21,15 @@
  *    references a library colour takes its colour / opacity / gradient /
  *    image; a reference to a colour the library no longer has is detached.
  *    Written without `ignoreTouched`, as the editor (the backend marks a
- *    copy's group touched when the value changes).
+ *    copy's group touched when the value changes); with it on a 2.21 file,
+ *    where a library's value is no override (`logic/library_assets.cljc`).
  * 3. typographies: text nodes that reference a library typography take its
  *    record (but its id and name: Penpot's merge) and the text loses its
  *    position data; a reference to a typography the library no longer has
  *    is detached.
  *
  * Deliberate differences: the Library sync rows of docs/penpot-deviations.md.
- * Each pass reads the file as the previous one left it (Penpot does not).
+ * Each pass reads the file as the previous one left it (Penpot, from 2.21).
  *
  * The cascade the editor runs after the sync commit (copies nested in the
  * file's own mains changed → their copies synced, flex boards laid out, the
@@ -441,7 +442,8 @@ function syncColors(b: PlanBuilder, lib: ReplicaFile, r: LibrarySyncReport, t: T
         if ('content' in patch && Array.isArray(shape['positionData']))
           patch['positionData'] = mapList(shape['positionData'], textNode);
       }
-      if (b.setAttrs(pageId, shape.id as Uuid, patch)) t.colors.add(shape.id as string);
+      if (b.setAttrs(pageId, shape.id as Uuid, patch, { ignoreTouched: b.v221 }))
+        t.colors.add(shape.id as string);
     }
   }
 }

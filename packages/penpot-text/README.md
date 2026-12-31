@@ -128,7 +128,8 @@ and what `buildTextContent` writes:
 
 - root: `type: 'root'`, `key`, `verticalAlign` (`top`/`center`/`bottom`),
   `children: [{ type: 'paragraph-set', children }]`.
-- paragraph: `type`, `key`, `textAlign`, `textDirection`, `lineHeight`, plus
+- paragraph: `type`, `key`, `textAlign`, `textDirection`, `listStyleType`
+  (only with a bullet: Penpot ≥ 2.21), `lineHeight`, plus
   the font/fill set of its first leaf.
 - leaf: `text`, `key`, `fontId`, `fontFamily`, `fontVariantId`, `fontSize`,
   `fontWeight`, `fontStyle`, `letterSpacing`, `textDecoration`,

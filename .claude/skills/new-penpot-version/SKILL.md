@@ -69,10 +69,9 @@ and another tag on the shared `penpot-verify` instance migrates its data for goo
    ```
 
    `--dev-frontend` compiles Penpot's editor for `components`,
-   `components-sync` and `layout`. It needs the Clojure CLI and a JDK ≥ 23
-   ([details](../../../docs/development.md#live-conformance-suites-real-penpot));
-   without them, `--skip` those three and say so: they are not checked. A tag
-   without a Docker image: [`release-candidate.md`](release-candidate.md).
+   `components-sync` and `layout`, inside Penpot's devenv image
+   ([details](../../../docs/development.md#live-conformance-suites-real-penpot)).
+   A tag without a Docker image: [`release-candidate.md`](release-candidate.md).
 
 2. The upgrade of a used instance, as a self-hosted one is. Penpot migrates its
    files, and migrations are where their format changes:

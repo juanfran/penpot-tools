@@ -1,6 +1,7 @@
 export { planEdit, type EditPlan } from './plan.ts';
 export { PlanContext, labelError, runLabelled } from './context.ts';
 export { placeInLayout, SET_KEYS } from './props.ts';
+export { COPY_BULLETS_NOTE, isBullet, listMarker, losesBullets } from './bullets.ts';
 export {
   ACTION_TYPES,
   EVENT_TYPES,

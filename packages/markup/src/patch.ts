@@ -28,6 +28,7 @@ import {
   PlanBuilder,
   propagateInto,
   TOKEN_TYPE_INFO,
+  isPenpot221File,
   resizeGridTracks,
   resolveTokens,
   type GridCellPlace,
@@ -734,12 +735,15 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   const notedInactive = new Set<string>();
   /** Paragraphs whose line height is CSS `normal`, measured before the texts. */
   const normalLineHeights: NonNullable<TextMapContext['normalLineHeights']> = [];
-  const textCtx = (label: string): TextMapContext => ({
+  const bullets = isPenpot221File(file);
+  const textCtx = (label: string, copyTouched?: readonly string[]): TextMapContext => ({
     tokens,
     label,
     errors,
     warnings,
     normalLineHeights,
+    bullets,
+    ...(copyTouched ? { copyTouched } : {}),
     ...(input.fontCatalog ? { catalog: input.fontCatalog } : {}),
   });
 
@@ -939,7 +943,18 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
     // texts
     if (t.type === 'text') {
-      const job = planTextEdit(t, b, shape, changed, textCtx(t.label), edit, file);
+      const job = planTextEdit(
+        t,
+        b,
+        shape,
+        changed,
+        textCtx(
+          t.label,
+          shape['shapeRef'] ? ((shape['touched'] as string[] | undefined) ?? []) : undefined,
+        ),
+        edit,
+        file,
+      );
       // a sizing or grow type change: the grow type agrees with the sizing (as import)
       const e = edits.get(t.key)?.attrs;
       if (

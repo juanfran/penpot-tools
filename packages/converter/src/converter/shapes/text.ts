@@ -130,9 +130,12 @@ export function renderParagraph(
         .join('')
     : '<br />';
 
-  // on the paragraph alone, where Penpot reads it
-  const style =
-    para.textDirection === 'rtl' ? mergeStyles(paraStyle, 'direction: rtl;') : paraStyle;
+  // on the paragraph alone, where Penpot reads them
+  let style = paraStyle;
+  if (para.textDirection === 'rtl') style = mergeStyles(style, 'direction: rtl;');
+  // Penpot's bullet is CSS's outside marker: same place, no room in the box
+  if (para.listStyleType === 'disc')
+    style = mergeStyles(style, 'display: list-item; list-style-type: disc;');
   return tag('p', { style: style || undefined }, inner);
 }
 

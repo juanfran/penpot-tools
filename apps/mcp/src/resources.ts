@@ -76,7 +76,8 @@ It mirrors the Penpot layer tree literally. Do NOT paste it verbatim:
    its components when the visual matches.
 2. Replace generic \`<div>\`s with semantic tags (header, nav, main, section,
    h1–h6, p, ul/li, button, a, input, label, form). Drop wrappers that only
-   group layers in the designer.
+   group layers in the designer. Consecutive \`display: list-item\` paragraphs
+   are one \`<ul>\`, the bullets outside the text's box.
 3. Keep the layout intent (flex, grid, spacing) in the target's idiom.
 4. Keep the design-system names: port the block (or the Tailwind theme) and
    reference \`var(--…)\` / \`typo-…\`; never inline a value a name exists for.
@@ -298,7 +299,8 @@ Dialect (it is the converter's own output):
 - \`data-name\` layer name · \`data-hidden\` · \`data-locked\`.
 - Texts: \`<div data-type="text">\` with one \`<p>\` per paragraph and \`<span>\`s
   that carry only what differs; \`<b> <i> <u> <s>\` work; \`<br>\` starts a new
-  paragraph.
+  paragraph. \`<ul><li>\` inside it: bulleted paragraphs (Penpot ≥ 2.21), read back as
+  \`<p style="display:list-item;list-style-type:disc">\`; no numbered lists.
 - \`var(--token-name, value)\` applies a token (fill, stroke, radius, gap,
   padding, opacity, sizes, text colour), per side in shorthands
   (\`padding:var(--a, 12px) var(--b, 20px)\`); lengths may be px, rem or
@@ -728,7 +730,7 @@ than 50 takes \`confirm: true\` on the call.
 | replace-color | \`from\`, \`to\` (any CSS colour), \`allPages\`, \`tolerance\` (RGB distance), \`linked\`; see "Replace everywhere" |
 | replace-text | \`find\` (text or \`/regex/\`), \`replace\`, \`allPages\`, \`matchCase\`, \`wholeWord\`; see "Replace everywhere" |
 | remeasure | — re-measures every text in the targets (fresh line layout, auto sizes) and re-lays out their boards; a fallback when a text looks stale |
-| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes stroke shadow blur backgroundBlur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing textAlign textDirection verticalAlign textTransform textDecoration color growType appliedTokens width height layout layoutFlexDir layoutGap rowGap columnGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock fixedScroll showContent hideFillOnExport exports hideInViewer flipX flipY grids pluginData |
+| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes stroke shadow blur backgroundBlur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing textAlign textDirection listStyleType verticalAlign textTransform textDecoration color growType appliedTokens width height layout layoutFlexDir layoutGap rowGap columnGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock fixedScroll showContent hideFillOnExport exports hideInViewer flipX flipY grids pluginData |
 
 Replace everywhere (\`replace-color\`, \`replace-text\`): the whole page without
 a target, every page with \`allPages: true\`, or only inside the layers \`ids\` /
@@ -761,7 +763,8 @@ refused on an image or gradient fill: give fills), display
 (flex|grid|none), flex-direction, flex-wrap, justify-/align-content,
 align-items, justify-items, align-self, z-index, min-/max-width/height,
 mix-blend-mode, box-shadow, filter / backdrop-filter (\`blur(8px)\`), overflow
-(visible | hidden → showContent), direction (ltr | rtl → textDirection),
+(visible | hidden → showContent), direction (ltr | rtl → textDirection), list-style-type (disc | none: a bullet
+on every paragraph, Penpot ≥ 2.21),
 font-size/letter-spacing in px, grid-template-columns/-rows
 (\`"repeat(2, 1fr) 120px auto 25%"\` → layoutGridColumns/Rows), grid-auto-flow.
 x/y/grid-column… are refused with the op or prop to use.

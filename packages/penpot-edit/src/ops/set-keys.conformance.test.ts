@@ -107,6 +107,7 @@ const SAMPLES: Record<string, [{ id: Uuid }, unknown]> = {
   color: [label, '#3366ff'],
   textAlign: [label, 'center'],
   textDirection: [label, 'rtl'],
+  listStyleType: [label, 'disc'],
   textTransform: [label, 'uppercase'],
   textDecoration: [label, 'underline'],
   verticalAlign: [label, 'bottom'],

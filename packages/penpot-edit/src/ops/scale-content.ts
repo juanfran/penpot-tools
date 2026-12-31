@@ -11,6 +11,7 @@
  * bindings of the scaled attributes are removed (both reported by the
  * caller), since their values no longer match.
  */
+import { closeNum } from '../apply/touched.ts';
 import { RADIUS_KEYS, SIZING_KEYS, SPACING_KEYS, STROKE_WIDTH_KEYS } from '../tokens/attributes.ts';
 
 type Rec = Record<string, unknown>;
@@ -55,13 +56,21 @@ export interface ScaledContent {
 }
 
 /** Text content nodes: leaves get font size + letter spacing, paragraphs font size. */
-function scaleTextNode(node: Rec, f: number, state: { unlinked: boolean }): Rec {
+function scaleTextNode(
+  node: Rec,
+  f: number,
+  state: { unlinked: boolean; keepLinks: boolean },
+): Rec {
   const out: Rec = { ...node };
   const leaf = typeof node['text'] === 'string';
   if (leaf || node['type'] === 'paragraph') {
     if ('fontSize' in out) out['fontSize'] = mulText(out['fontSize'], f);
     if (leaf && 'letterSpacing' in out) out['letterSpacing'] = mulText(out['letterSpacing'], f);
-    if (out['typographyRefId'] !== undefined && out['typographyRefId'] !== null) {
+    if (
+      !state.keepLinks &&
+      out['typographyRefId'] !== undefined &&
+      out['typographyRefId'] !== null
+    ) {
       delete out['typographyRefId'];
       delete out['typographyRefFile'];
       state.unlinked = true;
@@ -72,17 +81,25 @@ function scaleTextNode(node: Rec, f: number, state: { unlinked: boolean }): Rec 
   return out;
 }
 
+/** What Penpot 2.21 keeps of the scales applied to a layer (`content-scale`); none at 1. */
+export function scaledContentScale(shape: Rec, f: number): number | null {
+  const next = Number(shape['contentScale'] ?? 1) * f;
+  return closeNum(next, 1) ? null : next;
+}
+
 /**
  * The scaled attributes of `shape` for factor `f` (> 0) around the page
- * point `origin` (where the geometry is scaled from).
+ * point `origin` (where the geometry is scaled from). `keepLinks`: leave the
+ * token bindings and the typography of texts, as a component sync does.
  */
 export function scaleContent(
   shape: Rec,
   f: number,
   origin: { x: number; y: number },
+  keepLinks = false,
 ): ScaledContent {
   const patch: Rec = {};
-  const state = { unlinked: false };
+  const state = { unlinked: false, keepLinks };
   if (shape['type'] === 'text' && shape['content']) {
     patch['content'] = scaleTextNode(shape['content'] as Rec, f, state);
     const pd = shape['positionData'];
@@ -135,7 +152,7 @@ export function scaleContent(
 
   const unbound: string[] = [];
   const tokens = shape['appliedTokens'] as Record<string, string> | undefined;
-  if (tokens && Math.abs(f - 1) > 1e-9) {
+  if (!keepLinks && tokens && Math.abs(f - 1) > 1e-9) {
     const next = { ...tokens };
     for (const [attr, name] of Object.entries(tokens)) {
       if (!SCALED_TOKEN_ATTRS.has(attr)) continue;

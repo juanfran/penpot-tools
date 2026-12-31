@@ -122,6 +122,7 @@ export const TEXT_PROPS = new Set([
   'text-decoration-line',
   'text-transform',
   'color',
+  'list-style-type',
 ]);
 
 /** Inheritable text properties (cascade from ancestors for new text). */
@@ -139,7 +140,12 @@ export const INHERITED_TEXT_PROPS = new Set([
 ]);
 
 /** Paragraph-level text properties in Penpot. */
-export const PARAGRAPH_PROPS = new Set(['text-align', 'direction', 'line-height']);
+export const PARAGRAPH_PROPS = new Set([
+  'text-align',
+  'direction',
+  'line-height',
+  'list-style-type',
+]);
 
 /** Geometry: resolved by measuring, never mapped directly. */
 export const GEOMETRY_PROPS = new Set([

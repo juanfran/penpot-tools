@@ -24,7 +24,7 @@
 // `dev-frontend` (or `up --dev-frontend`): the editor oracle of the
 // `components` and `layout` suites needs a development frontend build. It
 // builds one for the instance's exact frontend version
-// (scripts/penpot-dev-frontend.mjs; Clojure CLI needed, cached in
+// (scripts/penpot-dev-frontend.mjs, inside Penpot's devenv image; cached in
 // tmp/penpot-dev-frontend/<version>) and copies it into the frontend
 // container's /var/www/app/js. The copy lives in the container: `down` + `up`
 // gets the release build back.
@@ -100,16 +100,18 @@ function settings(inst) {
 }
 
 async function cmdDevFrontend() {
-  const { version, devBuild } = await frontendInfo(BASE);
+  const { version, jsPath, devBuild } = await frontendInfo(BASE);
   if (!version) die(`no Penpot frontend at ${BASE}; run \`penpot-docker.mjs up\` first`);
   if (devBuild) {
     console.log(`DEV FRONTEND already in place (${version})`);
     return;
   }
   const out = buildDevFrontend(version);
-  const cp = compose(C, ['cp', `${path.join(out, 'js')}/.`, 'penpot-frontend:/var/www/app/js/'], {
-    stdio: ['ignore', 'ignore', 'inherit'],
-  });
+  const cp = compose(
+    C,
+    ['cp', `${path.join(out, 'js')}/.`, `penpot-frontend:/var/www/app/${jsPath}/`],
+    { stdio: ['ignore', 'ignore', 'inherit'] },
+  );
   if (cp.status !== 0) die('could not copy the development build into penpot-frontend');
   if (!(await frontendInfo(BASE)).devBuild)
     die('the development build is not served after the copy');

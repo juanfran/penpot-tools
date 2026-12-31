@@ -40,8 +40,8 @@ import { planEdit } from '../ops/index.ts';
 import type { EditOp } from '../ops/index.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../testing/conformance-env.ts';
-import { frame, rect } from '../testing/fixtures.ts';
-import { knownDiffs, suiteLeftTestsOut } from '../testing/known-diffs.ts';
+import { frame, group, rect } from '../testing/fixtures.ts';
+import { inRange, knownDiffs, suiteLeftTestsOut } from '../testing/known-diffs.ts';
 import {
   multiply,
   rotate,
@@ -142,6 +142,8 @@ interface Edit {
 }
 
 interface Case {
+  /** Penpot versions it runs on (`inRange`); unset = all. */
+  penpot?: string;
   name: string;
   build: (x: number, y: number) => Built;
   /** Planner setup on each side before the baseline (components…); returns extra ids. */
@@ -374,7 +376,7 @@ function wrapCase(name: string, dir: 'row' | 'column', content0: string): Case {
   };
 }
 
-const CASES: Case[] = [
+const ALL_CASES: Case[] = [
   ...JUSTIFY.map((j) => flexCase(`row justify ${j}`, 'row', { layoutJustifyContent: j }, 'gap')),
   ...ALIGN.map((a) => flexCase(`row align ${a}`, 'row', { layoutAlignItems: a }, 'padding')),
   ...JUSTIFY.map((j) =>
@@ -663,10 +665,12 @@ const CASES: Case[] = [
     },
   },
   ...gridCases(),
+  ...limitCases(),
   ...rendererCases(),
   ...plannerCases(),
   ...rotatedCases(),
 ];
+const CASES = ALL_CASES.filter((c) => !c.penpot || inRange(FRONT?.version, c.penpot));
 
 /** Rotate / flip a whole case around its root's centre (children turn with it, as in Penpot). */
 function turned(b: Built, deg: number, flipX = false): Built {
@@ -1555,6 +1559,295 @@ function gridCases(): Case[] {
 
 // ---------------------------------------------------------------------------
 // comparison
+
+/**
+ * What Penpot 2.21 lays out differently from 2.20: min / max on a board that
+ * fits its content, percent and 0fr tracks, a grid that fills a grid cell,
+ * `space-between` with one track or line, uneven `simple` padding, and a
+ * child narrower than its left + right constraints. Each version is compared
+ * with its own rules.
+ */
+function limitCases(): Case[] {
+  const pad = { p1: 10, p2: 10, p3: 10, p4: 10 };
+  const gap8 = { rowGap: 8, columnGap: 8 };
+  const gapEdit = (name: string): Edit => ({
+    ours: setProps(name, { layoutGap: { rowGap: 14, columnGap: 14 } }),
+    editor: layoutEd(name, { 'layout-gap': { 'row-gap': 14, 'column-gap': 14 } }),
+  });
+  const hug = { layoutItemHSizing: 'auto', layoutItemVSizing: 'auto' };
+  /** A hugging flex board with three children. */
+  const hugging = (name: string, dir: 'row' | 'column', o: Rec, edit?: Edit): Case => ({
+    name,
+    build: (x, y) => {
+      const r = board('B', x, y, 200, 120, {
+        layoutFlexDir: dir,
+        layoutGap: gap8,
+        layoutPadding: pad,
+        ...hug,
+        ...o,
+      });
+      return built(r, [kid('a', r, 60, 30), kid('b', r, 50, 40), kid('c', r, 70, 20)]);
+    },
+    edit: edit ?? gapEdit('B'),
+  });
+  /** A grid, its children one per cell in reading order. */
+  const gridOf = (
+    name: string,
+    size: [number, number],
+    columns: Rec[],
+    rows: Rec[],
+    kids: Array<[number, number, Rec?]>,
+    o: Rec,
+  ): Case => ({
+    name,
+    build: (x, y) => {
+      const g = grid('G', x, y, size[0], size[1], {
+        layoutGap: gap8,
+        layoutPadding: pad,
+        layoutGridColumns: columns,
+        layoutGridRows: rows,
+        ...o,
+      });
+      const list = kids.map(([w, h, k], i) => kid(`k${i}`, g, w, h, k));
+      (g as unknown as Rec)['layoutGridCells'] = Object.fromEntries(
+        list.map((k, i) =>
+          gridCell(Math.floor(i / columns.length) + 1, (i % columns.length) + 1, k.id),
+        ),
+      );
+      return built(g, list);
+    },
+    edit: gapEdit('G'),
+  });
+  const auto = { type: 'auto', value: 1 };
+  const fr = (value: number) => ({ type: 'flex', value });
+  return [
+    hugging('hug row with a min width and height', 'row', {
+      layoutItemMinW: 300,
+      layoutItemMinH: 90,
+      layoutJustifyContent: 'center',
+      layoutAlignItems: 'center',
+    }),
+    hugging('hug row with a max width', 'row', { layoutItemMaxW: 150 }),
+    hugging(
+      'hug row given a min width',
+      'row',
+      { layoutJustifyContent: 'end' },
+      {
+        ours: setProps('B', { layoutItemMinW: 280 }),
+        editor: (b) => [
+          `${SL}.update_layout_child(P.c.vector(${u(b.ids['B']!)}), ${clj({ 'layout-item-min-w': 280 })})`,
+        ],
+      },
+    ),
+    hugging('hug wrap row with a max width', 'row', {
+      layoutItemMaxW: 160,
+      layoutWrapType: 'wrap',
+    }),
+    hugging(
+      'hug column with a min height, a child grows past it',
+      'column',
+      { layoutItemMinH: 140, layoutJustifyContent: 'end' },
+      { ours: resize('b', undefined, 90), editor: resizeEd('b', undefined, 90) },
+    ),
+    hugging('uneven simple padding', 'row', {
+      layoutPadding: { p1: 6, p2: 20, p3: 30, p4: 40 },
+      layoutPaddingType: 'simple',
+    }),
+    hugging('row wrap, one line, content space-between', 'row', {
+      layoutItemHSizing: 'fix',
+      layoutItemVSizing: 'fix',
+      width: 300,
+      height: 160,
+      layoutWrapType: 'wrap',
+      layoutAlignContent: 'space-between',
+    }),
+    gridOf(
+      'hug grid with a max width',
+      [200, 100],
+      [auto, auto],
+      [auto],
+      [
+        [90, 30],
+        [80, 30],
+      ],
+      { ...hug, layoutItemMaxW: 140 },
+    ),
+    gridOf(
+      'hug grid with a min width and fr columns',
+      [200, 100],
+      [fr(1), fr(1)],
+      [auto],
+      [
+        [50, 30],
+        [40, 30, { layoutItemHSizing: 'fill' }],
+      ],
+      { ...hug, layoutItemMinW: 260 },
+    ),
+    {
+      // before, the percentage is of the size it gives the board: every update shrinks it again
+      penpot: '>=2.21',
+      ...gridOf(
+        'hug grid with a percent column',
+        [200, 100],
+        [{ type: 'percent', value: 50 }, auto],
+        [auto],
+        [
+          [50, 30],
+          [40, 30],
+        ],
+        hug,
+      ),
+    },
+    gridOf(
+      'grid with a 0fr column',
+      [300, 100],
+      [fr(0), fr(1)],
+      [auto],
+      [
+        [50, 30],
+        [40, 30, { layoutItemHSizing: 'fill' }],
+      ],
+      {},
+    ),
+    gridOf(
+      'grid with one auto column, content space-between',
+      [300, 160],
+      [auto],
+      [auto],
+      [[50, 30]],
+      { layoutJustifyContent: 'space-between', layoutAlignContent: 'space-between' },
+    ),
+    gridOf(
+      'grid children centred and at the end with margins',
+      [300, 160],
+      [fr(1), fr(1)],
+      [fr(1)],
+      [
+        [50, 30, { layoutItemMargin: { m1: 4, m2: 10, m3: 12, m4: 20 } }],
+        [40, 30, { layoutItemMargin: { m1: 6, m2: 6, m3: 6, m4: 6 } }],
+      ].map(([w, h, o], i) => [
+        w as number,
+        h as number,
+        {
+          ...(o as Rec),
+          layoutItemMarginType: 'multiple',
+          layoutItemAlignSelf: i ? 'end' : 'center',
+        },
+      ]),
+      { layoutJustifyItems: 'center', layoutAlignItems: 'end' },
+    ),
+    {
+      name: 'fill grid inside an auto grid column',
+      build: (x, y) => {
+        const g = grid('G', x, y, 360, 200, {
+          layoutGap: gap8,
+          layoutPadding: pad,
+          layoutGridColumns: [auto, fr(1)],
+          layoutGridRows: [auto],
+        });
+        const inner = grid(
+          'I',
+          x + 3,
+          y + 3,
+          60,
+          40,
+          {
+            layoutGap: gap8,
+            layoutPadding: pad,
+            layoutGridColumns: [auto, auto],
+            layoutGridRows: [auto],
+            layoutItemHSizing: 'fill',
+            layoutItemVSizing: 'fill',
+          },
+          g.id,
+        );
+        const a = kid('a', inner, 70, 30);
+        const b = kid('b', inner, 50, 40);
+        const c = kid('c', g, 40, 20);
+        (inner as unknown as Rec)['layoutGridCells'] = Object.fromEntries([
+          gridCell(1, 1, a.id),
+          gridCell(1, 2, b.id),
+        ]);
+        (g as unknown as Rec)['layoutGridCells'] = Object.fromEntries([
+          gridCell(1, 1, inner.id),
+          gridCell(1, 2, c.id),
+        ]);
+        return built(g, [inner, c, a, b], { nested: true });
+      },
+      edit: gapEdit('G'),
+    },
+    ...(
+      [
+        ['a group', {}, {}],
+        ['a group kept to the right', { constraintsH: 'right', constraintsV: 'bottom' }, {}],
+        ['a group that stretches', { constraintsH: 'leftright', constraintsV: 'scale' }, {}],
+        [
+          'a group that stretches, its layers with constraints',
+          { constraintsH: 'leftright' },
+          { constraintsH: 'right', constraintsV: 'top' },
+        ],
+      ] as Array<[string, Rec, Rec]>
+    ).flatMap(([what, own, inner]) =>
+      [false, true].map(
+        (flex): Case => ({
+          name: `${what} in a resized ${flex ? 'flex row' : 'board'}`,
+          build: (x, y) => {
+            const r = board('B', x, y, 200, 100, flex ? { layoutPadding: pad } : { layout: null });
+            const g = Object.assign(
+              group({
+                id: id(),
+                name: 'g',
+                x: x + 10,
+                y: y + 10,
+                width: 90,
+                height: 40,
+                parentId: r.id,
+                frameId: r.id,
+              }),
+              own,
+            );
+            const leaf = (name: string, dx: number, o: Rec) =>
+              rect({
+                id: id(),
+                name,
+                x: x + 10 + dx,
+                y: y + 10,
+                width: 30,
+                height: 40,
+                parentId: g.id,
+                frameId: r.id,
+                ...o,
+              });
+            return built(r, [g, leaf('a', 0, {}), leaf('b', 60, inner)]);
+          },
+          edit: { ours: resize('B', 260), editor: resizeEd('B', 260) },
+        }),
+      ),
+    ),
+    {
+      name: 'left + right constraints in a board narrower than them',
+      // the WASM renderer of 2.20 mirrors the child; its CLJS geometry does as 2.21
+      ...(oracleRenderer() === 'svg' ? {} : { penpot: '>=2.21' }),
+      build: (x, y) => {
+        const r = board('B', x, y, 200, 100, { layout: null });
+        const a = rect({
+          id: id(),
+          name: 'a',
+          x: x + 80,
+          y: y + 40,
+          width: 40,
+          height: 30,
+          parentId: r.id,
+          frameId: r.id,
+          constraintsH: 'leftright',
+          constraintsV: 'topbottom',
+        });
+        return built(r, [a]);
+      },
+      edit: { ours: resize('B', 120), editor: resizeEd('B', 120) },
+    },
+  ];
+}
 
 function geomDiff(o: Objects, t: Objects, a: string, b: string, out: string[], path = ''): void {
   const sa = o[a];

@@ -20,10 +20,11 @@
 // Default out: tmp/penpot-dev-frontend/<frontend version>. Already built
 // (cljs-runtime/cljs.core.js present) = nothing to do.
 //
-// Needs the Clojure CLI on PATH (`clojure`, JDK ≥ 23 for Penpot's JVM
-// options) or PENPOT_DEV_FRONTEND_CLOJURE pointing at it. A cold build
-// (sources + Maven/Git deps into ~/.m2 and ~/.gitlibs + compile) takes about
-// a minute; the output is ~65 MB.
+// The compile runs in Penpot's devenv image (it has Java and Clojure), so the
+// machine needs only Docker; PENPOT_DEV_FRONTEND_CLOJURE=<path> compiles with
+// a local Clojure CLI (JDK ≥ 23) instead. Dependencies are kept in
+// tmp/penpot-dev-frontend/.cache. A build takes about a minute; the output is
+// ~65 MB.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -137,14 +138,38 @@ function fetchSources(tag, dir) {
   if (tar.status !== 0) die('could not unpack the sources');
 }
 
-function clojureBin() {
-  const bin = process.env.PENPOT_DEV_FRONTEND_CLOJURE ?? 'clojure';
-  const r = spawnSync(bin, ['--version'], { encoding: 'utf8' });
-  if (r.status !== 0)
-    die(
-      `the Clojure CLI is needed (${bin} not found; https://clojure.org/guides/install_clojure, JDK ≥ 23), or set PENPOT_DEV_FRONTEND_CLOJURE`,
-    );
-  return bin;
+const DEVENV_IMAGE = process.env.PENPOT_DEVENV_IMAGE ?? 'penpotapp/devenv:latest';
+
+/** Run the Clojure CLI in `<src>/frontend`: the devenv image's, or a local one. */
+function clojure(src, args) {
+  // shadow-cljs.edn reads it into :devtools-url, which must be non-empty.
+  const url = 'http://localhost';
+  const local = process.env.PENPOT_DEV_FRONTEND_CLOJURE;
+  if (local) {
+    run(local, args, {
+      cwd: path.join(src, 'frontend'),
+      env: { ...process.env, SHADOW_SERVER_URL: url },
+    });
+    return;
+  }
+  const home = path.join(REPO, 'tmp/penpot-dev-frontend/.cache');
+  fs.mkdirSync(home, { recursive: true });
+  run('docker', [
+    'run',
+    '--rm',
+    '--entrypoint=clojure',
+    // Files written as the caller, not as root.
+    ...(process.getuid ? [`--user=${process.getuid()}:${process.getgid()}`] : []),
+    `--volume=${home}:/cache`,
+    `--volume=${src}:/src`,
+    '--workdir=/src/frontend',
+    '--env=HOME=/cache',
+    // Java takes its home from the user database, where the caller is not.
+    '--env=JAVA_TOOL_OPTIONS=-Duser.home=/cache',
+    `--env=SHADOW_SERVER_URL=${url}`,
+    DEVENV_IMAGE,
+    ...args,
+  ]);
 }
 
 export function build(version, out) {
@@ -155,7 +180,6 @@ export function build(version, out) {
     console.log(`BUILT ${out} (cached)`);
     return out;
   }
-  const clojure = clojureBin();
   const src = path.join(path.dirname(out), `src-${tag}`);
   const started = Date.now();
   console.log(`penpot-dev-frontend: sources of Penpot ${tag}`);
@@ -164,25 +188,21 @@ export function build(version, out) {
     path.join(src, 'frontend/src/app/render_wasm/api/shared.js'),
     renderWasmEnums(path.join(src, 'render-wasm/src')),
   );
+  // From 2.21 the release pages load everything from `js/<version>/`.
+  const versioned = fs
+    .readFileSync(path.join(src, 'frontend/src/app/config.cljs'), 'utf8')
+    .includes('(goog-define versioned-assets');
   console.log('penpot-dev-frontend: shadow-cljs compile main (development)');
   const js = path.join(src, 'frontend/resources/public/js');
   fs.rmSync(js, { recursive: true, force: true });
-  run(
-    clojure,
-    [
-      '-M:dev:shadow-cljs',
-      'compile',
-      'main',
-      // No devtools client (it would dial a shadow-cljs server that is not there).
-      '--config-merge',
-      `{:devtools {:enabled false} :closure-defines {app.config/compiled-version-tag ${JSON.stringify(version)}}}`,
-    ],
-    {
-      cwd: path.join(src, 'frontend'),
-      // shadow-cljs.edn reads it into :devtools-url, which must be non-empty.
-      env: { ...process.env, SHADOW_SERVER_URL: 'http://localhost' },
-    },
-  );
+  clojure(src, [
+    '-M:dev:shadow-cljs',
+    'compile',
+    'main',
+    // No devtools client (it would dial a shadow-cljs server that is not there).
+    '--config-merge',
+    `{:devtools {:enabled false} :closure-defines {app.config/compiled-version-tag ${JSON.stringify(version)}${versioned ? ' app.config/versioned-assets true' : ''}}}`,
+  ]);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
   fs.cpSync(js, path.join(out, 'js'), { recursive: true });

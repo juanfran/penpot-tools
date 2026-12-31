@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { suggestNames } from '@penpot-tools/penpot-model';
 import { parseCssColor } from '@penpot-tools/penpot-geom';
+import { isBullet, listMarker } from './bullets.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -110,6 +111,13 @@ function tracks(target: string): Alias {
     return out.length ? { [target]: out } : 'expected at least one track';
   };
 }
+
+const bullets: Alias = (v) => {
+  const marker = typeof v === 'string' ? listMarker(v) : undefined;
+  if (marker === 'none') return { listStyleType: 'none' };
+  if (marker && isBullet(marker)) return { listStyleType: 'disc' };
+  return 'expected disc | none (Penpot has no numbered lists: put the numbers in the text)';
+};
 
 function keyword(target: string, map: Record<string, string>): Alias {
   return (v) => {
@@ -377,6 +385,8 @@ const ALIASES: Record<string, Alias> = {
     end: 'right',
   }),
   direction: (v) => ({ textDirection: v }),
+  listStyleType: bullets,
+  listStyle: bullets,
   verticalAlign: keyword('verticalAlign', {
     top: 'top',
     center: 'center',

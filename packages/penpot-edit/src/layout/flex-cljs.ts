@@ -33,8 +33,19 @@
  *   them, `child-layout-bound-points`), plus the stored paddings p1..p4,
  *   then is laid out again at that size (keeping its top-left corner);
  * - a fill grid board's min size is its grid's content size.
+ *
+ * Penpot 2.21 (`v221`): the hug reads the paddings by type, as the layout
+ * does, and keeps the board's own min / max; the axes they change are then
+ * laid out as fixed ones, and one still hugging is measured again.
  */
-import { MIN_SIZE, type Box, type FlexChild, type FlexInput, type LayoutResult } from './flex.ts';
+import {
+  clampOwn,
+  MIN_SIZE,
+  type Box,
+  type FlexChild,
+  type FlexInput,
+  type LayoutResult,
+} from './flex.ts';
 import type { Placed } from './flex.ts';
 import type { Sides } from './props.ts';
 
@@ -194,11 +205,14 @@ function distributeSpace<T>(
   set: (t: T, v: number) => void,
   minValue: number,
   bound: number,
+  v221 = false,
 ): void {
   let toShare = bound - minValue;
   for (let guard = 0; toShare > 0 && guard < 1000; guard++) {
-    const n = items.filter((t) => !(Math.abs((get(t) ?? 0) - max(t)) <= CLOSE)).length;
-    const per = toShare / n;
+    // an item without a value counts as 0 (2.21: as its min)
+    const none = (t: T) => (v221 ? min(t) : 0);
+    const n = items.filter((t) => !(Math.abs((get(t) ?? none(t)) - max(t)) <= CLOSE)).length;
+    const per = v221 && n === 0 ? 0 : toShare / n;
     let remainder = toShare;
     for (const t of items) {
       const cur = get(t) ?? min(t);
@@ -285,6 +299,7 @@ function layoutLines(input: FlexInput, axis: Axis, items: Item[]): Line[] {
       },
       totalMinC,
       restC,
+      input.v221,
     );
     cross = holder.map((h) => h.v);
   }
@@ -315,7 +330,7 @@ function layoutLines(input: FlexInput, axis: Axis, items: Item[]): Line[] {
     ? axis.gapC
     : contentStretch
       ? free / n
-      : ac === 'space-between'
+      : ac === 'space-between' && !(input.v221 && n < 2)
         ? free / (n - 1)
         : ac === 'space-around'
           ? free / n
@@ -364,6 +379,7 @@ function layoutLines(input: FlexInput, axis: Axis, items: Item[]): Line[] {
       },
       l.minM,
       l.lineM,
+      input.v221,
     );
   }
   return lines;
@@ -525,7 +541,7 @@ export function cljsFlexContentBounds(
 }
 
 export interface CljsFlexInput extends FlexInput {
-  /** The stored paddings p1..p4 (the hug reads them as stored, the layout per padding type). */
+  /** The paddings the hug adds: p1..p4 as stored up to 2.20, the layout's own in 2.21. */
   storedPadding: Sides;
 }
 
@@ -534,21 +550,33 @@ export function solveFlexCljs(input: CljsFlexInput): LayoutResult {
   let { placed } = first;
   let width = input.box.width;
   let height = input.box.height;
-  if ((input.autoW || input.autoH) && input.children.length > 0) {
+  let { autoW, autoH } = input;
+  // up to 2.20 the hug is measured once; 2.21 measures an axis that still
+  // hugs again once the other one was fixed by its min / max
+  for (let pass = 0; pass < 2 && (autoW || autoH) && input.children.length > 0; pass++) {
     const boxes = new Map(placed.map((q) => [q.id, q as Box]));
-    const content = cljsFlexContentBounds(input, boxes, input.storedPadding);
-    if (content) {
-      if (input.autoW) width = content.width;
-      if (input.autoH) height = content.height;
-      if (width !== input.box.width || height !== input.box.height) {
-        // the board resized (top-left kept), then laid out again
-        const next = { ...input.box, width, height };
-        placed = place(
-          { ...input, children: input.children.map((c) => withPlaced(c, boxes)) },
-          next,
-        ).placed;
-      }
-    }
+    const now = { ...input, autoW, autoH };
+    const content = cljsFlexContentBounds(now, boxes, input.storedPadding);
+    if (!content) break;
+    const [oldW, oldH] = [width, height];
+    const own = input.v221 ? (input.own ?? {}) : {};
+    if (autoW) width = clampOwn(content.width, own.minW, own.maxW);
+    if (autoH) height = clampOwn(content.height, own.minH, own.maxH);
+    const fixW = autoW && Math.abs(width - content.width) > MIN_SIZE;
+    const fixH = autoH && Math.abs(height - content.height) > MIN_SIZE;
+    if (width === oldW && height === oldH && !fixW && !fixH) break;
+    // a wrapping board fixed on its main axis can break into more lines: its
+    // cross axis is measured again on them
+    const row = input.props.dir.startsWith('row');
+    const wraps = input.props.wrap && (row ? fixW : fixH);
+    if (fixW && !(wraps && !row)) autoW = false;
+    if (fixH && !(wraps && row)) autoH = false;
+    // the board resized (top-left kept), then laid out again
+    placed = place(
+      { ...now, autoW, autoH, children: input.children.map((c) => withPlaced(c, boxes)) },
+      { ...input.box, width, height },
+    ).placed;
+    if (!fixW && !fixH) break;
   }
   return { children: placed, width, height };
 }

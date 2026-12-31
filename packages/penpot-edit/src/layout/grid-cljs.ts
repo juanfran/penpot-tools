@@ -24,9 +24,14 @@
  *   the horizontal margins but by the whole vertical ones;
  * - a hugging grid takes its tracks and gaps plus the stored paddings
  *   p1..p4, then is laid out again at that size.
+ *
+ * Penpot 2.21 (`v221`): the hug reads the paddings by type, as the layout
+ * does, and keeps the board's own min / max (the axes they change are laid
+ * out as fixed ones); percent tracks of a hugging axis are `auto`; `center`
+ * shifts by half the vertical margins too.
  */
 import type { Sides } from './props.ts';
-import { MIN_SIZE, type Box, type LayoutResult, type Placed } from './flex.ts';
+import { clampOwn, MIN_SIZE, type Box, type LayoutResult, type Placed } from './flex.ts';
 import type { GridCell, GridChild, GridInput, TrackType } from './grid.ts';
 import { clamp, cljsLayoutMin, ctlMax, ctlMin, withPlaced } from './flex-cljs.ts';
 
@@ -70,8 +75,11 @@ function layoutData(input: GridInput, box: Box): Data {
   const shapeCells = cellsByShape(input);
   const placed = input.children.filter((c) => shapeCells.has(c.id));
 
-  const init = (total: number, defs: GridInput['columns']): Track[] =>
-    defs.map((t) => {
+  const init = (total: number, defs: GridInput['columns'], hug: boolean): Track[] =>
+    defs.map((def) => {
+      // 2.21: a percentage of a size its own content gives would depend on itself
+      const t =
+        input.v221 && hug && def.type === 'percent' ? { ...def, type: 'auto' as const } : def;
       const [s, m] =
         t.type === 'percent'
           ? [(total * t.value) / 100, (total * t.value) / 100]
@@ -80,8 +88,8 @@ function layoutData(input: GridInput, box: Box): Data {
             : [MIN_SIZE, Infinity];
       return { type: t.type, value: t.value, size: s, max: m, start: 0 };
     });
-  const cols = init(W, input.columns);
-  const rows = init(H, input.rows);
+  const cols = init(W, input.columns, input.autoW);
+  const rows = init(H, input.rows, input.autoH);
 
   const spanOf = (column: boolean, cell: GridCell): [number, number] =>
     column ? [cell.column, cell.columnSpan] : [cell.row, cell.rowSpan];
@@ -232,7 +240,7 @@ function layoutData(input: GridInput, box: Box): Data {
       : mode === 'space-evenly'
         ? Math.max(gap, space / (n + 1))
         : mode === 'space-around'
-          ? Math.max(gap, space / n)
+          ? Math.max(gap, input.v221 && n === 0 ? gap : space / n)
           : mode === 'space-between'
             ? Math.max(gap, n === 1 ? gap : space / (n - 1))
             : gap;
@@ -332,7 +340,7 @@ function place(input: GridInput, box: Box): { placed: Placed[]; data: Data } {
       align === 'end'
         ? cy + ch - m.bottom - height
         : align === 'center'
-          ? cy + ch / 2 + m.top - m.bottom - height / 2
+          ? cy + ch / 2 + (m.top - m.bottom) / (input.v221 ? 2 : 1) - height / 2
           : cy + m.top;
     out.push({ id: child.id, x, y, width, height });
   }
@@ -340,7 +348,7 @@ function place(input: GridInput, box: Box): { placed: Placed[]; data: Data } {
 }
 
 export interface CljsGridInput extends GridInput {
-  /** The stored paddings p1..p4 (the hug reads them as stored). */
+  /** The paddings the hug adds: p1..p4 as stored up to 2.20, the layout's own in 2.21. */
   storedPadding: Sides;
 }
 
@@ -378,11 +386,15 @@ export function solveGridCljs(input: CljsGridInput): LayoutResult {
     const boxes = new Map(placed.map((q) => [q.id, q]));
     const again = { ...input, children: input.children.map((c) => withPlaced(c, boxes)) };
     const size = contentSize(layoutData(again, input.box), input.storedPadding);
+    let { autoW, autoH } = input;
     if (size) {
-      if (input.autoW) width = size.width;
-      if (input.autoH) height = size.height;
+      const own = input.v221 ? (input.own ?? {}) : {};
+      if (autoW) width = clampOwn(size.width, own.minW, own.maxW);
+      if (autoH) height = clampOwn(size.height, own.minH, own.maxH);
+      autoW &&= Math.abs(width - size.width) <= MIN_SIZE;
+      autoH &&= Math.abs(height - size.height) <= MIN_SIZE;
     }
-    placed = place(again, { ...input.box, width, height }).placed;
+    placed = place({ ...again, autoW, autoH }, { ...input.box, width, height }).placed;
   }
   return { children: placed, width, height };
 }

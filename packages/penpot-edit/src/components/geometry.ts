@@ -53,7 +53,7 @@ export function moveSubtree(
 /**
  * Resize a shape of a component plan as Penpot's handles do: its children
  * follow their constraints (scale, left/right, center…; flex / grid items
- * are laid out again by the layout pass), groups scale their content.
+ * are laid out again by the layout pass; in a group they scale by default).
  * Written without `ignoreTouched`, so on a copy the backend marks the
  * geometry override.
  */

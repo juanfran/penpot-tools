@@ -13,6 +13,7 @@ import {
   textContent,
 } from './test-helpers.ts';
 import type { Shape, Uuid } from '../types.ts';
+import { as221 } from '../testing/overrides-221.ts';
 
 type Rec = Record<string, any>;
 
@@ -323,6 +324,60 @@ describe('set: text keys', () => {
     expect(shape['content'].verticalAlign).toBe('center');
     expect(shape['positionData'] ?? null).toBeNull(); // glyphs move: measured again
     expect(plan.warnings.join('\n')).toMatch(/text-align → textAlign, direction → textDirection/);
+  });
+
+  it('bullets go to the paragraphs of a 2.21 text, which is not measured again', () => {
+    const s = scene({ positionData: [{ x: 0, y: 0, width: 1, height: 1, text: 'Hello' }] });
+    const old = s.set(s.title.id, { 'list-style-type': 'disc' });
+    expect(paragraph(old.shape)).not.toHaveProperty('listStyleType');
+    expect(old.plan.warnings.join('\n')).toMatch(/listStyleType not written.*2\.21/);
+    Object.assign(s.f, as221(s.f));
+    const { shape } = s.set(s.title.id, { 'list-style-type': 'disc' });
+    expect(paragraph(shape).listStyleType).toBe('disc');
+    expect(shape['positionData']).toHaveLength(1);
+    expect(() => s.set(s.title.id, { listStyleType: 'decimal' })).toThrow(/no numbered lists/);
+    expect(paragraph(s.set(s.title.id, { listStyle: 'disc inside' }).shape).listStyleType).toBe(
+      'disc',
+    );
+  });
+
+  it('a new text keeps the bullets line by line, more lines take the last one’s', () => {
+    const line = (text: string, disc = false) => ({
+      type: 'paragraph',
+      ...(disc ? { listStyleType: 'disc' } : {}),
+      children: [{ text, fontSize: '14' }],
+    });
+    const s = scene({
+      content: {
+        type: 'root',
+        children: [{ type: 'paragraph-set', children: [line('Has'), line('a', true)] }],
+      },
+    });
+    Object.assign(s.f, as221(s.f));
+    const { shape } = s.set(s.title.id, { text: 'Has\nb\nc' });
+    expect(
+      shape['content'].children[0].children.map((p: Rec) => [
+        p['children'][0].text,
+        p['listStyleType'] ?? 'none',
+      ]),
+    ).toEqual([
+      ['Has', 'none'],
+      ['b', 'disc'],
+      ['c', 'disc'],
+    ]);
+  });
+
+  it('bullets on a copy’s text are said to go, unless its letters are its own', () => {
+    const copy = { shapeRef: '99999999-9999-4999-8999-999999999999' };
+    const warned = (props: Rec, over: Rec = {}) => {
+      const s = scene({ ...copy, ...over });
+      Object.assign(s.f, as221(s.f));
+      return /no override in Penpot/.test(s.set(s.title.id, props).plan.warnings.join('\n'));
+    };
+    expect(warned({ listStyleType: 'disc' })).toBe(true);
+    expect(warned({ listStyleType: 'disc', text: 'Mine' })).toBe(false);
+    const touched = ['content-group', 'text-content-text'];
+    expect(warned({ listStyleType: 'disc' }, { touched })).toBe(false);
   });
 
   it('case and decoration go to every run and unapply their tokens as Penpot does', () => {
