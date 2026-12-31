@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { HexColor, Shape, Uuid } from '../penpot.types';
-import { pascal } from './utils/case';
 import { settleVars, shapeToCode, type CodeLibrary } from './shape-code';
 import type { ConverterContext } from './types';
 
@@ -55,6 +54,50 @@ function text(id: string, label: string, leaf: Record<string, unknown>, over = {
     },
     ...over,
   } as unknown as Shape;
+}
+
+/** A 16×16 board with one drawn path; `k` moves its first point (another drawing). */
+function icon(
+  id: string,
+  parent: string,
+  x: number,
+  { name = 'Star', color = '#111111', k = 0 } = {},
+): Shape[] {
+  const points = [
+    [2 + k, 2],
+    [14, 2],
+    [14, 14],
+    [11.5, 11.25],
+    [8, 9],
+    [4.5, 11.25],
+    [3.25, 12.75],
+    [2.5, 13.5],
+    [2, 14],
+  ];
+  const path = {
+    id: `${id}-p` as Uuid,
+    name: 'Vector',
+    type: 'path',
+    ...box(x + 2, 2, 12, 12),
+    parentId: id as Uuid,
+    frameId: id as Uuid,
+    fills: [{ fillColor: color, fillOpacity: 1 }],
+    content: [
+      ...points.map(([px, y], i) => ({
+        command: i === 0 ? 'move-to' : 'line-to',
+        params: { x: x + px!, y },
+      })),
+      { command: 'close-path', params: {} },
+    ],
+  } as unknown as Shape;
+  const board = frame(id, {
+    ...box(x, 0, 16, 16),
+    name,
+    shapes: [path.id],
+    parentId: parent,
+    frameId: parent,
+  });
+  return [board, path];
 }
 
 /** Objects map with a root frame holding `top`. */
@@ -238,39 +281,6 @@ describe('components', () => {
 });
 
 describe('repeated icons', () => {
-  const icon = (id: string, parent: string, x: number, color: string): Shape[] => {
-    const path = {
-      id: `${id}-p` as Uuid,
-      name: 'Vector',
-      type: 'path',
-      ...box(x + 2, 2, 12, 12),
-      parentId: id as Uuid,
-      frameId: id as Uuid,
-      fills: [{ fillColor: color, fillOpacity: 1 }],
-      content: [
-        { command: 'move-to', params: { x: x + 2, y: 2 } },
-        { command: 'line-to', params: { x: x + 14, y: 2 } },
-        { command: 'line-to', params: { x: x + 14, y: 14 } },
-        { command: 'line-to', params: { x: x + 11.5, y: 11.25 } },
-        { command: 'line-to', params: { x: x + 8, y: 9 } },
-        { command: 'line-to', params: { x: x + 4.5, y: 11.25 } },
-        { command: 'line-to', params: { x: x + 3.25, y: 12.75 } },
-        { command: 'line-to', params: { x: x + 2.5, y: 13.5 } },
-        { command: 'line-to', params: { x: x + 2, y: 14 } },
-        { command: 'close-path', params: {} },
-      ],
-    } as unknown as Shape;
-    const g = frame(id, {
-      ...box(x, 0, 16, 16),
-      name: 'Star',
-      shapes: [path.id],
-      layoutItemHSizing: 'fix',
-      layoutItemVSizing: 'fix',
-      parentId: parent,
-      frameId: parent,
-    });
-    return [g, path];
-  };
   const row = frame('row', {
     ...box(0, 0, 100, 16),
     layout: 'flex',
@@ -278,9 +288,9 @@ describe('repeated icons', () => {
     shapes: ['i3', 'i2', 'i1'],
   });
   const objects = page(row, [
-    ...icon('i1', 'row', 0, '#111111'),
-    ...icon('i2', 'row', 20, '#111111'),
-    ...icon('i3', 'row', 40, '#ff0000'),
+    ...icon('i1', 'row', 0),
+    ...icon('i2', 'row', 20),
+    ...icon('i3', 'row', 40, { color: '#ff0000' }),
   ]);
 
   it('html: one <symbol>, a <use> per copy, colour as currentColor', async () => {
@@ -634,46 +644,7 @@ describe('a text is written once, as one paragraph', () => {
 });
 
 describe('repeated icons named without letters', () => {
-  it('pascal falls back to Icon', () => {
-    expect(pascal('✕')).toBe('Icon');
-    expect(pascal('→ next')).toBe('Next');
-    expect(pascal('🔍')).toBe('Icon');
-    expect(pascal('arrow-left')).toBe('ArrowLeft');
-  });
-
   it('jsx: one component per icon, unique names', async () => {
-    const icon = (id: string, x: number, name: string, k: number): Shape[] => {
-      const path = {
-        id: `${id}-p` as Uuid,
-        name: 'Vector',
-        type: 'path',
-        ...box(x + 2, 2, 12, 12),
-        parentId: id as Uuid,
-        frameId: id as Uuid,
-        fills: [{ fillColor: '#111111', fillOpacity: 1 }],
-        content: [
-          { command: 'move-to', params: { x: x + 2 + k, y: 2 } },
-          { command: 'line-to', params: { x: x + 14, y: 2 } },
-          { command: 'line-to', params: { x: x + 14, y: 14 } },
-          { command: 'line-to', params: { x: x + 11.5, y: 11.25 } },
-          { command: 'line-to', params: { x: x + 8, y: 9 } },
-          { command: 'line-to', params: { x: x + 4.5, y: 11.25 } },
-          { command: 'line-to', params: { x: x + 3.25, y: 12.75 } },
-          { command: 'line-to', params: { x: x + 2, y: 14 - k } },
-          { command: 'close-path', params: {} },
-        ],
-      } as unknown as Shape;
-      const g = frame(id, {
-        ...box(x, 0, 16, 16),
-        name,
-        shapes: [path.id],
-        layoutItemHSizing: 'fix',
-        layoutItemVSizing: 'fix',
-        parentId: 'row',
-        frameId: 'row',
-      });
-      return [g, path];
-    };
     const row = frame('row', {
       ...box(0, 0, 100, 16),
       layout: 'flex',
@@ -681,10 +652,10 @@ describe('repeated icons named without letters', () => {
       shapes: ['d', 'c', 'b', 'a'],
     });
     const objects = page(row, [
-      ...icon('a', 0, '✕', 0),
-      ...icon('b', 20, '✕', 0),
-      ...icon('c', 40, '→', 4),
-      ...icon('d', 60, '→', 4),
+      ...icon('a', 'row', 0, { name: '✕' }),
+      ...icon('b', 'row', 20, { name: '✕' }),
+      ...icon('c', 'row', 40, { name: '→', k: 4 }),
+      ...icon('d', 'row', 60, { name: '→', k: 4 }),
     ]);
     const r = await code(objects, 'row', { format: 'jsx' });
     expect(r.code).toMatch(/function Icon\(\{ className = "", \.\.\.props \}\)/);
@@ -773,38 +744,6 @@ describe('class names never collide', () => {
 });
 
 describe('outline sizes', () => {
-  const icon = (id: string, x: number): Shape[] => {
-    const path = {
-      id: `${id}-p` as Uuid,
-      name: 'Vector',
-      type: 'path',
-      ...box(x + 2, 2, 12, 12),
-      parentId: id as Uuid,
-      frameId: id as Uuid,
-      fills: [{ fillColor: '#111111', fillOpacity: 1 }],
-      content: [
-        { command: 'move-to', params: { x: x + 2, y: 2 } },
-        { command: 'line-to', params: { x: x + 14, y: 2 } },
-        { command: 'line-to', params: { x: x + 14, y: 14 } },
-        { command: 'line-to', params: { x: x + 11.5, y: 11.25 } },
-        { command: 'line-to', params: { x: x + 8, y: 9 } },
-        { command: 'line-to', params: { x: x + 4.5, y: 11.25 } },
-        { command: 'line-to', params: { x: x + 3.25, y: 12.75 } },
-        { command: 'line-to', params: { x: x + 2.5, y: 13.5 } },
-        { command: 'line-to', params: { x: x + 2, y: 14 } },
-        { command: 'close-path', params: {} },
-      ],
-    } as unknown as Shape;
-    const g = frame(id, {
-      ...box(x, 0, 16, 16),
-      name: 'Star',
-      shapes: [path.id],
-      parentId: 'icons',
-      frameId: 'icons',
-    });
-    return [g, path];
-  };
-
   it('icon definitions count in the layers that use them, not in what every part repeats', async () => {
     const icons = frame('icons', {
       ...box(0, 0, 100, 16),
@@ -821,12 +760,15 @@ describe('outline sizes', () => {
       fills: [{ fillColor: '#eeeeee', fillOpacity: 1 }],
     });
     const w = frame('w', { ...box(0, 0, 100, 40), shapes: ['icons', 'plain'] });
-    const r = await code(page(w, [icons, plain, ...icon('i1', 0), ...icon('i2', 20)]), 'w');
+    const r = await code(
+      page(w, [icons, plain, ...icon('i1', 'icons', 0), ...icon('i2', 'icons', 20)]),
+      'w',
+    );
     expect(r.iconDefs).toBe(1);
     const symbol = /<symbol[\s\S]*?<\/symbol>/.exec(r.code)![0].length;
     expect(r.sizeByShapeId['icons']!).toBeGreaterThan(symbol);
     // each size is close to that layer's own export (its own build)
-    const objects = page(w, [icons, plain, ...icon('i1', 0), ...icon('i2', 20)]);
+    const objects = page(w, [icons, plain, ...icon('i1', 'icons', 0), ...icon('i2', 'icons', 20)]);
     // i1 draws the icon once: its own export has it in place, not as a symbol
     for (const id of ['icons', 'plain', 'i1']) {
       const own = await code(objects, id);
@@ -841,38 +783,6 @@ describe('outline sizes', () => {
 
 describe('JSX icon names', () => {
   it('an icon never takes a component or React name', async () => {
-    const path = (id: string, x: number, k = 0) =>
-      ({
-        id: `${id}-p` as Uuid,
-        name: 'Vector',
-        type: 'path',
-        ...box(x + 2, 2, 12, 12),
-        parentId: id as Uuid,
-        frameId: id as Uuid,
-        fills: [{ fillColor: '#111111', fillOpacity: 1 }],
-        content: [
-          { command: 'move-to', params: { x: x + 2 + k, y: 2 } },
-          { command: 'line-to', params: { x: x + 14, y: 2 } },
-          { command: 'line-to', params: { x: x + 14, y: 14 } },
-          { command: 'line-to', params: { x: x + 11.5, y: 11.25 } },
-          { command: 'line-to', params: { x: x + 8, y: 9 } },
-          { command: 'line-to', params: { x: x + 4.5, y: 11.25 } },
-          { command: 'line-to', params: { x: x + 3.25, y: 12.75 } },
-          { command: 'line-to', params: { x: x + 2.5, y: 13.5 } },
-          { command: 'line-to', params: { x: x + 2, y: 14 } },
-          { command: 'close-path', params: {} },
-        ],
-      }) as unknown as Shape;
-    const ic = (id: string, x: number, name: string, parent: string, k = 0): Shape[] => [
-      frame(id, {
-        ...box(x, 0, 16, 16),
-        name,
-        shapes: [`${id}-p`],
-        parentId: parent,
-        frameId: parent,
-      }),
-      path(id, x, k),
-    ];
     const copy = frame('copy', {
       ...box(0, 0, 100, 16),
       name: 'Sidebar',
@@ -889,10 +799,10 @@ describe('JSX icon names', () => {
     const w = frame('w', { ...box(0, 0, 100, 16), shapes: ['copy'] });
     const objects = page(w, [
       copy,
-      ...ic('s1', 0, 'Sidebar', 'copy'),
-      ...ic('s2', 20, 'Sidebar', 'copy'),
-      ...ic('r1', 40, 'React', 'copy', 3),
-      ...ic('r2', 60, 'React', 'copy', 3),
+      ...icon('s1', 'copy', 0, { name: 'Sidebar' }),
+      ...icon('s2', 'copy', 20, { name: 'Sidebar' }),
+      ...icon('r1', 'copy', 40, { name: 'React', k: 3 }),
+      ...icon('r2', 'copy', 60, { name: 'React', k: 3 }),
     ]);
     const r = await code(objects, 'w', {
       format: 'jsx',

@@ -397,7 +397,7 @@ export function referenceComponents(
     // per site, per copy
     const styles = new Map<HElement, Map<HElement, Decls>>();
     const texts = new Map<HElement, Map<HElement, string>>();
-    const hidden = new Map<HElement, Set<HElement>>();
+    const hidden = new Map<HElement, Map<HElement, string>>();
     const slots = new Map<HElement, Map<HElement, HElement>>();
     const order: HElement[] = []; // sites in document order (first seen)
     const at = <V>(m: Map<HElement, Map<HElement, V>>, site: HElement) => {
@@ -413,13 +413,7 @@ export function referenceComponents(
         if (r.kind === 'style') at(styles, r.site).set(inst, r.decls);
         else if (r.kind === 'text') at(texts, r.site).set(inst, r.raw);
         else if (r.kind === 'slot') at(slots, r.site).set(inst, r.el);
-        else if (r.kind === 'hidden') {
-          if (!hidden.has(r.site)) {
-            hidden.set(r.site, new Set());
-            if (!order.includes(r.site)) order.push(r.site);
-          }
-          hidden.get(r.site)!.add(inst);
-        }
+        else if (r.kind === 'hidden') at(hidden, r.site).set(inst, 'false');
       }
 
     // declarations every copy shares stay on the definition
@@ -500,11 +494,7 @@ export function referenceComponents(
         }
       }
       const hv = hidden.get(site);
-      if (hv) {
-        const value = new Map<HElement, string>();
-        for (const inst of hv) value.set(inst, 'false');
-        sites.push({ site, kind: 'show', prop: propName(site, 'show'), value });
-      }
+      if (hv) sites.push({ site, kind: 'show', prop: propName(site, 'show'), value: hv });
       const ex = extras.get(site);
       if (ex && site !== tpl) {
         // when every copy sets the same properties, the most common values
@@ -588,7 +578,6 @@ export function referenceComponents(
     // the references, in place of the copies (the template copy too)
     const ids: string[] = [];
     for (const inst of S) {
-      if (inst === tpl && main) continue; // the main is drawn by the definition itself… below
       const attrs: [string, string][] = [];
       const id = inst.attrs.get('data-id');
       if (id) attrs.push(['data-id', id]);
@@ -611,32 +600,12 @@ export function referenceComponents(
       }
       const ref = el(inst.name, attrs, kids);
       replace(nodes, inst, ref);
-      if (id) ids.push(id);
+      if (id) {
+        if (inst === main) ids.unshift(id);
+        else ids.push(id);
+      }
       for (const r of matched.get(inst)!) if (r.kind === 'alias') result.aliases.set(r.from, r.to);
     }
-    // the main drawn on the page is a reference too
-    if (main) {
-      const attrs: [string, string][] = [];
-      const id = main.attrs.get('data-id');
-      if (id) attrs.push(['data-id', id]);
-      const layer = main.attrs.get('data-name');
-      if (layer) attrs.push(['data-name', layer]);
-      attrs.push(['data-use', name]);
-      if (variant) attrs.push(['data-variant', variant]);
-      const own = extras.get(tpl)?.get(main) ?? [];
-      if (own.length) attrs.push(['style', formatStyle(own)]);
-      for (const k of rootAttrs) {
-        const v = main.attrs.get(k);
-        if (v !== undefined) attrs.push([k, v]);
-      }
-      for (const s of sites) {
-        const v = s.value.get(main);
-        if (typeof v === 'string') attrs.push([`data-p-${kebab(s.prop)}`, v]);
-      }
-      replace(nodes, main, el(main.name, attrs));
-      if (id) ids.unshift(id);
-    }
-
     // the definition: the template copy with the shared declarations and the prop marks
     for (const [site, decls] of common) {
       if (decls.length) site.attrs.set('style', formatStyle(decls));
@@ -723,22 +692,21 @@ export function expandComponentRefs(html: string): string {
     const slots = new Map<string, HNode[]>();
     for (const c of ref.children)
       if (c.type === 'element' && c.name === 'template' && c.attrs.has('data-p'))
-        slots.set(kebab(c.attrs.get('data-p')!), c.children);
+        slots.set(c.attrs.get('data-p')!, c.children);
     const walk = (e: HElement): HNode[] => {
       const show = e.attrs.get('data-show');
-      if (show && props.get(kebab(show)) === 'false') return [];
+      if (show && props.get(show) === 'false') return [];
       const slot = e.attrs.get('data-slot');
-      if (slot && slots.has(kebab(slot)))
-        return slots.get(kebab(slot))!.map((c) => clone(c, e.parent));
+      if (slot && slots.has(slot)) return slots.get(slot)!.map((c) => clone(c, e.parent));
       const text = e.attrs.get('data-text');
-      if (text && props.has(kebab(text)))
-        e.children = [{ type: 'text', raw: escapeHtml(props.get(kebab(text))!) }];
+      if (text && props.has(text))
+        e.children = [{ type: 'text', raw: escapeHtml(props.get(text)!) }];
       const sp = e.attrs.get('data-style-prop');
-      if (sp && props.has(kebab(sp))) {
+      if (sp && props.has(sp)) {
         const own = e.attrs.get('style');
         e.attrs.set(
           'style',
-          own ? `${own.replace(/;?\s*$/, ';')} ${props.get(kebab(sp))}` : props.get(kebab(sp))!,
+          own ? `${own.replace(/;?\s*$/, ';')} ${props.get(sp)}` : props.get(sp)!,
         );
       }
       for (const m of MARKS) e.attrs.delete(m);

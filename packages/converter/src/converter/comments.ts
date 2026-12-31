@@ -140,18 +140,11 @@ export interface CommentTransport {
   getComments(threadId: string): Promise<Comment[]>;
 }
 
-export class CommentsTimeoutError extends Error {
-  constructor(what: string, ms: number) {
-    super(`${what} timed out after ${ms}ms`);
-    this.name = 'CommentsTimeoutError';
-  }
-}
-
-/** Reject with `CommentsTimeoutError` when `promise` takes longer than `ms`. */
+/** Reject with an error/** Reject with `CommentsTimeoutError` when `promise` takes longer than `ms`. */
 export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new CommentsTimeoutError(what, ms)), ms);
+    timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms}ms`)), ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
@@ -170,10 +163,10 @@ export async function fetchPageThreads(
 }
 
 /** Threads whose replies must be fetched (`get-comments`) to show the whole conversation. */
-export function threadsNeedingReplies<T extends { commentCount?: number; countComments?: number }>(
-  threads: readonly T[],
-): T[] {
-  return threads.filter((t) => (t.countComments ?? t.commentCount ?? 1) > 1);
+export function threadsNeedingReplies(
+  threads: readonly DesignCommentThread[],
+): DesignCommentThread[] {
+  return threads.filter((t) => t.commentCount > 1);
 }
 
 /**
@@ -440,17 +433,15 @@ function ancestry(objects: Record<string, Shape>, shape: Shape, rootId: string):
   return chain;
 }
 
-function anchorFor(
-  objects: Record<string, Shape>,
-  rootId: string,
-  point: GeomPoint,
-): CommentAnchor {
+/** What a pin at `point` on `page` is about (the anchor `get_comments` reports for it). */
+export function anchorCommentAt(page: Page, point: GeomPoint): CommentAnchor {
+  const { objects } = page;
   const shape = findAnchorShape(objects, point);
   if (!shape) {
     const nearBoards = findNearBoards(objects, point);
     return nearBoards.length > 0 ? { kind: 'canvas', nearBoards } : { kind: 'canvas' };
   }
-  const chain = ancestry(objects, shape, rootId);
+  const chain = ancestry(objects, shape, findRoot(objects)?.id ?? ROOT_ID);
   const anchor: CommentAnchor = {
     kind: 'shape',
     shapeId: shape.id,
@@ -463,12 +454,6 @@ function anchorFor(
   const text = subtreeText(objects, shape);
   if (text) anchor.text = text;
   return anchor;
-}
-
-/** What a pin at `point` on `page` is about (the anchor `get_comments` reports for it). */
-export function anchorCommentAt(page: Page, point: GeomPoint): CommentAnchor {
-  const root = findRoot(page.objects);
-  return anchorFor(page.objects, root?.id ?? ROOT_ID, point);
 }
 
 // ---------------------------------------------------------------------------
@@ -641,8 +626,6 @@ export function pinAt(page: Page, point: GeomPoint): Omit<CommentPin, 'onTarget'
  * failing the whole list: comments ride along with other tools' output.
  */
 export function anchorThreads(page: Page, data: PageCommentData): DesignCommentThread[] {
-  const root = findRoot(page.objects);
-  const rootId = root?.id ?? ROOT_ID;
   const out: DesignCommentThread[] = [];
   for (const thread of data.threads) {
     if (!thread || typeof thread.id !== 'string' || !isFinitePoint(thread.position)) continue;
@@ -653,7 +636,7 @@ export function anchorThreads(page: Page, data: PageCommentData): DesignCommentT
       resolved: !!thread.isResolved,
       position: { x: Math.round(thread.position.x), y: Math.round(thread.position.y) },
       createdAt: typeof thread.createdAt === 'string' ? thread.createdAt : '',
-      anchor: anchorFor(page.objects, rootId, thread.position),
+      anchor: anchorCommentAt(page, thread.position),
       commentCount: Math.max(1, thread.countComments ?? 1, replies?.length ?? 0),
       comments:
         replies && replies.length > 0

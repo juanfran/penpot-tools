@@ -45,17 +45,9 @@ import { unkebab } from './utils/case';
 export type { CodeLibrary, ComponentUse } from './code-export';
 export { joinPath, slug } from './code-export';
 export type { ComponentDef } from './component-refs';
-export { expandComponentRefs } from './component-refs';
 
-// Note on what this module deliberately does NOT do: structural cleanup
-// (collapsing `<frame><text>…</text></frame>` into `<frame>…</frame>`,
-// dropping single-child wrappers, etc.). Regex-based HTML manipulation is
-// brittle in the presence of injected attributes (`data-name`,
-// `data-penpot-locked`), and a partial transformation is worse than none —
-// callers can't tell whether the output has been simplified. The MCP's
-// `## Notes` section asks the agent to do that cleanup with full context;
-// modern LLMs do it well and decide per-case whether merging styles is
-// safe.
+// Single-child wrappers are kept on purpose: the MCP's cleanup notes ask the
+// agent to flatten them, case by case.
 
 /** Curated whitelist of semantic HTML tags the converter can emit as overrides. */
 export const SEMANTIC_TAGS = [
@@ -227,7 +219,7 @@ function withTagOverrides(
  * the HTML back with inline styles. The icon definitions (HTML sprite / JSX
  * components) are returned apart: they are placed before the code.
  */
-export function exportPasses(
+function exportPasses(
   html: string,
   allObjects: Record<string, Shape>,
   options: Pick<ShapeCodeOptions, 'format' | 'library' | 'components'> & {
@@ -236,7 +228,6 @@ export function exportPasses(
 ): {
   html: string;
   iconDefs: string;
-  iconCount: number;
   typographyClasses: Map<string, string>;
   components: ComponentUse[];
   componentDefs: ComponentDef[];
@@ -255,7 +246,6 @@ export function exportPasses(
     return {
       html: settled.html,
       iconDefs: '',
-      iconCount: 0,
       typographyClasses: new Map(),
       components: [],
       componentDefs: [],
@@ -267,7 +257,6 @@ export function exportPasses(
   }
   const { typographyClasses, components } = applyExportPasses(nodes, allObjects, {
     library: options.library,
-    format: options.format,
     styling: options.styling,
   });
   const names = components.flatMap((c) => [c.name, c.name.split('/').pop()!]);
@@ -286,7 +275,6 @@ export function exportPasses(
   return {
     html: settled.html,
     iconDefs: icons.defs,
-    iconCount: icons.count,
     typographyClasses,
     components: indexDefs(components, refs.defs, allObjects),
     componentDefs: refs.defs,
@@ -372,13 +360,6 @@ const CSS_PREAMBLE =
 const VAR_RE = /var\(--((?:[\w-]|\\.)+),\s*((?:[^()]|\([^()]*\))*)\)/g;
 const BARE_VAR_RE = /var\(--((?:[\w-]|\\.)+)\)/g;
 
-const unescapeAttr = (v: string) =>
-  v
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&')
-    .trim();
-
 /** A colour as [r, g, b, a] (hex 3/4/6/8, rgb(), rgba()), else undefined. */
 function rgbaOf(v: string): number[] | undefined {
   const x = v.trim().toLowerCase();
@@ -401,8 +382,8 @@ function rgbaOf(v: string): number[] | undefined {
 }
 
 /** The stored value `fallback` (as the code writes it) is what the token resolves to. */
-export function sameTokenValue(fallback: string, resolved: unknown): boolean {
-  const fb = unescapeAttr(fallback);
+function sameTokenValue(fallback: string, resolved: unknown): boolean {
+  const fb = decodeEntities(fallback).trim();
   if (typeof resolved === 'number') {
     const m = /^(-?[\d.]+)(px)?$/.exec(fb);
     return !!m && Math.abs(Number(m[1]) - resolved) < 1e-3;
@@ -460,7 +441,8 @@ export function settleVars(
     canonical.get(name) === fb.trim() ? whole : fb.trim(),
   );
   const vars = new Map<string, string>();
-  for (const [name, value] of canonical) if (value !== null) vars.set(name, unescapeAttr(value));
+  for (const [name, value] of canonical)
+    if (value !== null) vars.set(name, decodeEntities(value).trim());
   for (const m of out.matchAll(BARE_VAR_RE)) {
     const v = known.get(m[1]!);
     if (!vars.has(m[1]!) && (typeof v === 'string' || typeof v === 'number'))
@@ -474,11 +456,11 @@ export function settleVars(
  * code names without a value anywhere (a colour token the page holds no
  * value for) is listed as a comment.
  */
-export function rootVarsCss(
+function rootVarsCss(
   text: string,
-  vars: Map<string, string> = new Map(),
-  mixed: Set<string> = new Set(),
-  theme: ReadonlySet<string> = new Set(),
+  vars: Map<string, string>,
+  mixed: Set<string>,
+  theme: ReadonlySet<string>,
 ): string {
   const lines: string[] = [];
   const themeLines: string[] = [];
@@ -513,17 +495,7 @@ async function finishCode(
   html: string,
   allObjects: Record<string, Shape>,
   options: ShapeCodeOptions,
-): Promise<{
-  code: string;
-  formatted: boolean;
-  css: string;
-  classByShapeId: Record<string, string>;
-  designCss: string;
-  components: ComponentUse[];
-  componentDefs: ComponentDef[];
-  iconDefs: number;
-  sizeByShapeId: Record<string, number>;
-}> {
+): Promise<Omit<ShapeCodeResult, 'fonts'>> {
   const classAttr = options.format === 'jsx' ? 'className' : 'class';
   const names = new Map<string, string>();
   for (const [id, s] of Object.entries(allObjects)) {
@@ -588,11 +560,9 @@ async function finishCode(
     classByShapeId,
     components: passed.components,
     componentDefs: passed.componentDefs,
-    iconDefs: passed.iconCount,
+    iconDefs: passed.iconSizes.size,
     sizeByShapeId,
   };
-  // over the caller's budget even unformatted: formatting (most of the
-  // build's time on a large page) only makes it longer
   // the `:root` vars the code and its CSS use, then the typography classes
   const designBlock = (code: string, cssOut: string) => {
     const typo = typographyCss(passed.typographyClasses);
@@ -600,6 +570,8 @@ async function finishCode(
       .filter(Boolean)
       .join('\n');
   };
+  // over the caller's budget even unformatted: formatting (most of the
+  // build's time on a large page) only makes it longer
   if (options.formatWithin !== undefined && stripped.length + css.length > options.formatWithin) {
     const cssOut = css ? `${CSS_PREAMBLE}\n${css}` : '';
     const designCss = designBlock(stripped, cssOut);
@@ -639,7 +611,6 @@ export function resolveTagOverrides(
   objects: Record<string, Shape>,
 ): Map<string, string> {
   const out = new Map<string, string>();
-  if (rules.length === 0) return out;
   const enabled = rules.filter((r) => r.enabled);
   if (enabled.length === 0) return out;
 
@@ -954,11 +925,6 @@ function themeUtility(prop: string, value: string, theme: TailwindTheme): string
 }
 
 /**
- * Map a single CSS declaration to a Tailwind utility. Falls back to the
- * v4 arbitrary-property form `[prop:value]` for anything not handled
- * explicitly — keeps the output visually identical even for niche props.
- */
-/**
  * Utilities whose arbitrary value Tailwind types by its look (`text-[14px]`
  * is a size, `text-[#000]` a colour): a `var()` has no look, so these take
  * the arbitrary-property form (`[font-size:var(--x,14px)]`).
@@ -977,6 +943,11 @@ const VAR_AMBIGUOUS = new Set([
   'fill',
 ]);
 
+/**
+ * Map a single CSS declaration to a Tailwind utility. Falls back to the
+ * v4 arbitrary-property form `[prop:value]` for anything not handled
+ * explicitly — keeps the output visually identical even for niche props.
+ */
 export function declToTailwind(prop: string, value: string): string | null {
   const v = value;
   if (v.includes('var(') && VAR_AMBIGUOUS.has(prop)) return arb(prop, v);
@@ -1080,18 +1051,6 @@ export function declToTailwind(prop: string, value: string): string | null {
       if (v === '0') return 'shrink-0';
       if (v === '1') return 'shrink';
       return arb(prop, v);
-    case 'grid-template-columns':
-      return arb(prop, v);
-    case 'grid-template-rows':
-      return arb(prop, v);
-    case 'grid-row-start':
-      return `[grid-row-start:${tw(v)}]`;
-    case 'grid-row-end':
-      return `[grid-row-end:${tw(v)}]`;
-    case 'grid-column-start':
-      return `[grid-column-start:${tw(v)}]`;
-    case 'grid-column-end':
-      return `[grid-column-end:${tw(v)}]`;
     case 'background':
     case 'background-color':
       return `bg-[${tw(v)}]`;
@@ -1109,8 +1068,6 @@ export function declToTailwind(prop: string, value: string): string | null {
       return `bg-[length:${tw(v)}]`;
     case 'color':
       return `text-[${tw(v)}]`;
-    case 'border':
-      return arb(prop, v);
     case 'border-radius':
       if (v === '50%') return 'rounded-full';
       if (v === '0' || v === '0px') return 'rounded-none';
@@ -1159,20 +1116,12 @@ export function declToTailwind(prop: string, value: string): string | null {
       if (v === 'capitalize') return 'capitalize';
       if (v === 'none') return 'normal-case';
       return arb(prop, v);
-    case 'text-decoration':
-      return arb(prop, v);
     case 'white-space':
       if (v === 'nowrap') return 'whitespace-nowrap';
       if (v === 'pre') return 'whitespace-pre';
       if (v === 'pre-line') return 'whitespace-pre-line';
       if (v === 'pre-wrap') return 'whitespace-pre-wrap';
       if (v === 'normal') return 'whitespace-normal';
-      return arb(prop, v);
-    case 'transform':
-      return arb(prop, v);
-    case 'filter':
-      return arb(prop, v);
-    case 'backdrop-filter':
       return arb(prop, v);
     case 'mix-blend-mode':
       if (v === 'multiply') return 'mix-blend-multiply';
