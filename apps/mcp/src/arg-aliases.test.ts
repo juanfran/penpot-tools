@@ -66,6 +66,28 @@ describe('obvious names for an argument', () => {
   });
 });
 
+describe('short ids, the ones the answers print', () => {
+  it('within, childOf and a string selector take them, in find, edit and get_html', async () => {
+    const s = await scene();
+    const short = (id: string) => id.slice(-8);
+    for (const selector of [
+      { name: 'Inner', within: short(s.card) },
+      { childOf: short(s.card) },
+      short(s.inner),
+      { any: [short(s.inner)] },
+    ]) {
+      const find = await s.call('find', { selector });
+      expect(find.text).toContain(`${s.inner} frame Card / Inner`);
+      const edit = await s.call('edit', { dryRun: true, ops: [{ op: 'hide', selector }] });
+      expect(edit.ok, edit.text).toBe(true);
+      expect(edit.text).toContain(`op #0 hide: ${s.inner}`);
+      const html = await s.call('get_html', { selector, editable: true });
+      expect(html.ok, html.text).toBe(true);
+      expect(html.text).toContain(`data-id="${s.inner}"`);
+    }
+  });
+});
+
 describe('refusals that say where it goes', () => {
   it('an op of another tool names that tool', async () => {
     const s = await scene();

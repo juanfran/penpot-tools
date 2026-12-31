@@ -19,7 +19,8 @@ const ALIASES: Record<string, string> = {
 
 const isRec = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v);
 
-const LAYER_REF = /^(\$\d+(\.\d+)?|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+/** `$N`, a whole id or a short one (`short-ids.ts`, expanded after this). */
+const LAYER_REF = /^(\$\d+(\.\d+)?|[0-9a-f]{8}((-[0-9a-f]{4}){3}-[0-9a-f]{12})?)$/;
 
 /** A selector given as a string is a layer name (an id or `$N`: that layer), at any depth. */
 function toSelector(v: unknown): unknown {
