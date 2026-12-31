@@ -655,6 +655,8 @@ const MARKS = ['data-text', 'data-show', 'data-style-prop', 'data-slot'];
  * The code with every reference replaced by its definition, filled with the
  * reference's props (and the definitions removed): the inline code, drawn
  * the same. For checks and for tools that want plain HTML.
+ *
+ * @public only the tests call it (knip does not read them)
  */
 export function expandComponentRefs(html: string): string {
   const nodes = parseFragment(html);
