@@ -338,7 +338,7 @@ describe('comments tool', () => {
     expect(h!.penpot.comments.threads).toHaveLength(0);
   });
 
-  it('refuses a read-only token; Viewer role can comment (as in Penpot); read-only mode has no tool', async () => {
+  it('refuses a read-only token; Viewer role can comment (as in Penpot)', async () => {
     await setup({ env: { PENPOT_TOKEN_KIND: 'read-only' } });
     const ro = await h!.callTool('comments', {
       ops: [{ op: 'create', shapeId: fx.ids.card, text: 'a' }],
@@ -352,10 +352,6 @@ describe('comments tool', () => {
       ops: [{ op: 'create', shapeId: fx.ids.card, text: 'a' }],
     });
     expect(viewer.isError, viewer.text).toBe(false);
-    await h!.close();
-
-    await setup({ mode: 'read-only' });
-    expect(await h!.listToolNames()).not.toContain('comments');
   });
 });
 

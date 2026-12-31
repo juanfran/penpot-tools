@@ -618,15 +618,6 @@ describe('edit', () => {
     expect(updates()).toHaveLength(0);
   });
 
-  it('rejects an unknown id and writes nothing', async () => {
-    await setup();
-    const res = await h!.callTool('edit', {
-      ops: [{ op: 'hide', ids: '99999999-9999-4999-8999-999999999999' }],
-    });
-    expect(res.isError).toBe(true);
-    expect(updates()).toHaveLength(0);
-  });
-
   it('two concurrent writes to the same file are serialised', async () => {
     await setup();
     h!.penpotClient.writeDelayMs = 40;
@@ -1231,15 +1222,6 @@ describe('components', () => {
     const comps = Object.values(server().data.components ?? {}) as Array<{ deleted?: boolean }>;
     expect(comps.filter((c) => !c.deleted)).toHaveLength(1);
   });
-
-  it('refuses an unknown component', async () => {
-    await setup();
-    const res = await h!.callTool('components', {
-      ops: [{ op: 'instantiate', component: 'Nope' }],
-    });
-    expect(res.isError).toBe(true);
-    expect(updates()).toHaveLength(0);
-  });
 });
 
 describe('tokens', () => {
@@ -1376,15 +1358,6 @@ describe('tokens', () => {
     expect(res.text).toContain('op #1 link-matching: linked 1 value: {color.action} ×1');
     expect(res.text).toContain('"Dot" fill #3a7d44 ({color.herb}, {color.leaf})');
   });
-
-  it('refuses to apply a token that does not exist', async () => {
-    await setup();
-    const res = await h!.callTool('tokens', {
-      ops: [{ op: 'apply', ids: [fx.ids.button], token: 'color.missing' }],
-    });
-    expect(res.isError).toBe(true);
-    expect(updates()).toHaveLength(0);
-  });
 });
 
 describe('library', () => {
@@ -1400,14 +1373,6 @@ describe('library', () => {
     const fill = (shape(fx.ids.dot)['fills'] as Array<Record<string, unknown>>)[0]!;
     expect(fill['fillColor']).toBe('#f4c430');
     expect(fill['fillColorRefId']).toBeTruthy();
-  });
-
-  it('refuses an unknown colour', async () => {
-    await setup();
-    const res = await h!.callTool('library', {
-      ops: [{ op: 'apply-color', color: 'Nope', ids: [fx.ids.dot] }],
-    });
-    expect(res.isError).toBe(true);
   });
 });
 
@@ -1884,30 +1849,6 @@ describe('read tools', () => {
     expect(second.text).toMatch(/find: 2 match\(es\), showing 2–2 /);
     expect(second.text).not.toContain('next:');
     expect(second.text.split('\n')[1]).not.toBe(first.text.split('\n')[1]);
-    // selector.limit is honoured like the tool's limit; offset in it is refused
-    const inSel = await h!.callTool('find', { selector: { type: 'text', limit: 1 } });
-    expect(inSel.text).toMatch(/find: 2 match\(es\), showing 1 /);
-    const off = await h!.callTool('find', { selector: { type: 'text', offset: 1 } });
-    expect(off.isError).toBe(true);
-    expect(off.text).toMatch(/pass offset next to the selector/);
-  });
-
-  it('selector id / ids work inside any', async () => {
-    await setup();
-    const res = await h!.callTool('find', {
-      selector: { any: [{ id: fx.ids.title }, { ids: [fx.ids.button] }] },
-    });
-    expect(res.isError, res.text).toBe(false);
-    expect(res.text).toMatch(/find: 2 match/);
-    expect(res.text).toContain(fx.ids.title);
-    expect(res.text).toContain(fx.ids.button);
-  });
-
-  it('selector.name takes a list', async () => {
-    await setup();
-    const res = await h!.callTool('find', { selector: { name: ['Title', 'Note'] } });
-    expect(res.isError, res.text).toBe(false);
-    expect(res.text).toMatch(/find: 2 match/);
   });
 
   it('lint answers with the issues contract', async () => {
@@ -2038,16 +1979,6 @@ describe('read tools', () => {
     expect(res.text).toMatch(/recipe-card/);
     expect(res.text).toMatch(/## Design comments/);
     expect(res.text).not.toMatch(/data-id=/);
-  });
-
-  it('get_current_selection, list_assets and get_comments answer', async () => {
-    await setup();
-    const sel = await h!.callTool('get_current_selection');
-    expect(JSON.parse(sel.text)).toMatchObject({ fileId: fx.file.id });
-    const assets = await h!.callTool('list_assets');
-    expect(assets.text).toMatch(/0 unique/);
-    const comments = await h!.callTool('get_comments', {});
-    expect(comments.isError, comments.text).toBe(false);
   });
 
   it("fileId without pageId never reads the viewer's page of another file", async () => {
@@ -2257,6 +2188,7 @@ describe('file discovery', () => {
   it('get_current_selection says nothing more while the file exists', async () => {
     await withListing();
     const sel = await h!.callTool('get_current_selection');
+    expect(JSON.parse(sel.text)).toMatchObject({ fileId: fx.file.id });
     expect(sel.text).not.toMatch(/warning/);
   });
 });

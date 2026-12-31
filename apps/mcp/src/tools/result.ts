@@ -21,7 +21,7 @@ import { seeLine } from '../resources.ts';
 import { shortIdsEnabled } from '../runtime.ts';
 import { fileNotFound } from '../session.ts';
 import { expandShortIds, hasShortIds, shortenIds } from '../short-ids.ts';
-import { connectedAs, explainPenpotError, noteTokenAnswer } from '../state.ts';
+import { connectedAs, explainPenpotError } from '../state.ts';
 import { fileOfIds, namingPages, resolvePageNames } from './target.ts';
 
 export interface ToolResult {
@@ -137,7 +137,6 @@ export function isGuarded(fn: unknown): boolean {
 export function guard<A>(
   tool: string,
   handler: (args: A) => Promise<ToolResult>,
-  opts: { token?: () => string | undefined } = {},
 ): (args: A) => Promise<ToolResult> {
   const guarded = (args: A) =>
     withCallNotices(async () => {
@@ -157,8 +156,6 @@ export function guard<A>(
         result = await handler(args);
       } catch (err) {
         if (err instanceof PenpotApiError) {
-          const token = opts.token?.();
-          if (token) noteTokenAnswer(token, err.status, err.body);
           // the session's file, when Penpot says that file is not there
           if (err.status === 404) fileNotFound(err.fileId);
         }

@@ -6,8 +6,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
-import { makeFile, objectsOf, rect, seed } from '@penpot-tools/penpot-edit/testing';
-import { withTokens } from '@penpot-tools/penpot-edit/testing';
+import { DARK, LIGHT, objectsOf, OWN, tokenSourceKit } from '@penpot-tools/penpot-edit/testing';
 import { createTestServer, type TestServer } from '../../testing/test-server.ts';
 
 let h: TestServer | undefined;
@@ -16,37 +15,8 @@ afterEach(async () => {
   h = undefined;
 });
 
-const LIGHT = '#ffffff';
-const DARK = '#111111';
-const OWN = '#7b2222';
-
-/**
- * A library with themes Mode/Light and Mode/Dark (Light active), and a
- * consumer linked to it with its own `bg` token (#7b2222) applied to a
- * rectangle's fill.
- */
-function kit() {
-  const lib = makeFile();
-  lib.name = 'Brand DS';
-  const libIds = withTokens(
-    lib,
-    { light: { bg: ['color', LIGHT] }, dark: { bg: ['color', DARK] } },
-    {
-      themes: { 'Mode/Light': ['light'], 'Mode/Dark': ['dark'] },
-      activeThemes: ['Mode/Light'],
-    },
-  );
-  const file = makeFile();
-  file.name = 'App';
-  const ownIds = withTokens(file, { local: { bg: ['color', OWN] } }, { activeSets: ['local'] });
-  const r = rect({ name: 'Card', fills: [{ fillColor: OWN, fillOpacity: 1 }] });
-  (r as unknown as Record<string, unknown>)['appliedTokens'] = { fill: 'bg' };
-  seed(file, file.pageId, [r]);
-  return { lib, file, libIds, ownIds, rectId: r.id };
-}
-
-/** `kit()` with the consumer already using the library as its source (stored as Penpot stores it). */
-function usingLibrary(k: ReturnType<typeof kit>): void {
+/** `tokenSourceKit()` with the consumer already using the library as its source (stored as Penpot stores it). */
+function usingLibrary(k: ReturnType<typeof tokenSourceKit>): void {
   const data = k.file.data as unknown as Record<string, unknown>;
   data['ownTokensStatus'] = structuredClone(data['tokensStatus']);
   data['tokensSource'] = k.lib.id;
@@ -58,7 +28,7 @@ function usingLibrary(k: ReturnType<typeof kit>): void {
   card['fills'] = [{ fillColor: LIGHT, fillOpacity: 1 }];
 }
 
-async function setup(k: ReturnType<typeof kit>): Promise<TestServer> {
+async function setup(k: ReturnType<typeof tokenSourceKit>): Promise<TestServer> {
   h = await createTestServer({ files: [k.file, k.lib] });
   h.penpotClient.link(k.file.id, k.lib.id);
   return h;
@@ -69,7 +39,7 @@ const fillOf = (f: ReplicaFile, pageId: Uuid, id: string) =>
 
 describe('reading a file whose tokens source is a linked library', () => {
   it('get_page_tokens lists the library tokens with the file active themes, and names the source', async () => {
-    const k = kit();
+    const k = tokenSourceKit();
     usingLibrary(k);
     await setup(k);
     const res = await h!.callTool('get_page_tokens', { fileId: k.file.id });
@@ -81,7 +51,7 @@ describe('reading a file whose tokens source is a linked library', () => {
   });
 
   it('get_page_tokens says when the source library is no longer linked', async () => {
-    const k = kit();
+    const k = tokenSourceKit();
     usingLibrary(k);
     h = await createTestServer({ files: [k.file, k.lib] });
     const res = await h.callTool('get_page_tokens', { fileId: k.file.id });
@@ -90,7 +60,7 @@ describe('reading a file whose tokens source is a linked library', () => {
   });
 
   it('get_html resolves var(--bg) through the source library', async () => {
-    const k = kit();
+    const k = tokenSourceKit();
     usingLibrary(k);
     await setup(k);
     const res = await h!.callTool('get_html', { fileId: k.file.id, shapeId: k.rectId });
@@ -100,12 +70,12 @@ describe('reading a file whose tokens source is a linked library', () => {
 });
 
 const writeIdOf = (text: string) => /writeId ([0-9a-f-]{36})/.exec(text)?.[1];
-const serverData = (k: ReturnType<typeof kit>) =>
+const serverData = (k: ReturnType<typeof tokenSourceKit>) =>
   h!.penpotClient.server(k.file.id).data as unknown as Record<string, unknown>;
 
 describe('tokens set-source', () => {
   it('switches to the library: its status, the own one kept aside, every layer re-resolved', async () => {
-    const k = kit();
+    const k = tokenSourceKit();
     await setup(k);
     const dry = await h!.callTool('tokens', {
       fileId: k.file.id,
@@ -169,7 +139,7 @@ describe('tokens set-source', () => {
   });
 
   it('back to the own tokens, and the undo of that brings the library back', async () => {
-    const k = kit();
+    const k = tokenSourceKit();
     usingLibrary(k);
     await setup(k);
     const res = await h!.callTool('tokens', {
@@ -186,7 +156,7 @@ describe('tokens set-source', () => {
   });
 
   it('refuses a library that is not linked', async () => {
-    const k = kit();
+    const k = tokenSourceKit();
     h = await createTestServer({ files: [k.file, k.lib] });
     const res = await h.callTool('tokens', {
       fileId: k.file.id,
@@ -197,7 +167,7 @@ describe('tokens set-source', () => {
   });
 
   it('is refused when someone else switched the active themes since the read', async () => {
-    const k = kit();
+    const k = tokenSourceKit();
     await setup(k);
     await h!.callTool('get_page_tokens', { fileId: k.file.id });
     h!.penpotClient.externalEdit(
@@ -214,7 +184,7 @@ describe('tokens set-source', () => {
   });
 
   it('library unlink of the tokens source makes the file use its own tokens first', async () => {
-    const k = kit();
+    const k = tokenSourceKit();
     usingLibrary(k);
     await setup(k);
     const res = await h!.callTool('library', {
@@ -242,7 +212,7 @@ describe('tokens set-source', () => {
   });
 
   it('lint and the export read the library tokens', async () => {
-    const k = kit();
+    const k = tokenSourceKit();
     usingLibrary(k);
     await setup(k);
     const css = await h!.callTool('get_page_tokens', { fileId: k.file.id, format: 'css' });
@@ -260,7 +230,7 @@ describe('tokens set-source', () => {
 
 describe('a library linked only through another library', () => {
   it('set-source says how to link it; library link links it directly; then set-source works', async () => {
-    const k = kit();
+    const k = tokenSourceKit();
     h = await createTestServer({ files: [k.file, k.lib] });
     h.penpotClient.shared.add(k.lib.id);
     h.penpotClient.indirectLinks.set(k.file.id, new Set([k.lib.id]));
