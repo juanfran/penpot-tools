@@ -28,7 +28,6 @@ import {
   applyPurgeComponent,
   applyRestoreComponent,
   applySetCommentThreadPosition,
-  applySetDefaultGrid,
   applySetPluginData,
 } from './library.ts';
 import {
@@ -71,8 +70,6 @@ export const EXTRA_CHANGE_TYPES = [
   'rename-token-set-group',
 ] as const;
 
-type AnyChange = { type: string } & Record<string, unknown>;
-
 /**
  * Apply `changes` to `file` in order, mutating it. Throws
  * `UnsupportedChangeError` for a change type we cannot reproduce (the
@@ -83,82 +80,81 @@ export function applyChanges(file: ReplicaFile, changes: readonly Change[]): App
   const ctx = new ApplyContext();
   changes.forEach((change, i) => {
     ctx.index = i;
-    applyOne(file, change as unknown as AnyChange, ctx);
+    applyOne(file, change, ctx);
   });
   return ctx.report;
 }
 
-function applyOne(file: ReplicaFile, c: AnyChange, ctx: ApplyContext): void {
-  const ch = c as never;
+function applyOne(file: ReplicaFile, c: Change, ctx: ApplyContext): void {
   switch (c.type) {
     case 'add-obj':
-      return applyAddObj(file, ch, ctx);
+      return applyAddObj(file, c, ctx);
     case 'mod-obj':
-      return applyModObj(file, ch, ctx);
+      return applyModObj(file, c, ctx);
     case 'del-obj':
-      return applyDelObj(file, ch, ctx);
+      return applyDelObj(file, c, ctx);
     case 'mov-objects':
-      return applyMovObjects(file, ch, ctx);
+      return applyMovObjects(file, c, ctx);
     case 'reorder-children':
-      return applyReorderChildren(file, ch, ctx);
+      return applyReorderChildren(file, c, ctx);
     case 'reg-objects':
-      return applyRegObjects(file, ch, ctx);
+      return applyRegObjects(file, c, ctx);
     case 'fix-obj':
-      return applyFixObj(file, ch, ctx);
+      return applyFixObj(file, c, ctx);
     case 'add-page':
-      return applyAddPage(file, ch, ctx);
+      return applyAddPage(file, c, ctx);
     case 'mod-page':
-      return applyModPage(file, ch, ctx);
+      return applyModPage(file, c);
     case 'del-page':
-      return applyDelPage(file, ch);
+      return applyDelPage(file, c);
     case 'mov-page':
-      return applyMovPage(file, ch);
+      return applyMovPage(file, c);
     case 'add-color':
-      return applyAddColor(file, ch);
+      return applyAddColor(file, c);
     case 'mod-color':
-      return applyModColor(file, ch);
+      return applyModColor(file, c);
     case 'del-color':
-      return applyDelEntry(file, 'colors', c['id'] as never);
+      return applyDelEntry(file, 'colors', c.id);
     case 'add-typography':
-      return applyAddTypography(file, ch);
+      return applyAddTypography(file, c);
     case 'mod-typography':
-      return applyModTypography(file, ch);
+      return applyModTypography(file, c);
     case 'del-typography':
-      return applyDelEntry(file, 'typographies', c['id'] as never);
+      return applyDelEntry(file, 'typographies', c.id);
     case 'add-media':
-      return applyAddMedia(file, ch);
+      return applyAddMedia(file, c);
     case 'mod-media':
-      return applyModMedia(file, ch);
+      return applyModMedia(file, c);
     case 'del-media':
-      return applyDelEntry(file, 'media', c['id'] as never);
+      return applyDelEntry(file, 'media', c.id);
     case 'add-component':
-      return applyAddComponent(file, ch);
+      return applyAddComponent(file, c);
     case 'mod-component':
-      return applyModComponent(file, ch);
+      return applyModComponent(file, c);
     case 'del-component':
-      return applyDelComponent(file, ch);
+      return applyDelComponent(file, c);
     case 'restore-component':
-      return applyRestoreComponent(file, ch);
+      return applyRestoreComponent(file, c);
     case 'purge-component':
-      return applyPurgeComponent(file, ch);
+      return applyPurgeComponent(file, c);
     case 'set-token':
-      return applySetToken(file, ch, ctx);
+      return applySetToken(file, c, ctx);
     case 'set-token-set':
-      return applySetTokenSet(file, ch, ctx);
+      return applySetTokenSet(file, c, ctx);
     case 'set-token-theme':
-      return applySetTokenTheme(file, ch, ctx);
+      return applySetTokenTheme(file, c, ctx);
     case 'set-tokens-status':
-      return applySetTokensStatus(file, ch, ctx);
+      return applySetTokensStatus(file, c);
     case 'set-tokens-source':
-      return applySetTokensSource(file, ch);
+      return applySetTokensSource(file, c);
     case 'set-own-tokens-status':
-      return applySetOwnTokensStatus(file, ch);
+      return applySetOwnTokensStatus(file, c);
     case 'move-token-set':
-      return applyMoveTokenSet(file, ch, ctx);
+      return applyMoveTokenSet(file, c, ctx);
     case 'move-token-set-group':
-      return applyMoveTokenSetGroup(file, ch, ctx);
+      return applyMoveTokenSetGroup(file, c, ctx);
     case 'rename-token-set-group':
-      return applyRenameTokenSetGroup(file, ch, ctx);
+      return applyRenameTokenSetGroup(file, c, ctx);
     case 'set-plugin-data':
       return applySetPluginData(file, c, ctx);
     case 'set-guide':
@@ -166,10 +162,11 @@ function applyOne(file: ReplicaFile, c: AnyChange, ctx: ApplyContext): void {
     case 'set-flow':
       return applyPageMapEntry(file, c, 'flows');
     case 'set-default-grid':
-      return applySetDefaultGrid(file, c);
-    case 'set-comment-thread-position':
-      return applySetCommentThreadPosition(file, c);
-    default:
-      return ctx.unsupported(`change type '${c.type}'`);
+      return applyPageMapEntry(file, c, 'defaultGrids');
+    default: {
+      const type: string = c.type;
+      if (type === 'set-comment-thread-position') return applySetCommentThreadPosition(file, c);
+      return ctx.unsupported(`change type '${type}'`);
+    }
   }
 }

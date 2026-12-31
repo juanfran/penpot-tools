@@ -456,10 +456,7 @@ function curveCurveIntersect(c1: Bezier, c2: Bezier): [number[], number[]] {
     ];
   };
   // `sort-by` is stable
-  let pending = check(0, 1, 0, 1)
-    .map((h, i) => ({ h, i }))
-    .sort((a, b) => a.h.d - b.h.d || a.i - b.i)
-    .map((x) => x.h);
+  let pending = [...check(0, 1, 0, 1)].sort((a, b) => a.d - b.d);
   const ts1: number[] = [];
   const ts2: number[] = [];
   while (pending.length) {

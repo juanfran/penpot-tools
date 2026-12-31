@@ -11,10 +11,12 @@
  */
 import { shareFile } from './clone-file.ts';
 import type {
+  AddComponentChange,
   AddObjChange,
   Change,
   DelObjChange,
   ModObjChange,
+  MoveTokenSetChange,
   MovObjectsChange,
   ObjOperation,
   RegObjectsChange,
@@ -26,7 +28,7 @@ import type {
 import { parsePathContent } from '@penpot-tools/penpot-geom';
 import { toCamel } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
-import { pluginDataTarget, type AddComponentWire } from './apply/library.ts';
+import { pluginDataTarget } from './apply/library.ts';
 import { setMaskSelrect, updateBoolShape, updateGroupSelrect } from './apply/geometry.ts';
 import { containerObjects, movObjectsInvalidReason, type ContainerRef } from './apply/shapes.ts';
 import { closeAttrs } from './apply/touched.ts';
@@ -37,9 +39,9 @@ import {
   setsInGroup,
   setTreeLevels,
   themePath,
-  type MoveTokenSetChange,
 } from './apply/tokens.ts';
 import {
+  childIds,
   deepEqual,
   getChildrenIds,
   getParentIds,
@@ -224,10 +226,6 @@ function prepare(pre: ReplicaFile, c: Change, inexact: string[]): Finish {
 // Shapes
 // ---------------------------------------------------------------------------
 
-function childList(s: ShapeRecord | undefined): Uuid[] {
-  return (s?.['shapes'] as Uuid[] | undefined) ?? [];
-}
-
 /** add-obj changes that re-create `ids` (parent first) exactly as they were in `snap`. */
 function readdShapes(snap: Map<Uuid, ShapeRecord>, order: Uuid[], cref: ContainerRef): Change[] {
   const out: Change[] = [];
@@ -236,7 +234,7 @@ function readdShapes(snap: Map<Uuid, ShapeRecord>, order: Uuid[], cref: Containe
     if (!s) continue;
     const parentId = (s.parentId ?? s.frameId) as Uuid;
     const parent = snap.get(parentId);
-    const index = parent ? childList(parent).indexOf(id) : -1;
+    const index = parent ? childIds(parent).indexOf(id) : -1;
     out.push(
       asChange({
         type: 'add-obj',
@@ -300,7 +298,7 @@ function prepAddObj(pre: ReplicaFile, c: AddObjChange): Finish {
   // Re-adding an existing id replaces it; a later del-obj of it would also
   // remove whatever its new `shapes` list names. Snapshot all of that.
   const candidates = new Set<Uuid>([c.id, ...getChildrenIds(objects, c.id)]);
-  for (const k of childList(c.obj as ShapeRecord)) {
+  for (const k of childIds(c.obj as ShapeRecord)) {
     candidates.add(k);
     for (const d of getChildrenIds(objects, k)) candidates.add(d);
   }
@@ -320,11 +318,8 @@ function prepAddObj(pre: ReplicaFile, c: AddObjChange): Finish {
 
 /** `ids` sorted so every shape comes after its ancestors (stable otherwise). */
 function preorder(objects: Objects, ids: Uuid[]): Uuid[] {
-  const depth = (id: Uuid) => getParentIds(objects, id).length;
-  return ids
-    .map((id, i) => ({ id, i, d: depth(id) }))
-    .sort((a, b) => a.d - b.d || a.i - b.i)
-    .map((x) => x.id);
+  const depth = new Map(ids.map((id) => [id, getParentIds(objects, id).length]));
+  return [...ids].sort((a, b) => depth.get(a)! - depth.get(b)!);
 }
 
 function prepDelObj(pre: ReplicaFile, c: DelObjChange): Finish {
@@ -380,9 +375,9 @@ function prepModObj(pre: ReplicaFile, c: ModObjChange): Finish {
 
 function prepReorder(pre: ReplicaFile, c: ReorderChildrenChange): Finish {
   const cref = ref(c);
-  const before = clone(childList(containerObjects(pre, c)?.[c.parentId]));
+  const before = clone(childIds(containerObjects(pre, c)?.[c.parentId]));
   return (post) => {
-    const now = childList(containerObjects(post, c)?.[c.parentId]);
+    const now = childIds(containerObjects(post, c)?.[c.parentId]);
     if (deepEqual(before, now)) return [];
     return [
       asChange({
@@ -402,7 +397,7 @@ function prepMovObjects(pre: ReplicaFile, c: MovObjectsChange): Finish {
   if (!objects || movObjectsInvalidReason(objects, c)) return () => [];
   const prevParent = new Map(c.shapes.map((id) => [id, objects[id]!.parentId as Uuid]));
   const parents = [...new Set([...prevParent.values(), c.parentId])];
-  const lists = new Map(parents.map((p) => [p, clone(childList(objects[p]))]));
+  const lists = new Map(parents.map((p) => [p, clone(childIds(objects[p]))]));
   // frameIds the move will rewrite; restored if moving back does not.
   const touchedIds = new Set<Uuid>();
   for (const id of c.shapes)
@@ -459,7 +454,7 @@ function prepMovObjects(pre: ReplicaFile, c: MovObjectsChange): Finish {
 function framedDescendants(objects: Objects, id: Uuid): Uuid[] {
   const s = objects[id];
   if (!s || s.type === 'frame') return [];
-  return childList(s).flatMap((k) => [k, ...framedDescendants(objects, k)]);
+  return childIds(s).flatMap((k) => [k, ...framedDescendants(objects, k)]);
 }
 
 /** frameIds after applying the mov-objects in `changes` to `objects` (no mutation). */
@@ -471,7 +466,7 @@ function predictFrameIds(objects: Objects, changes: Change[]): Map<Uuid, Uuid> {
     frameIdOf.set(id, fid);
     const s = objects[id];
     if (!s || s.type === 'frame') return;
-    for (const k of childList(s)) walk(k, fid);
+    for (const k of childIds(s)) walk(k, fid);
   };
   for (const ch of changes) {
     if (ch.type !== 'mov-objects') continue;
@@ -497,7 +492,7 @@ function groupConsistent(file: ReplicaFile, cref: ContainerRef, id: Uuid): boole
   const objects = containerObjects(file, cref);
   const group = objects?.[id];
   if (!objects || !group) return false;
-  const kids = childList(group)
+  const kids = childIds(group)
     .map((k) => objects[k])
     .filter((x): x is ShapeRecord => !!x);
   if (kids.length === 0) return true;
@@ -801,7 +796,7 @@ export function restoreComponentRecord(prev: Rec, post?: ReplicaFile): Change[] 
   const done = () => sameComponent(cur(), prev);
   let now = cur();
   if (!now) {
-    const add: AddComponentWire = {
+    const add: AddComponentChange = {
       type: 'add-component',
       id,
       name: prev['name'] as string,

@@ -36,10 +36,6 @@ const enabled = CONF.enabled;
 const BASE = CONF.baseUrl;
 const PROJECT = CONF.projectId as Uuid;
 
-function readToken(): string {
-  return CONF.token();
-}
-
 type Rec = Record<string, any>;
 
 describe.skipIf(!enabled)('tokens + library conformance (real Penpot)', () => {
@@ -88,7 +84,7 @@ describe.skipIf(!enabled)('tokens + library conformance (real Penpot)', () => {
   }
 
   beforeAll(async () => {
-    client = new PenpotClient({ baseUrl: BASE, token: readToken() });
+    client = new PenpotClient({ baseUrl: BASE, token: CONF.token() });
     store = new ReplicaStore(client);
     created = await client.createFile(PROJECT, `pt-tokens-conformance-${Date.now()}`);
     const f = await read();
@@ -450,7 +446,7 @@ describe.skipIf(!enabled)('tokens + library conformance (real Penpot)', () => {
       { op: 'apply-color', color: 'Brand / Accent', pageId, shapeIds: [title.id] },
     ]);
     try {
-      plan = await measureTextChanges(f1, plan, { baseUrl: BASE, token: readToken() });
+      plan = await measureTextChanges(f1, plan, { baseUrl: BASE, token: CONF.token() });
     } catch (e) {
       console.warn(
         `text measurement unavailable (${String(e)}); position data left for Penpot to rebuild`,

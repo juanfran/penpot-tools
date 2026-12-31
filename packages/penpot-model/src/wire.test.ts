@@ -66,34 +66,6 @@ describe('encodeUpdateFileBody: envelope', () => {
     });
   });
 
-  it('sends commits as changes-with-metadata', () => {
-    const t = JSON.parse(
-      encodeUpdateFileBody(
-        {
-          id: FILE,
-          sessionId: U(92),
-          revn: 0,
-          vern: 0,
-          changesWithMetadata: [
-            {
-              changes: [{ type: 'del-page', id: PAGE }],
-              commitId: U(93),
-              hintOrigin: 'penpot-tools',
-            },
-          ],
-        },
-        { verbose: true },
-      ),
-    );
-    expect(t['~:changes-with-metadata']).toEqual([
-      {
-        '~:changes': [{ '~:type': '~:del-page', '~:id': `~u${PAGE}` }],
-        '~:commit-id': `~u${U(93)}`,
-        '~:hint-origin': '~:penpot-tools',
-      },
-    ]);
-  });
-
   it('writes compact Transit (cache codes) that reads back like the verbose form', () => {
     const body = {
       id: FILE,

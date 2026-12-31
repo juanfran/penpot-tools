@@ -8,14 +8,13 @@
 import { liveObjects, shareFile } from '../clone-file.ts';
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
+import { sameValue } from '../apply/util.ts';
 import { isPenpot221File } from '../client/save-command.ts';
 import { diffOf, withDiffNotes } from '../diff.ts';
 import { invertChangesWithReport } from '../inverse.ts';
 import { ALL_ATTRS, captureEntityPrecondition } from '../preconditions.ts';
 import type { DiffNote, PlanIntent, Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { clone, type Objects, type Rec, type ShapeRecord } from './model.ts';
-
-const asChange = (c: unknown) => c as Change;
 
 export class PlanBuilder {
   readonly scratch: ReplicaFile;
@@ -60,7 +59,7 @@ export class PlanBuilder {
 
   emit(...cs: unknown[]): void {
     for (const c of cs) {
-      const ch = asChange(c);
+      const ch = c as Change;
       this.beforeEmit?.(ch, this.scratch);
       applyChanges(this.scratch, [ch]);
       this.changes.push(ch);
@@ -72,7 +71,7 @@ export class PlanBuilder {
     pageId: Uuid,
     id: Uuid,
     attrs: Rec,
-    opts: { ignoreTouched?: boolean; ignoreGeometry?: boolean; force?: boolean } = {},
+    opts: { ignoreTouched?: boolean; force?: boolean } = {},
   ): boolean {
     const shape = this.shape(pageId, id);
     if (!shape) return false;
@@ -81,7 +80,6 @@ export class PlanBuilder {
       if (!opts.force && sameValue(shape[attr], val)) continue;
       const op: ObjOperation = { type: 'set', attr, val: val === undefined ? null : clone(val) };
       if (opts.ignoreTouched) op.ignoreTouched = true;
-      if (opts.ignoreGeometry) op.ignoreGeometry = true;
       ops.push(op);
     }
     if (ops.length === 0) return false;
@@ -120,11 +118,6 @@ export class PlanBuilder {
       ...(this.notes.length ? { diffNotes: [...this.notes] } : {}),
     };
   }
-}
-
-function sameValue(a: unknown, b: unknown): boolean {
-  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
-  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** Preconditions for the entities `changes` touch, read from `file` (before the changes). */
@@ -194,29 +187,25 @@ export function composePlans(
   steps: ReadonlyArray<(current: ReplicaFile) => WritePlan>,
 ): WritePlan {
   const b = new PlanBuilder(file);
-  const warnings: string[] = [];
   for (const step of steps) {
     const plan = step(b.scratch);
     b.emit(...plan.changes);
     for (const i of plan.intents ?? []) b.intend(i);
     for (const n of plan.diffNotes ?? []) b.note(n.pageId, n.id, n.note);
-    warnings.push(
-      ...plan.warnings.filter((w) => !warnings.includes(w) && !w.startsWith(VARIANT_SET_WARNING)),
-    );
+    for (const w of plan.warnings) if (!w.startsWith(VARIANT_SET_WARNING)) b.warn(w);
     b.rootIds.push(...plan.rootIds);
   }
-  for (const w of warnings) b.warn(w);
   return b.finish();
 }
 
 /** Prefix of the end-of-plan variant set checks (see `variantSetWarnings`). */
-export const VARIANT_SET_WARNING = 'variant set "';
+const VARIANT_SET_WARNING = 'variant set "';
 
 /**
  * Problems Penpot flags on the variant sets `changes` touched, read on the
  * final state: two variants with the same property values.
  */
-export function variantSetWarnings(post: ReplicaFile, changes: readonly Change[]): string[] {
+function variantSetWarnings(post: ReplicaFile, changes: readonly Change[]): string[] {
   const comps = ((post.data as unknown as Rec)['components'] ?? {}) as Record<string, Rec>;
   const sets = new Set<string>();
   for (const c of changes as unknown as Rec[]) {

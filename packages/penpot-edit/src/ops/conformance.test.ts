@@ -34,10 +34,6 @@ const enabled = CONF.enabled;
 const BASE = CONF.baseUrl;
 const PROJECT = CONF.projectId as Uuid;
 
-function readToken(): string {
-  return CONF.token();
-}
-
 type Rec = Record<string, unknown>;
 
 /** Path content as rounded segments: the backend stores float32 and its own string form. */
@@ -75,7 +71,7 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
   const s: Record<string, Shape> = {};
 
   beforeAll(async () => {
-    client = new PenpotClient({ baseUrl: BASE, token: readToken() });
+    client = new PenpotClient({ baseUrl: BASE, token: CONF.token() });
     const created = await createFileInProject(
       client,
       PROJECT,

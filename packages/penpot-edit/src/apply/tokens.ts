@@ -11,6 +11,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type {
+  MoveTokenSetChange,
   SetTokenChange,
   SetTokenSetChange,
   SetTokensStatusChange,
@@ -154,8 +155,10 @@ export function normalizeSetName(name: string): string {
   return splitSetName(name).join('/');
 }
 function setPrefixedPath(name: string): string[] {
-  const parts = splitSetName(name);
-  return parts.map((p, i) => (i === parts.length - 1 ? `S-${p}` : `G-${p}`));
+  return setFullPrefixed(splitSetName(name));
+}
+function setFullPrefixed(path: readonly string[]): string[] {
+  return path.map((p, i) => (i === path.length - 1 ? `S-${p}` : `G-${p}`));
 }
 function groupPrefixedPath(path: string[]): string[] {
   return path.map((p) => `G-${p}`);
@@ -441,13 +444,8 @@ export function applySetTokenTheme(
   }
 }
 
-export function applySetTokensStatus(
-  file: ReplicaFile,
-  c: SetTokensStatusChange,
-  ctx: ApplyContext,
-): void {
+export function applySetTokensStatus(file: ReplicaFile, c: SetTokensStatusChange): void {
   ensureLib(file);
-  if (!getTokensStatus(file)) return ctx.skip(c, 'no tokens status');
   setTokensStatus(file, {
     activeThemeIds: [...new Set(c.themeIds ?? [])],
     activeSetIds: [...new Set(c.setIds ?? [])],
@@ -494,19 +492,13 @@ export function getOwnTokensStatus(file: ReplicaFile): TokensStatusModel | undef
   return (file.data as unknown as { ownTokensStatus?: TokensStatusModel }).ownTokensStatus;
 }
 
-/**
- * Wire shape of Penpot's `move-token-set` (not in the `Change` union). The
- * backend requires `beforePath` and `beforeGroup` to be present (null when
- * unused). Also the only JSON-safe way to rename a set that has tokens.
- */
-export interface MoveTokenSetChange {
-  type: 'move-token-set' | 'move-token-set-group';
-  fromPath: string[];
-  toPath: string[];
-  beforePath: string[] | null;
-  beforeGroup: boolean | null;
+/** Prefixed keys of what a moved set or group lands before; undefined = at the end. */
+function beforeKeys(c: MoveTokenSetChange): string[] | undefined {
+  if (!c.beforePath) return undefined;
+  return c.beforeGroup ? groupPrefixedPath(c.beforePath) : setFullPrefixed(c.beforePath);
 }
 
+/** `move-token-set`: also the only JSON-safe way to rename a set that has tokens. */
 export function applyMoveTokenSet(
   file: ReplicaFile,
   c: MoveTokenSetChange,
@@ -515,18 +507,14 @@ export function applyMoveTokenSet(
   const lib = ensureLib(file);
   if (!lib) return ctx.skip(c, 'file uses an external tokens source');
   const tree = setTree(lib.sets);
-  const fromP = c.fromPath.map((p, i) => (i === c.fromPath.length - 1 ? `S-${p}` : `G-${p}`));
-  const toP = c.toPath.map((p, i) => (i === c.toPath.length - 1 ? `S-${p}` : `G-${p}`));
+  const fromP = setFullPrefixed(c.fromPath);
+  const toP = setFullPrefixed(c.toPath);
   let prev: unknown = tree;
   for (const k of fromP) prev = isMap(prev) ? oget(prev as OMap<TokenSetModel>, k) : undefined;
   if (!prev || isMap(prev)) return ctx.skip(c, 'set to move not found');
   const prevSet = prev as TokenSetModel;
   const set = { ...prevSet, name: c.toPath.join('/') };
-  const before = c.beforePath
-    ? c.beforeGroup
-      ? groupPrefixedPath(c.beforePath)
-      : c.beforePath.map((p, i) => (i === c.beforePath!.length - 1 ? `S-${p}` : `G-${p}`))
-    : undefined;
+  const before = beforeKeys(c);
   const reorder = fromP.join('\u0000') === toP.join('\u0000');
   if (reorder) {
     lib.sets = leaves(
@@ -543,10 +531,6 @@ export function applyMoveTokenSet(
     lib.sets = leaves(dissocIn(placed, fromP));
     renameSetInThemes(lib, prevSet.name, set.name);
   }
-}
-
-function setFullPrefixed(path: readonly string[]): string[] {
-  return path.map((p, i) => (i === path.length - 1 ? `S-${p}` : `G-${p}`));
 }
 
 /** Sets inside the group at `path` (any depth), in tree order. */
@@ -595,11 +579,7 @@ export function applyMoveTokenSetGroup(
   for (const k of fromP) prev = isMap(prev) ? oget(prev as OMap<TokenSetModel>, k) : undefined;
   if (!isMap<TokenSetModel>(prev)) return ctx.skip(c, 'set group to move not found');
   const group = prev as unknown as TokenSetModel;
-  const before = c.beforePath
-    ? c.beforeGroup
-      ? groupPrefixedPath(c.beforePath)
-      : setFullPrefixed(c.beforePath)
-    : undefined;
+  const before = beforeKeys(c);
   if (fromP.join('\u0000') === toP.join('\u0000')) {
     lib.sets = leaves(
       oreorderBefore(tree, fromP.slice(0, -1), fromP[fromP.length - 1]!, group, before?.at(-1)),
@@ -608,16 +588,13 @@ export function applyMoveTokenSetGroup(
   }
   const fromStr = c.fromPath.join('/');
   const toStr = c.toPath.join('/');
-  const renames = setsInGroup(lib, c.fromPath).map((x) => [
-    x.name,
-    toStr + x.name.slice(fromStr.length),
-  ]);
+  const renamed = (name: string) => toStr + name.slice(fromStr.length);
+  const inGroup = setsInGroup(lib, c.fromPath);
+  const ids = new Set(inGroup.map((x) => x.id));
   const placed = before ? oassocInBefore(tree, before, toP, group) : oassocIn(tree, toP, group);
   const moved = leaves(dissocIn(placed, fromP));
-  const map = new Map(renames as Array<[string, string]>);
-  const ids = new Set(setsInGroup(lib, c.fromPath).map((x) => x.id));
-  lib.sets = moved.map((x) => (ids.has(x.id) ? { ...x, name: map.get(x.name) ?? x.name } : x));
-  for (const [a, b] of map) renameSetInThemes(lib, a, b);
+  lib.sets = moved.map((x) => (ids.has(x.id) ? { ...x, name: renamed(x.name) } : x));
+  for (const x of inGroup) renameSetInThemes(lib, x.name, renamed(x.name));
 }
 
 /**

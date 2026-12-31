@@ -82,6 +82,10 @@ export function getParentIds(objects: Objects, id: Uuid): Uuid[] {
   return out;
 }
 
+export function childIds(shape: ShapeRecord | undefined): Uuid[] {
+  return (shape?.['shapes'] as Uuid[] | undefined) ?? [];
+}
+
 export function isFrame(shape: ShapeRecord | undefined): boolean {
   return shape?.type === 'frame';
 }
@@ -110,6 +114,12 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   const bk = Object.keys(bo).filter((k) => bo[k] !== undefined);
   if (ak.length !== bk.length) return false;
   return ak.every((k) => Object.prototype.hasOwnProperty.call(bo, k) && deepEqual(ao[k], bo[k]));
+}
+
+/** Null equals undefined, otherwise JSON equality: the key order counts. */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 export function clone<T>(value: T): T {

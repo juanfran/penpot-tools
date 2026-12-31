@@ -217,8 +217,7 @@ the transport. The only partial write left is the precondition split
 (`partitionChanges`) of a non-atomic plan: every MCP tool sends atomic plans
 (`edit({atomic:false})` opts out), and `planEdit` / component / page / patch
 plans are atomic by default, as are token and library plans that re-sync
-layers. The client's commit-by-commit emulation (`commits`, Penpot < 2.20)
-is not used by `executeWrite`.
+layers.
 
 ## Deliberate deviations
 

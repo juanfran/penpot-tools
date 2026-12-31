@@ -21,7 +21,6 @@ export {
   HIDDEN_THEME_ID,
   HIDDEN_THEME_NAME,
   normalizeSetName,
-  type MoveTokenSetChange,
 } from './apply/tokens.ts';
 export { insertAtIndex, indexToLandAt, ROOT_ID } from './apply/util.ts';
 

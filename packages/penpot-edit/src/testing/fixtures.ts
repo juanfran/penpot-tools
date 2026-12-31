@@ -27,7 +27,7 @@ export interface BoxOpts {
   [extra: string]: unknown;
 }
 
-function geometry(x: number, y: number, w: number, h: number) {
+export function geometry(x: number, y: number, w: number, h: number) {
   return {
     x,
     y,

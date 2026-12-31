@@ -136,8 +136,8 @@ On purpose stricter than Penpot:
 
 ## Typed Transit writes (`wire.ts`)
 
-`encodeUpdateFileBody({ id, sessionId, revn, vern, features?, changes |
-changesWithMetadata, skipValidate? }, { shapeType?, verbose? })` → Transit
+`encodeUpdateFileBody({ id, sessionId, revn, vern, features?, changes,
+skipValidate? }, { shapeType?, verbose? })` → Transit
 text for `update-file`. Also `updateFileBodyToTransit` / `changeToTransit`
 (typed trees), `shapeToTransit`, `attrToTransit`, `parseSvgPath`,
 `WireEncodeError`. `encodeUpdateFileV2Body({ id, sessionId, revn, vern,

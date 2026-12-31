@@ -74,15 +74,11 @@ function run(
   if (checks.has('integrity')) checkIntegrity(ctx);
   // Stable order: severity, then layer order on the page.
   const order = new Map(ctx.scope.map((s, i) => [String(s['id']), i]));
-  const issues = ctx.issues
-    .map((issue, i) => ({ issue, i }))
-    .sort(
-      (a, b) =>
-        SEVERITY_ORDER[a.issue.severity] - SEVERITY_ORDER[b.issue.severity] ||
-        (order.get(a.issue.shapeId) ?? 0) - (order.get(b.issue.shapeId) ?? 0) ||
-        a.i - b.i,
-    )
-    .map((x) => x.issue);
+  const issues = [...ctx.issues].sort(
+    (a, b) =>
+      SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
+      (order.get(a.shapeId) ?? 0) - (order.get(b.shapeId) ?? 0),
+  );
   return {
     issues,
     checked: ctx.scope.length,

@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { conformanceEnv } from '../testing/conformance-env.ts';
+import { geometry } from '../testing/fixtures.ts';
 import {
   encodePathData,
   pathDataToString,
@@ -29,38 +30,14 @@ const enabled = CONF.enabled;
 const BASE = CONF.baseUrl;
 const PROJECT = CONF.projectId as Uuid;
 
-function readToken(): string {
-  return CONF.token();
-}
-
 const id = () => randomUUID() as Uuid;
-const ident = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
 type Obj = Record<string, any>;
-
-function geom(x: number, y: number, w: number, h: number) {
-  return {
-    x,
-    y,
-    width: w,
-    height: h,
-    rotation: 0,
-    selrect: { x, y, width: w, height: h, x1: x, y1: y, x2: x + w, y2: y + h },
-    points: [
-      { x, y },
-      { x: x + w, y },
-      { x: x + w, y: y + h },
-      { x, y: y + h },
-    ],
-    transform: ident,
-    transformInverse: ident,
-  };
-}
 
 function shape(
   type: string,
   sid: Uuid,
   name: string,
-  g: ReturnType<typeof geom>,
+  g: ReturnType<typeof geometry>,
   extra: Obj = {},
   parentId: Uuid = ROOT_ID,
   frameId: Uuid = ROOT_ID,
@@ -115,7 +92,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
   const data = (f: ReplicaFile) => f.data as unknown as Obj;
 
   beforeAll(async () => {
-    client = new PenpotClient({ baseUrl: BASE, token: readToken() });
+    client = new PenpotClient({ baseUrl: BASE, token: CONF.token() });
     file = await client.createFile(PROJECT, `pt-wire-conformance-${Date.now()}`);
     pageId = (await read()).data.pages[0] as Uuid;
     media = await client.uploadMedia(file.id, PNG_1X1, 'pixel.png');
@@ -131,7 +108,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
 
   it('add-obj rect (fills, strokes, shadow, blur, exports, tokens, plugin data)', async () => {
     ids['rect'] = id();
-    const obj = shape('rect', ids['rect'], 'Rect', geom(10, 10, 100, 60), {
+    const obj = shape('rect', ids['rect'], 'Rect', geometry(10, 10, 100, 60), {
       fills: [{ fillColor: '#3366ff', fillOpacity: 0.5 }],
       strokes: [
         {
@@ -174,7 +151,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
 
   it('add-obj circle', async () => {
     ids['circle'] = id();
-    const obj = shape('circle', ids['circle'], 'Circle', geom(200, 10, 50, 50), {
+    const obj = shape('circle', ids['circle'], 'Circle', geometry(200, 10, 50, 50), {
       fills: [
         {
           fillColorGradient: {
@@ -199,7 +176,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
   it('add-obj frame with flex layout and a layout child', async () => {
     ids['flex'] = id();
     ids['flexChild'] = id();
-    const frame = shape('frame', ids['flex'], 'Flex', geom(0, 200, 300, 200), {
+    const frame = shape('frame', ids['flex'], 'Flex', geometry(0, 200, 300, 200), {
       shapes: [ids['flexChild']],
       fills: [{ fillColor: '#ffffff', fillOpacity: 1 }],
       layout: 'flex',
@@ -219,7 +196,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       'rect',
       ids['flexChild'],
       'Flex child',
-      geom(20, 210, 50, 50),
+      geometry(20, 210, 50, 50),
       {
         layoutItemHSizing: 'fill',
         layoutItemVSizing: 'fix',
@@ -243,7 +220,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
     ids['gridChild'] = id();
     const area = id();
     const manual = id();
-    const frame = shape('frame', ids['grid'], 'Grid', geom(400, 200, 300, 200), {
+    const frame = shape('frame', ids['grid'], 'Grid', geometry(400, 200, 300, 200), {
       shapes: [ids['gridChild']],
       layout: 'grid',
       layoutGridDir: 'row',
@@ -283,7 +260,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       'rect',
       ids['gridChild'],
       'Grid child',
-      geom(400, 200, 300, 100),
+      geometry(400, 200, 300, 100),
       {},
       ids['grid'],
       ids['grid'],
@@ -351,7 +328,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
         textTransform: 'none',
       },
     ];
-    const obj = shape('text', ids['text'], 'Text', geom(0, 450, 80, 17), {
+    const obj = shape('text', ids['text'], 'Text', geometry(0, 450, 80, 17), {
       content,
       positionData,
       growType: 'auto-width',
@@ -374,7 +351,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       { command: 'curve-to', params: { x: 50, y: 550, c1x: 60, c1y: 510, c2x: 60, c2y: 540 } },
       { command: 'close-path', params: {} },
     ];
-    const path = shape('path', ids['path'], 'Path', geom(0, 500, 60, 50), {
+    const path = shape('path', ids['path'], 'Path', geometry(0, 500, 60, 50), {
       content: segs,
       strokes: [
         {
@@ -391,7 +368,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       { command: 'line-to', params: { x: x + 20, y: 620 } },
       { command: 'close-path', params: {} },
     ];
-    const bool = shape('bool', ids['bool'], 'Bool', geom(0, 600, 30, 20), {
+    const bool = shape('bool', ids['bool'], 'Bool', geometry(0, 600, 30, 20), {
       boolType: 'union',
       shapes: [ids['boolA'], ids['boolB']],
       content: square(0),
@@ -401,7 +378,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       'path',
       ids['boolA'],
       'A',
-      geom(0, 600, 20, 20),
+      geometry(0, 600, 20, 20),
       { content: square(0) },
       ids['bool'],
     );
@@ -409,7 +386,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       'path',
       ids['boolB'],
       'B',
-      geom(10, 600, 20, 20),
+      geometry(10, 600, 20, 20),
       { content: square(10) },
       ids['bool'],
     );
@@ -429,11 +406,11 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
     ids['group'] = id();
     ids['g1'] = id();
     ids['g2'] = id();
-    const group = shape('group', ids['group'], 'Group', geom(500, 0, 100, 100), {
+    const group = shape('group', ids['group'], 'Group', geometry(500, 0, 100, 100), {
       shapes: [ids['g1'], ids['g2']],
     });
-    const g1 = shape('rect', ids['g1'], 'g1', geom(500, 0, 40, 40), {}, ids['group']);
-    const g2 = shape('rect', ids['g2'], 'g2', geom(560, 60, 40, 40), {}, ids['group']);
+    const g1 = shape('rect', ids['g1'], 'g1', geometry(500, 0, 40, 40), {}, ids['group']);
+    const g2 = shape('rect', ids['g2'], 'g2', geometry(560, 60, 40, 40), {}, ids['group']);
     await send([addObj(pageId, { ...group, shapes: [] }), addObj(pageId, g1), addObj(pageId, g2)]);
     const f = await read();
     expect(objOf(f, ids['group'])).toMatchObject(group);
@@ -442,7 +419,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
 
   it('add-obj image with uploaded media', async () => {
     ids['image'] = id();
-    const obj = shape('image', ids['image'], 'Image', geom(700, 0, 64, 64), {
+    const obj = shape('image', ids['image'], 'Image', geometry(700, 0, 64, 64), {
       metadata: { id: media.id, width: media.width, height: media.height, mtype: media.mtype },
       proportionLock: true,
     });
@@ -452,7 +429,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
 
   it('add-obj svg-raw', async () => {
     ids['svg'] = id();
-    const obj = shape('svg-raw', ids['svg'], 'Svg', geom(800, 0, 10, 10), {
+    const obj = shape('svg-raw', ids['svg'], 'Svg', geometry(800, 0, 10, 10), {
       content: { tag: 'rect', attrs: { x: '0', y: '0', width: '10', height: '10' } },
     });
     await send([addObj(pageId, obj)]);
@@ -464,7 +441,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
   // -------------------------------------------------------------------------
 
   it('mod-obj set with typed values (enums, strokes, shadow, geometry, tokens, removal)', async () => {
-    const g = geom(20, 30, 120, 70);
+    const g = geometry(20, 30, 120, 70);
     const strokes = [
       {
         strokeColor: '#ff0000',
@@ -608,7 +585,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       same: id(),
     };
     ids['copyChildSet'] = copyChildren.set;
-    const main = shape('frame', ids['main'], 'Button', geom(0, 800, 100, 40), {
+    const main = shape('frame', ids['main'], 'Button', geometry(0, 800, 100, 40), {
       shapes: [],
       componentId: ids['component'],
       componentFile: file.id,
@@ -620,12 +597,12 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       'rect',
       ids['mainChild'],
       'Bg',
-      geom(0, 800, 100, 40),
+      geometry(0, 800, 100, 40),
       { fills: [{ fillColor: '#3366ff', fillOpacity: 1 }] },
       ids['main'],
       ids['main'],
     );
-    const copy = shape('frame', ids['copy'], 'Button', geom(200, 800, 100, 40), {
+    const copy = shape('frame', ids['copy'], 'Button', geometry(200, 800, 100, 40), {
       shapes: [],
       componentId: ids['component'],
       componentFile: file.id,
@@ -638,7 +615,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
         'rect',
         cid,
         `Bg ${k}`,
-        geom(200, 800 + i, 100, 40),
+        geometry(200, 800 + i, 100, 40),
         { shapeRef: ids['mainChild'], fills: [{ fillColor: '#3366ff', fillOpacity: 1 }] },
         ids['copy'],
         ids['copy'],
@@ -777,7 +754,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
         type: 'mod-obj',
         id: ids['g2']!,
         pageId,
-        operations: Object.entries(geom(560, 60, 140, 40)).map(([k, v]) => set(k, v)),
+        operations: Object.entries(geometry(560, 60, 140, 40)).map(([k, v]) => set(k, v)),
       } as unknown as Change,
       { type: 'reg-objects', pageId, shapes: [ids['group']!] },
     ]);
@@ -823,12 +800,12 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       { command: 'move-to', params: { x: 0, y: 0 } },
       { command: 'line-to', params: { x: 10, y: 10 } },
     ];
-    const root = shape('frame', ROOT_ID, 'Root Frame', geom(0, 0, 0.01, 0.01), {
+    const root = shape('frame', ROOT_ID, 'Root Frame', geometry(0, 0, 0.01, 0.01), {
       shapes: [r, p],
       fills: [{ fillColor: '#FFFFFF', fillOpacity: 1 }],
       strokes: [],
     });
-    const rectObj = shape('frame', r, 'Board', geom(0, 0, 100, 100), {
+    const rectObj = shape('frame', r, 'Board', geometry(0, 0, 100, 100), {
       shapes: [],
       layout: 'flex',
       layoutFlexDir: 'row',
@@ -836,7 +813,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       fills: [{ fillColor: '#ff00ff', fillOpacity: 1 }],
       strokes: [],
     });
-    const pathObj = shape('path', p, 'Line', geom(0, 0, 10, 10), {
+    const pathObj = shape('path', p, 'Line', geometry(0, 0, 10, 10), {
       content: segs,
       strokes: [
         { strokeColor: '#000000', strokeWidth: 1, strokeStyle: 'solid', strokeAlignment: 'center' },
@@ -1106,7 +1083,7 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
     await send([
       addObj(
         pageId,
-        shape('frame', mainId, 'Tmp', geom(0, 900, 10, 10), {
+        shape('frame', mainId, 'Tmp', geometry(0, 900, 10, 10), {
           shapes: [],
           componentId: other,
           componentFile: file.id,

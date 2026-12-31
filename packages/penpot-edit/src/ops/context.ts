@@ -17,6 +17,7 @@ import {
   getChildrenIds,
   getParentIds,
   ROOT_ID,
+  sameValue,
   type Objects,
   type ShapeRecord,
 } from '../apply/util.ts';
@@ -231,11 +232,6 @@ export class PlanContext {
 }
 
 const FLAGS = new Set(['hidden', 'blocked']);
-
-function sameValue(a: unknown, b: unknown): boolean {
-  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
-  return JSON.stringify(a) === JSON.stringify(b);
-}
 
 /** Attribute names a change reads/writes on each existing shape, for preconditions. */
 function preconditionTargets(

@@ -17,6 +17,10 @@ import type {
   ModPageChange,
   MovPageChange,
   RestoreComponentChange,
+  SetDefaultGridChange,
+  SetFlowChange,
+  SetGuideChange,
+  SetPluginDataChange,
 } from '@penpot-tools/penpot-model';
 import { cloneFile, writable } from '../clone-file.ts';
 import type { Page, ReplicaFile, Uuid } from '../types.ts';
@@ -83,7 +87,7 @@ export function applyAddPage(file: ReplicaFile, c: AddPageChange, ctx: ApplyCont
   file.data.pagesIndex[id] = page as unknown as Page;
 }
 
-export function applyModPage(file: ReplicaFile, c: ModPageChange, _ctx: ApplyContext): void {
+export function applyModPage(file: ReplicaFile, c: ModPageChange): void {
   const page = file.data.pagesIndex[c.id] as unknown as Rec | undefined;
   if (!page) return;
   const params = c as unknown as Rec;
@@ -155,11 +159,7 @@ export function applyModMedia(file: ReplicaFile, c: { object: { id: Uuid } }): v
 
 // --- components -------------------------------------------------------------
 
-/** Kept for callers: the model's change types now carry every field Penpot reads. */
-export type ModComponentWire = ModComponentChange;
-export type AddComponentWire = AddComponentChange;
-
-export function applyAddComponent(file: ReplicaFile, c: AddComponentWire): void {
+export function applyAddComponent(file: ReplicaFile, c: AddComponentChange): void {
   const comp: Rec = {
     id: c.id,
     name: c.name,
@@ -177,7 +177,7 @@ export function applyAddComponent(file: ReplicaFile, c: AddComponentWire): void 
  * Penpot `mod-component`. Quirk kept on purpose: `annotation`, `variantId`
  * and `variantProperties` are *removed* when the change does not carry them.
  */
-export function applyModComponent(file: ReplicaFile, c: ModComponentWire): void {
+export function applyModComponent(file: ReplicaFile, c: ModComponentChange): void {
   const comps = lib(file, 'components');
   const comp = comps[c.id] as Rec | undefined;
   if (!comp) return;
@@ -303,7 +303,12 @@ export function pluginDataTarget(file: ReplicaFile, c: Rec, ctx?: ApplyContext):
 }
 
 /** Penpot: a value assoc-in's `[:plugin-data ns key]`; nil dissoc's the key (the ns map stays). */
-export function applySetPluginData(file: ReplicaFile, c: Rec, ctx: ApplyContext): void {
+export function applySetPluginData(
+  file: ReplicaFile,
+  change: SetPluginDataChange,
+  ctx: ApplyContext,
+): void {
+  const c = change as unknown as Rec;
   let target = pluginDataTarget(file, c, ctx);
   if (!target) return;
   if (Object.isFrozen(target)) {
@@ -324,36 +329,29 @@ export function applySetPluginData(file: ReplicaFile, c: Rec, ctx: ApplyContext)
   }
 }
 
-/** set-guide / set-flow: `params` null removes the entry (and an empty map). */
-export function applyPageMapEntry(file: ReplicaFile, c: Rec, key: 'guides' | 'flows'): void {
+/** set-guide / set-flow / set-default-grid: `params` null removes the entry (and an empty map). */
+export function applyPageMapEntry(
+  file: ReplicaFile,
+  change: SetGuideChange | SetFlowChange | SetDefaultGridChange,
+  key: 'guides' | 'flows' | 'defaultGrids',
+): void {
+  const c = change as unknown as Rec;
   const page = file.data.pagesIndex[c['pageId'] as string] as unknown as Rec | undefined;
   if (!page) return;
-  const id = c['id'] as string;
+  const isGrid = key === 'defaultGrids';
+  const id = c[isGrid ? 'gridType' : 'id'] as string;
   if (c['params'] === null || c['params'] === undefined) {
     const map = page[key] as Rec | undefined;
     if (!map) return;
     delete map[id];
     if (Object.keys(map).length === 0) delete page[key];
   } else {
-    ((page[key] ??= {}) as Rec)[id] = { ...(c['params'] as Rec), id };
+    ((page[key] ??= {}) as Rec)[id] = isGrid ? c['params'] : { ...(c['params'] as Rec), id };
   }
 }
 
-export function applySetDefaultGrid(file: ReplicaFile, c: Rec): void {
-  const page = file.data.pagesIndex[c['pageId'] as string] as unknown as Rec | undefined;
-  if (!page) return;
-  const gt = c['gridType'] as string;
-  if (c['params'] === null || c['params'] === undefined) {
-    const map = page['defaultGrids'] as Rec | undefined;
-    if (!map) return;
-    delete map[gt];
-    if (Object.keys(map).length === 0) delete page['defaultGrids'];
-  } else {
-    ((page['defaultGrids'] ??= {}) as Rec)[gt] = c['params'];
-  }
-}
-
-export function applySetCommentThreadPosition(file: ReplicaFile, c: Rec): void {
+export function applySetCommentThreadPosition(file: ReplicaFile, change: unknown): void {
+  const c = change as Rec;
   const page = file.data.pagesIndex[c['pageId'] as string] as unknown as Rec | undefined;
   if (!page) return;
   const map = (page['commentThreadPositions'] ??= {}) as Rec;

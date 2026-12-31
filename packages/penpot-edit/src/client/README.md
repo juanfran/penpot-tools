@@ -15,17 +15,15 @@ PENPOT_CONFORMANCE=1 npx vitest run src/client/conformance.test.ts
 ```ts
 const c = new PenpotClient({ baseUrl, token, onWarning?, timeoutMs?, fetch? });
 c.rpc(method, body, { transit?, accept?, decode?, headers? })
-c.getFile(fileId, { dtcg? })        // ReplicaFile (one Transit request)
+c.getFile(fileId)                   // ReplicaFile (one Transit request)
 c.getFileIfChanged(fileId)          // ReplicaFile | null (304 via ETag)
 c.getRevision(fileId)               // { revn, vern }
-c.updateFile({ fileId, revn, vern, features, changes | commits, sessionId?, validate?, wire?, shapeType? })
-c.getPage(fileId, pageId, { objectId? })
+c.updateFile({ fileId, revn, vern, features, changes, sessionId?, validate?, wire?, shapeType? })
 c.getProjectFiles(projectId) / c.createFile(projectId, name) / c.renameFile / c.deleteFile
-c.getFileLibraries(fileId) / c.getFontVariants(teamId) / c.getFileTokensDtcg(fileId, file?)
-c.supportsPartialSaves()            // probed once, no write (see below)
+c.getFileLibraries(fileId) / c.getFontVariants(teamId)
 c.uploadMedia(fileId, bytes, name, mime?)
 c.uploadFontVariant({ teamId, fontId, fontFamily, fontWeight, fontStyle, files: { 'font/ttf': bytes } })  // chunked upload sessions + create-font-variant (Penpot 2.18+)
-c.featuresFor(fileId) / c.fileFeatures(fileId) / c.lastEtag(fileId)
+c.featuresFor(fileId)
 ```
 
 ## What the backend actually does (read in `backend/src/app`, confirmed live)
@@ -64,15 +62,7 @@ c.featuresFor(fileId) / c.fileFeatures(fileId) / c.lastEtag(fileId)
   sent, **ours included**. The client returns `revn` = new revision,
   `previousRevn`, `lagged` without our session's rows, `allLagged` raw.
   Penpot may auto-repair pre-existing damage: then an extra row with session
-  `a11c0de5-0000-4000-8000-000000000001` appears and revn jumps by 2
-  (`repaired: true`).
-- **Partial saves.** Sent as `changesWithMetadata: [{changes, commitId}]`
-  (every group with a `commitId`), Penpot bisects for the longest prefix
-  that applies and validates, saves it, and answers `rejected:
-{commitIds, failedCommitId, preexistingDamage?, error: {type, code, hint,
-details}}` instead of failing. Plain `changes` fail as a whole. If the
-  first commit fails nothing is written (`saved: false`). Confirmed with
-  Penpot's `debug-save-faults` marker.
+  `a11c0de5-0000-4000-8000-000000000001` appears and revn jumps by 2.
 - **2.21 saves with another command** (`save-command.ts`). There
   `update-file` always answers `update-file-v2-required` (400) before saving
   anything. Which one is used costs no request: a file read with migration
@@ -80,8 +70,8 @@ details}}` instead of failing. Plain `changes` fail as a whole. If the
   goes to `update-file-v2`, any other to `update-file`; a refusal of the
   command (that code, or a 404 with no code for a missing command) resends
   the same save with the other one and is remembered by the client.
-  `update-file-v2` takes only `commits`: plain `changes` go as one commit, so
-  they stay all or nothing, and its `rejected` (HTTP 200) is thrown as the
+  `update-file-v2` takes only `commits`, and saves their longest valid prefix: we
+  send one, so the changes stay all or nothing, and its `rejected` (HTTP 200) is thrown as the
   `PenpotApiError` older versions answer. Its answer has no `lagged`: a
   `repair` is reported as the repair row above (same revision as ours), and
   the revisions others saved since the `revn` sent come as `unlisted: [first,
@@ -109,8 +99,7 @@ last]`. `get-file-changes` is meant to give them, but no 2.21 writes the
   1.7 vs 1.8 MB. Transit once beats JSON, and JSON + a second request for
   token ids would be worse. `data.tokensLib` is dropped (the transit form is
   not the DTCG one consumers know); use `file.tokens` and
-  `data.tokensStatus`, or `getFile(id, { dtcg: true })` to add the DTCG export
-  from `get-file-tokens`.
+  `data.tokensStatus` (`tokensLibToDtcg` builds the DTCG document).
 - **Writes are Transit** (`encodeUpdateFileBody`, penpot-model `wire.ts`).
   Over JSON, `mov-objects`/`reorder-children` silently do nothing, typed
   `set` values are "invalid shape", `add-page` with a page and
@@ -145,13 +134,10 @@ capabilities by probing, never by version number (the backend's
 `/api/main/doc/openapi.json` says `2.17` on the devenv). Differences found by
 running every live suite against both (`pnpm test:conformance`):
 
-| What                        | 2.19.5                                                                         | main / 2.20                                    | Client                                                                                                                                                                                                                                                                                                                                                                                          |
-| --------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Partial saves (`commit-id`) | `changes-with-metadata` is applied as one unit; a bad commit fails the request | longest valid prefix saved, rest in `rejected` | On a failing multi-commit save, `supportsPartialSaves()` probes once (an `update-file` on a random file id with a malformed `commit-id`: `params-validation` = supported, `object-not-found` = not) and, when unsupported, re-sends the commits one request each until one fails; same `acceptedCommitIds` / `rejected` answer plus `emulatedCommits: true`. Not atomic against other sessions. |
-| `get-file-tokens` (DTCG)    | missing (404, no `code`)                                                       | present                                        | Learned on the first 404; `getFile({ dtcg })` / `getFileTokensDtcg` build the same document from the decoded library and `tokensStatus` (`tokensLibToDtcg`).                                                                                                                                                                                                                                    |
-| Failing commit error type   | `server-error` (500) for an invalid typed attr                                 | `assertion`                                    | Both count as a commit failure (400 or a Penpot 500 body).                                                                                                                                                                                                                                                                                                                                      |
-| `update-file` response      | `{revn, lagged}`                                                               | same, plus `rejected`                          | —                                                                                                                                                                                                                                                                                                                                                                                               |
-| Team features               | no `text-editor-wasm/v1-html-paste`                                            | has it (frontend-only, never checked)          | —                                                                                                                                                                                                                                                                                                                                                                                               |
+| What                   | 2.19.5                              | main / 2.20                           | Client |
+| ---------------------- | ----------------------------------- | ------------------------------------- | ------ |
+| `update-file` response | `{revn, lagged}`                    | same, plus `rejected`                 | —      |
+| Team features          | no `text-editor-wasm/v1-html-paste` | has it (frontend-only, never checked) | —      |
 
 Not in the client (engine or suites), see the conformance report: on 2.19 a
 metadata-only `mod-component` / `del-component` leaves a deleted

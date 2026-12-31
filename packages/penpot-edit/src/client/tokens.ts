@@ -177,9 +177,3 @@ export function tokensLibToDtcg(
   };
   return doc;
 }
-
-/** {@link tokensLibToDtcg} of a file read with `getFile`. */
-export function dtcgFromFile(file: ReplicaFile): Record<string, unknown> | null {
-  const status = (file.data as unknown as { tokensStatus?: Obj }).tokensStatus ?? null;
-  return tokensLibToDtcg(file.tokens, status);
-}

@@ -60,14 +60,6 @@ export interface WireOptions {
   shapeType?: (id: string) => ShapeType | undefined;
 }
 
-export interface UpdateFileCommit {
-  changes: readonly Change[];
-  commitId?: string;
-  /** Free-form origin keyword for Penpot's logs, e.g. `penpot-tools`. */
-  hintOrigin?: string;
-  hintEvents?: readonly string[];
-}
-
 /** `update-file` params, camelCase, as the JSON API takes them. */
 export interface UpdateFileBody {
   id: string;
@@ -76,8 +68,6 @@ export interface UpdateFileBody {
   vern: number;
   features?: readonly string[];
   changes?: readonly Change[];
-  /** Send as separate commits (Penpot keeps the longest valid prefix). */
-  changesWithMetadata?: readonly UpdateFileCommit[];
   skipValidate?: boolean;
 }
 
@@ -595,15 +585,6 @@ export function updateFileBodyToTransit(
     vern: body.vern,
   };
   if (body.features) out['features'] = new Set(body.features);
-  if (body.changesWithMetadata) {
-    out['changesWithMetadata'] = body.changesWithMetadata.map((m, i) => {
-      const commit: Record<string, unknown> = { changes: enc(m.changes, `commit[${i}].changes`) };
-      if (m.commitId) commit['commitId'] = tuuid(m.commitId);
-      if (m.hintOrigin) commit['hintOrigin'] = kw(m.hintOrigin);
-      if (m.hintEvents) commit['hintEvents'] = [...m.hintEvents];
-      return commit;
-    });
-  }
   if (body.changes) out['changes'] = enc(body.changes, 'changes');
   if (body.skipValidate !== undefined) out['skipValidate'] = body.skipValidate;
   return out;

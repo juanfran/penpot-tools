@@ -7,6 +7,7 @@
  * to the main. Spec: `sync-attrs` in Penpot's `types/component.cljc` and
  * `set-shape-attr` in `types/container.cljc`, re-expressed here as data.
  */
+import { ATTRS_IN_TEXT_CONTENT, TOKEN_ATTR_KEYS } from '../tokens/attributes.ts';
 import { changedGroups, TOKEN_TEXT_GROUPS } from './text-overrides.ts';
 import { deepEqual, inComponentCopy, type ShapeRecord } from './util.ts';
 
@@ -135,62 +136,6 @@ export function resolveSyncGroup(
 // Applied tokens → touched groups
 // ---------------------------------------------------------------------------
 
-/** Every token attribute key Penpot knows (`all-keys` in `types/token.cljc`), camelCase. */
-export const TOKEN_ATTR_KEYS: readonly string[] = [
-  'x',
-  'y',
-  'r1',
-  'r2',
-  'r3',
-  'r4',
-  'fill',
-  'strokeColor',
-  'width',
-  'height',
-  'layoutItemMinW',
-  'layoutItemMaxW',
-  'layoutItemMinH',
-  'layoutItemMaxH',
-  'rowGap',
-  'columnGap',
-  'p1',
-  'p2',
-  'p3',
-  'p4',
-  'm1',
-  'm2',
-  'm3',
-  'm4',
-  'strokeWidthTop',
-  'strokeWidthRight',
-  'strokeWidthBottom',
-  'strokeWidthLeft',
-  'lineHeight',
-  'rotation',
-  'opacity',
-  'shadow',
-  'fontFamily',
-  'fontSize',
-  'fontWeight',
-  'letterSpacing',
-  'textCase',
-  'textDecoration',
-  'typography',
-];
-
-/** Token attrs that, on text shapes, live inside the content nodes. */
-const TOKEN_ATTRS_IN_TEXT_CONTENT = new Set([
-  'fontFamily',
-  'fontSize',
-  'fontWeight',
-  'letterSpacing',
-  'lineHeight',
-  'textCase',
-  'textDecoration',
-  'typography',
-  'fill',
-]);
-
 /** Penpot `token-attr->shape-attr`. */
 export function tokenAttrToShapeAttr(tokenAttr: string): string {
   switch (tokenAttr) {
@@ -226,7 +171,7 @@ export function tokenGroups(shape: ShapeRecord, newApplied: unknown, v221 = fals
     !v221 &&
     shape.type === 'text' &&
     groups.size > 0 &&
-    changed.some((k) => TOKEN_ATTRS_IN_TEXT_CONTENT.has(k))
+    changed.some((k) => ATTRS_IN_TEXT_CONTENT.has(k))
   ) {
     groups.add('content-group');
     groups.add('text-content-attribute');
@@ -344,9 +289,9 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function compareTextContent(a: unknown, b: unknown): Set<string> {
+/** Penpot `get-diff-type` for text `content`. */
+export function textContentDiffType(a: unknown, b: unknown): Set<string> {
   if (deepEqual(a, b)) return new Set();
-  if (isPlainObject(a) !== isPlainObject(b)) return new Set(['text-content-structure']);
   if (!isPlainObject(a) || !isPlainObject(b)) return new Set(['text-content-structure']);
   const acc = new Set<string>();
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
@@ -359,7 +304,7 @@ function compareTextContent(a: unknown, b: unknown): Set<string> {
       const c2 = Array.isArray(v2) ? v2 : [];
       if (c1.length !== c2.length) return new Set(['text-content-structure']);
       for (let i = 0; i < c1.length; i++)
-        for (const d of compareTextContent(c1[i], c2[i])) acc.add(d);
+        for (const d of textContentDiffType(c1[i], c2[i])) acc.add(d);
     } else if (k === 'text') {
       if (v1 !== v2) acc.add('text-content-text');
     } else if (textAttrDiffers(k, v1, v2)) {
@@ -367,11 +312,6 @@ function compareTextContent(a: unknown, b: unknown): Set<string> {
     }
   }
   return acc;
-}
-
-/** Penpot `get-diff-type` for text `content`. */
-export function textContentDiffType(a: unknown, b: unknown): Set<string> {
-  return compareTextContent(a, b);
 }
 
 // ---------------------------------------------------------------------------

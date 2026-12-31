@@ -6,8 +6,10 @@
  */
 import { noteStoredShapeAttrs } from '@penpot-tools/penpot-model';
 import {
+  childIds,
   getChildrenIds,
   getParentIds,
+  isFrame,
   ROOT_ID,
   type Objects,
   type ShapeRecord,
@@ -15,7 +17,7 @@ import {
 import type { ReplicaFile, Uuid } from '../types.ts';
 
 export type Rec = Record<string, unknown>;
-export { ROOT_ID, type Objects, type ShapeRecord };
+export { childIds, isFrame, ROOT_ID, type Objects, type ShapeRecord };
 
 /** A component record as stored in `data.components`. */
 export interface ComponentRecord {
@@ -81,10 +83,6 @@ export function locateShape(
     if (objects && shape) return { pageId: pid, objects, shape };
   }
   throw new ComponentError(`shape ${shapeId} not found${pageId ? ` on page ${pageId}` : ''}`);
-}
-
-export function childIds(shape: ShapeRecord | undefined): Uuid[] {
-  return (shape?.['shapes'] as Uuid[] | undefined) ?? [];
 }
 
 /** `id` and its descendants in Penpot's clone order (pre-order, children in `shapes` order). */
@@ -421,10 +419,6 @@ export function componentFullName(c: ComponentRecord): string {
 
 export function clone<T>(v: T): T {
   return v === undefined ? v : structuredClone(v);
-}
-
-export function isFrame(s: ShapeRecord | undefined): boolean {
-  return s?.type === 'frame';
 }
 
 /** frameId a child of `parent` gets: the parent if it is a board, else the parent's frame. */

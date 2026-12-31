@@ -191,18 +191,21 @@ export function appliableAttrs(
 // Attribute names given by callers
 // ---------------------------------------------------------------------------
 
-const ALL_ATTRS = new Set<string>([
+/** Every token attribute key Penpot knows (`all-keys` in `types/token.cljc`), camelCase. */
+export const TOKEN_ATTR_KEYS: readonly TokenAttr[] = [
+  ...AXIS_KEYS,
   ...RADIUS_KEYS,
   ...COLOR_KEYS,
   ...SIZING_KEYS,
   ...SPACING_KEYS,
   ...STROKE_WIDTH_KEYS,
-  ...AXIS_KEYS,
-  ...TYPOGRAPHY_KEYS,
   'rotation',
   'opacity',
   'shadow',
-]);
+  ...TYPOGRAPHY_KEYS,
+];
+
+const ALL_ATTRS: ReadonlySet<string> = new Set(TOKEN_ATTR_KEYS);
 
 /** Group names a caller may use instead of listing the keys. */
 const ATTR_ALIASES: Readonly<Record<string, readonly TokenAttr[]>> = {
