@@ -140,6 +140,8 @@ with a warning, so a selector can mix types.
   `color` is a text's `fill`; on another layer it is refused.
 - `stroke` (a colour): recolours the strokes the layer has, keeping their
   width, style and alignment; without strokes, one of 1px inside.
+  On a group, `stroke` / `border` / `strokes` go to the layers inside, as the
+  editor's (a colour to those with a stroke, or to all when none has), warned.
 - `textAlign`, `textDirection` (paragraphs) and `verticalAlign` (root) of a
   text; `growType` (one that hugs an axis the text fills is warned: the fill
   has no effect).

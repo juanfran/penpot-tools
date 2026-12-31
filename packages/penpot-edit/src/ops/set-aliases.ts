@@ -408,7 +408,6 @@ const ELSEWHERE: Record<string, string> = {
   flip: "flipX / flipY (true / false), or the flip op ({op:'flip', axis:'horizontal' | 'vertical'})",
   flipH: "flipX: true, or the flip op ({op:'flip', axis:'horizontal'})",
   flipV: "flipY: true, or the flip op ({op:'flip', axis:'vertical'})",
-  stroke: "border:'1px solid #ddd' (inside the box), or strokes",
   borderColor: "stroke:'#ddd' (recolours the strokes it has), or border:'1px solid #ddd'",
   borderWidth: "border:'1px solid #ddd', or strokes",
   outline: "strokes (strokeAlignment:'outer')",

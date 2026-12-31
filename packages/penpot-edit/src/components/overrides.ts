@@ -18,6 +18,9 @@ import {
   applySetProps,
   checkSetProps,
   FONT_KEYS,
+  readStroke,
+  recolourStrokes,
+  setGroupStrokes,
   TOKEN_KEYS_OF,
   warnLost,
   withGaps,
@@ -216,7 +219,8 @@ export function recolorVectorsInto(
  * `width`/`height` (resize the shape; its children follow their
  * constraints) and `color` (a colour, or a colour token's name, recolouring
  * a text's fill, else the strokes and fills of the vector layers inside, `recolorVectorsInto`;
- * `colorToken` binds a token to the given colour) and the text style keys of
+ * `colorToken` binds a token to the given colour), `stroke` as in `edit set`
+ * (a group's goes to the layers inside) and the text style keys of
  * `edit set` (`fontFamily`, `fontSize`, `fontWeight`, `fontStyle`,
  * `lineHeight`, `letterSpacing`), written by `set`'s own code into the
  * text's paragraphs and runs. No `ignoreTouched`: Penpot marks each attr's
@@ -252,6 +256,14 @@ export function planOverride(
   }
   const before = new PlanContext(b.scratch, pageId);
   warnLost(before, copyShapeId, shape as ShapeRecord, rest, textColor ? 'color' : fillKey);
+  let groupStroke: Rec | undefined;
+  const recolouredStroke = 'stroke' in rest;
+  if (shape.type === 'group' && ('stroke' in rest || 'strokes' in rest)) {
+    groupStroke = recolouredStroke ? { stroke: rest['stroke'] } : { strokes: rest['strokes'] };
+    delete rest['strokes'];
+  } else if (recolouredStroke)
+    rest['strokes'] = recolourStrokes(before, shape as ShapeRecord, rest['stroke'] as Rec);
+  delete rest['stroke'];
   for (const w of before.warnings) b.warn(w);
   const style: Rec = {};
   for (const k of FONT_KEYS)
@@ -292,7 +304,9 @@ export function planOverride(
   }
   const byValue = [...Object.keys(rest), ...Object.keys(style), ...Object.keys(geo)]
     .flatMap((k) => (k === 'layoutGap' && gaps.length ? gaps : [k]))
-    .filter((k) => !(k === 'fills' && textColor?.token));
+    .filter((k) => !(k === 'fills' && textColor?.token))
+    // a colour alone keeps the token on the width
+    .map((k) => (k === 'strokes' && recolouredStroke ? 'stroke' : k));
   // a text is painted by the fills of its runs (as edit set): the shape-level
   // fills alone would change nothing that shows (Penpot's
   // `update-text-with-function` drops them)
@@ -338,6 +352,11 @@ export function planOverride(
       },
     });
   if (styled) setTextStyle(b, pageId, copyShapeId, style, opts.catalog);
+  if (groupStroke) {
+    const ctx = new PlanContext(b.scratch, pageId);
+    setGroupStrokes(ctx, copyShapeId, groupStroke);
+    emitFrom(b, ctx);
+  }
   if (recolor) recolorVectorsInto(b, pageId, copyShapeId, recolor, `"${String(shape.name)}"`);
   if ('width' in geo || 'height' in geo) {
     const cur = b.shape(pageId, copyShapeId)!;
@@ -405,6 +424,10 @@ function setTextStyle(
   const ctx = new PlanContext(b.scratch, pageId);
   const p = checkSetProps(ctx, style);
   applySetProps(ctx, id, p, catalog ? { catalog } : {});
+  emitFrom(b, ctx);
+}
+
+function emitFrom(b: PlanBuilder, ctx: PlanContext): void {
   b.emit(...ctx.changes);
   for (const w of ctx.warnings) b.warn(w);
 }
@@ -414,6 +437,7 @@ const OVERRIDE_EXTRAS = [
   'text',
   'color',
   'colorToken',
+  'stroke',
   'x',
   'y',
   'width',
@@ -439,6 +463,8 @@ function overrideAttrs(b: PlanBuilder, attrs: Rec): { props: Rec; fillKey?: stri
   if (x.errors.length) throw new ComponentError(x.errors.join('; '));
   if (x.read.length) b.warn(`props read as Penpot attributes: ${x.read.join(', ')}`);
   const out = x.props;
+  const badStroke = readStroke(out);
+  if (badStroke) throw new ComponentError(badStroke);
   // a size / position in px: a number, or "260" / "260px" as CSS writes it
   for (const k of ['x', 'y', 'width', 'height']) {
     const v = out[k];
