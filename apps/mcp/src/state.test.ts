@@ -219,7 +219,9 @@ describe('explainPenpotError', () => {
       body: { type: 'not-found', code: 'object-not-found' },
     });
     expect(r.reason).toBe('no-edit-permission');
-    expect(r.message).toMatch(/Viewer role.*another account or team/);
+    expect(r.message).toMatch(
+      /Viewer role.*another account or team, is deleted, or the id is wrong/,
+    );
     expect(r.message).not.toMatch(/not exist/);
   });
 

@@ -535,13 +535,13 @@ export function explainPenpotError(args: { method: string; status: number; body:
       reason: 'no-edit-permission',
       message:
         `${prefix}: the connected account cannot edit it: a Viewer role in its team, or it ` +
-        "belongs to another account or team (Penpot doesn't say which).",
+        "belongs to another account or team, is deleted, or the id is wrong (Penpot doesn't say which).",
     };
   }
   if (status === 404 && code === 'object-not-found') {
     return {
       reason: 'not-found',
-      message: `${prefix}: the connected account cannot open it; it may belong to another account or team.`,
+      message: `${prefix}: the connected account cannot open it; it may belong to another account or team, be deleted, or the id is wrong.`,
     };
   }
   if (status === 403) {
