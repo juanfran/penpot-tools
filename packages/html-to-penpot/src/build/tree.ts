@@ -1,7 +1,7 @@
 import type { Shape, Uuid } from '@penpot-tools/converter/types';
 import { hintName, layerName, nodeLabel, nodeText, textLayerName } from './names';
 import { groupGeometry, isIdentity, type Matrix, type Points } from '@penpot-tools/penpot-geom';
-import { didYouMeanNames } from '@penpot-tools/penpot-model';
+import { didYouMeanNames, SHAPE_TYPES } from '@penpot-tools/penpot-model';
 import type { FontCatalog, GrowType, PenpotTextContent } from '@penpot-tools/penpot-text';
 import type { MediaSize, MeasuredNode, MeasuredRect } from '../types';
 import { fillsFromComputed } from '../visual/fills';
@@ -152,17 +152,7 @@ function rootFallbackName(node: MeasuredNode, kind: string): string {
 }
 
 const SIZINGS = new Set(['fix', 'fill', 'auto']);
-const FORCED_TYPES = new Set([
-  'frame',
-  'group',
-  'rect',
-  'circle',
-  'text',
-  'image',
-  'path',
-  'bool',
-  'svg-raw',
-]);
+const FORCED_TYPES: ReadonlySet<string> = new Set(SHAPE_TYPES);
 
 /** Sizing of a flex/grid board outside any layout. */
 function ownSizing(hug: { hugH: boolean; hugV: boolean }): Record<string, string> {

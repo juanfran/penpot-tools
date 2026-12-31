@@ -125,6 +125,11 @@ describe('var() in <style> rules links tokens on import', () => {
     const inline = tokensByPath(b.objects, b.plan.rootIds);
     expect(Object.keys(inline).length).toBeGreaterThan(20);
     expect(rules).toEqual(inline);
+    // a typography token replaces the atomic font size
+    expect(rules['Pricing Desktop / Hero / Title']).toEqual({
+      typography: 'type.heading',
+      fill: 'color.text',
+    });
     expect(rules['Pricing Desktop / Tiers / Card Pro']).toMatchObject({
       fill: 'color.surface',
       strokeColor: 'color.accent',
