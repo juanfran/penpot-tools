@@ -705,8 +705,9 @@ describe('update-main on a copy of a library component', () => {
     expect(up.text).toMatch(/get its library-update notice/);
     const writeIds = [...up.text.matchAll(/writeId ([0-9a-f-]{36})/g)].map((m) => m[1]!);
     expect(new Set(writeIds).size).toBe(2);
-    // undo: this file's first, then the library's
-    for (const id of [writeIds[1]!, writeIds[0]!]) {
+    // undo, in the order the answer gives: the library's first, then this file's
+    expect(up.text).toMatch(/undo: the library's writeId first, then this file's/);
+    for (const id of [writeIds[0]!, writeIds[1]!]) {
       const u = await h!.callTool('undo', { writeId: id });
       expect(u.isError, u.text).toBe(false);
     }

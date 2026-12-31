@@ -42,7 +42,7 @@ import {
 } from '../index.ts';
 import type { Objects, Rec } from '../model.ts';
 import { sweepStale, trackFiles } from './cleanup.ts';
-import { PenpotOracle } from './oracle.ts';
+import { EditorSaveRefused, PenpotOracle } from './oracle.ts';
 import { compareTrees, IdMap } from './twins.ts';
 
 const CONF = conformanceEnv();
@@ -635,9 +635,9 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     expect(appRes.status, JSON.stringify(appRes.warnings)).toBe('written');
     const oursLib = await objs(L, lp);
     const oursApp = await objs(C.ours, page.ours);
-    // undone, the consumer first: the library is as it was for the editor
-    await write(C.ours, () => raw(appRes.plan.inverse));
+    // undone, the library first: it is as it was for the editor
     await write(L, () => raw(libRes.plan.inverse));
+    await write(C.ours, () => raw(appRes.plan.inverse));
     expect(((await objs(L, lp))[K['bg']!]!['fills'] as Rec[])[0]!['fillColor']).not.toBe('#00ff88');
     const revn0 = (await client.getFile(L)).revn;
     // theirs: the editor's "Update main component" on the twin copy
@@ -749,16 +749,37 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
       expect(await oracle.validate()).toEqual({});
       expect(oracle.errors).toEqual([]);
     }
-    // undone, the consumer first: the library is as it was for the editor
-    await write(C.ours, () => raw(appRes.plan.inverse));
+    // undone, the library first (the consumer's other Card copy gets back a
+    // layer that points at the main's old one: refused while the library
+    // lacks it): the library is as it was for the editor
     await write(L, () => raw(libRes.plan.inverse));
+    await write(C.ours, () => raw(appRes.plan.inverse));
     const revn0 = (await client.getFile(L)).revn;
     await oracle.open(C.theirs, page.theirs);
-    const theirsBefore = kidIds(await objs(C.theirs, page.theirs), roots.theirs['c2']!);
-    await oracle.emitUntilCalled(
-      `${LIBS}.update_component_sync(P.uuid('${roots.theirs['c2']}'), P.uuid('${L}'))`,
-      'update-file-library-sync-status',
-    );
+    const theirs0 = await objs(C.theirs, page.theirs);
+    const theirsBefore = kidIds(theirs0, roots.theirs['c2']!);
+    // The editor saves this file before the library. Where the instance
+    // validates each save (2.21), the sync of the other copy points at main
+    // layers the library does not have yet: refused, and the editor undoes it.
+    let refused = '';
+    await oracle
+      .emitUntilCalled(
+        `${LIBS}.update_component_sync(P.uuid('${roots.theirs['c2']}'), P.uuid('${L}'))`,
+        'update-file-library-sync-status',
+      )
+      .catch((e: unknown) => {
+        if (!(e instanceof EditorSaveRefused)) throw e;
+        refused = e.message;
+      });
+    if (refused) {
+      // it undoes the library's change with it: nothing of Penpot's to compare
+      expect(refused).toMatch(/missing-slot.*ref-shape-not-found/s);
+      expect((await client.getFile(L)).revn).toBe(revn0);
+      expect(kidIds(await objs(C.theirs, page.theirs), roots.theirs['c1']!)).toEqual(
+        kidIds(theirs0, roots.theirs['c1']!),
+      );
+      return;
+    }
     expect(oracle.errors).toEqual([]);
     await expect
       .poll(async () => (await client.getFile(L)).revn, { timeout: 20_000, interval: 500 })
