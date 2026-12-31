@@ -12,12 +12,7 @@ import { htmlToChanges, measureHtml } from './index';
 
 const PAGE_ID = '00000000-0000-0000-0000-000000000001' as Uuid;
 
-interface AddObjChange {
-  type: 'add-obj';
-  obj: Shape;
-}
-
-function objectsFromChanges(changes: unknown[]): Record<string, Shape> {
+function objectsFromChanges(changes: Change[]): Record<string, Shape> {
   const out: Record<string, Shape> = {};
   for (const c of changes) if (c.type === 'add-obj') out[c.obj.id] = c.obj;
   return out;
