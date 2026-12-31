@@ -60,4 +60,17 @@ describe('form controls', () => {
     expect(named('Fixed')['width']).toBe(120);
     expect(named('Plain')['layoutItemHSizing']).toBe('fix');
   });
+
+  it.each([
+    ['input.a{width:100%} :where(.form input.a){width:90px}'],
+    ['.form .a{width:100%} input:not(.b){width:90px}'],
+    [':where(select, input){width:100%}'],
+  ])('reads the width of the rule that wins in CSS: %s', async (css) => {
+    const built = await buildShapesFromHtml(
+      `<style>${css}</style><div class="form" style="width:300px;display:flex;flex-direction:column;align-items:flex-start"><input class="a" data-name="In"></div>`,
+      { pageId: PAGE_ID, autoLoadFonts: false, rootPosition: { x: 0, y: 0 } },
+    );
+    const input = (built.shapes as unknown as Rec[]).find((s) => s['name'] === 'In')!;
+    expect(input['layoutItemHSizing']).toBe('fill');
+  });
 });

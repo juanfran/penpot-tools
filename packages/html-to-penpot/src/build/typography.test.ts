@@ -35,6 +35,12 @@ describe('data-typography', () => {
     ).toEqual(['A & B', 'C']);
   });
 
+  it('reads a character code no character has as the DOM does, without throwing', () => {
+    expect(typographyRefsInHtml('<p data-typography="A&#1114112;&#x0;">x</p>')).toEqual([
+      'A\ufffd\ufffd',
+    ]);
+  });
+
   it('forces the typography on its element and inherits it below; unknown names listed', () => {
     const r = resolveTypographies(
       `<div data-typography="H1"><p data-typography="Nope">x</p></div>`,

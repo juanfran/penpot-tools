@@ -86,7 +86,10 @@ function collectTokenCssLines(tokens: unknown, prefix = ''): [string, string][] 
 
 function entriesToCss(entries: [string, string][]): string | undefined {
   if (entries.length === 0) return undefined;
-  const lines = entries.map(([name, value]) => `    --${cssVarIdent(name)}: ${value};`).sort();
+  // A name several sets define keeps the last one's value.
+  const lines = [...new Map(entries)]
+    .map(([name, value]) => `    --${cssVarIdent(name)}: ${value};`)
+    .sort();
   return `:root {\n${lines.join('\n')}\n  }`;
 }
 
@@ -152,11 +155,12 @@ function collectThemes(
 
 export function extractTokenSetsFromTokensLib(tokensLib: unknown): FileTokenSet[] {
   const definitions = collectTokenSetDefinitions(transitGet(tokensLib, 'sets'));
-  const byName = new Map(definitions.map((set) => [set.name, set]));
   const activeThemePaths = collectActiveThemePaths(transitGet(tokensLib, 'active-themes'));
 
   const themes = collectThemes(transitGet(tokensLib, 'themes')).flatMap((theme) => {
-    const entries = theme.sets.flatMap((setName) => byName.get(setName)?.entries ?? []);
+    // in the library's set order, as Penpot merges them (a theme's sets have none)
+    const inTheme = new Set(theme.sets);
+    const entries = definitions.flatMap((set) => (inTheme.has(set.name) ? set.entries : []));
     const css = entriesToCss(entries);
     return css
       ? [

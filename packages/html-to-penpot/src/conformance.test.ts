@@ -17,6 +17,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { captureWithRetry } from '@penpot-tools/chromium';
 import { chromium } from 'playwright';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Uuid } from '@penpot-tools/converter/types';
@@ -193,7 +194,7 @@ async function screenshotHtml(html: string, baseUrl: string): Promise<Buffer> {
       await document.fonts.ready;
     });
     const el = page.locator('#root > *').first();
-    return await el.screenshot({ omitBackground: true });
+    return await captureWithRetry(() => el.screenshot({ omitBackground: true }));
   } finally {
     await browser.close();
   }

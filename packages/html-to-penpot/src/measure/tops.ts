@@ -36,6 +36,7 @@
  * they sit side by side, `gap` apart, top-aligned at `at`.
  */
 import type { MeasuredNode } from '../types';
+import { SPECIFICITY_SOURCE } from './specificity';
 
 /** `data-viewport="1440"`: the width a top-level element (a screen) is laid out in. */
 export const VIEWPORT_ATTR = 'data-viewport';
@@ -241,13 +242,7 @@ export const TOPS_SOURCE = String.raw`(opts) => {
     if (owner && owner.hasAttribute && (owner.hasAttribute('data-penpot-preflight') || owner.hasAttribute('data-penpot-walker') || owner.hasAttribute('data-penpot-defaults') || owner.hasAttribute('data-penpot-fonts'))) continue;
     try { collect(sheet.cssRules); } catch (e) {}
   }
-  function specificity(sel) {
-    const s = sel.replace(/::?[a-zA-Z-]+\(/g, '(');
-    const ids = (s.match(/#[\w-]+/g) || []).length;
-    const cls = (s.match(/(\.[\w-]+|\[[^\]]*\]|:[\w-]+)/g) || []).length;
-    const tags = (s.replace(/#[\w-]+|\.[\w-]+|\[[^\]]*\]|:[\w-]+/g, ' ').match(/[a-zA-Z][\w-]*/g) || []).length;
-    return ids * 10000 + cls * 100 + tags;
-  }
+  ${SPECIFICITY_SOURCE}
   function authored(el, prop) {
     let best = '';
     let rank = -1;
@@ -255,8 +250,8 @@ export const TOPS_SOURCE = String.raw`(opts) => {
       const v = rule.style.getPropertyValue(prop);
       if (!v) return;
       let spec = -1;
-      for (const sel of String(rule.selectorText || '').split(',')) {
-        try { if (el.matches(sel.trim())) spec = Math.max(spec, specificity(sel)); } catch (e) {}
+      for (const sel of splitSelectors(rule.selectorText || '')) {
+        try { if (el.matches(sel)) spec = Math.max(spec, specificity(sel)); } catch (e) {}
       }
       if (spec < 0) return;
       const r = (rule.style.getPropertyPriority(prop) === 'important' ? 1e9 : 0) + spec * 1e4 + order;
@@ -395,7 +390,7 @@ export const TOPS_SOURCE = String.raw`(opts) => {
     const add = (style) => { for (let i = 0; i < style.length; i++) if (style[i].indexOf('--') === 0 && !out.includes(style[i])) out.push(style[i]); };
     for (const rule of rules) {
       let hit = false;
-      for (const sel of String(rule.selectorText || '').split(',')) {
+      for (const sel of splitSelectors(rule.selectorText || '')) {
         try { if (body.matches(sel.trim())) hit = true; } catch (e) {}
       }
       if (hit) add(rule.style);

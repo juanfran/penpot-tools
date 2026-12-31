@@ -52,3 +52,12 @@ describe('tokens on the runs of a merged text', () => {
     );
   }, 20_000);
 });
+
+describe('tokens of <style> rules', () => {
+  it('a :where() rule weighs nothing, whatever it holds', async () => {
+    const { text } = await textOf(
+      `<style>p{color:var(--color-fg, #111)} :where(.a .b p){color:var(--color-muted, #999)}</style><div class="a" data-name="A"><div class="b"><p data-name="T">One</p></div></div>`,
+    );
+    expect(text['appliedTokens']).toEqual({ fill: 'color.fg' });
+  }, 20_000);
+});

@@ -34,7 +34,7 @@ import type { ReplicaFile, Uuid } from '../types.ts';
 import { PlanContext } from './context.ts';
 import { buildExport, type ExportInput } from './prototype.ts';
 import { resizeLayer } from './resize.ts';
-import { expandSetAliases, fill, px } from './set-aliases.ts';
+import { DEFAULT_STROKE, expandSetAliases, fill, px, stroke } from './set-aliases.ts';
 import {
   fixFlexSizing,
   flowsReversed,
@@ -134,6 +134,8 @@ export const SET_KEYS: readonly string[] = [
   'hideInViewer',
   // of a text: its fills
   'color',
+  // the colour of its strokes, the rest of them kept
+  'stroke',
   // one side of `layoutGap`
   'rowGap',
   'columnGap',
@@ -153,6 +155,7 @@ const RADIUS_TYPES = new Set(['rect', 'frame', 'image']);
 export const TOKEN_KEYS_OF: Record<string, string[]> = {
   fills: ['fill'],
   strokes: ['strokeColor', 'strokeWidth'],
+  stroke: ['strokeColor'],
   r1: ['r1'],
   r2: ['r2'],
   r3: ['r3'],
@@ -237,6 +240,8 @@ export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
     if (typeof f === 'string') ctx.fail(`props.color: ${f}`);
     p['color'] = (f as Rec)['fills'];
   }
+  const badStroke = readStroke(p);
+  if (badStroke) ctx.fail(badStroke);
   if (p['radius'] !== undefined) {
     const r = p['radius'];
     const four = typeof r === 'number' ? [r, r, r, r] : r;
@@ -292,6 +297,65 @@ export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
   return p;
 }
 
+/** Read `p.stroke` in place: its colour, or a whole border as `strokes`. Returns what is wrong. */
+export function readStroke(p: Rec): string | undefined {
+  if (p['stroke'] === undefined) return undefined;
+  if (p['strokes'] !== undefined) return 'props: give either stroke or border / strokes';
+  const st = stroke(p['stroke']);
+  if (typeof st === 'string') return `props.stroke: ${st}`;
+  if ('color' in st) p['stroke'] = st.color;
+  else {
+    p['strokes'] = st.strokes;
+    delete p['stroke'];
+  }
+  return undefined;
+}
+
+/** The strokes of `s` in `color`, the rest of each kept; one of 1px inside when it has none. */
+export function recolourStrokes(ctx: PlanContext, s: ShapeRecord, color: Rec): Rec[] {
+  const had = (s['strokes'] as Rec[] | undefined) ?? [];
+  if (had.some((st) => st['strokeColorGradient'] || st['strokeImage']))
+    ctx.warn(
+      `${ctx.describe(s.id as Uuid)}: stroke replaced a gradient or image stroke by the colour`,
+    );
+  return (had.length ? had : [DEFAULT_STROKE]).map((st: Rec) => {
+    const {
+      strokeColorGradient: _g,
+      strokeImage: _i,
+      strokeColorRefId: _r,
+      strokeColorRefFile: _f,
+      ...kept
+    } = st;
+    return { ...kept, ...color };
+  });
+}
+
+/**
+ * `stroke` / `strokes` of a group: Penpot draws none on it, and its editor
+ * edits those of the layers inside (`type->read-mode` in
+ * `options/shapes/multiple.cljs`: nested groups open, boards and booleans
+ * whole, images out). A colour goes to the ones with a stroke, or to all when
+ * none has one.
+ */
+export function setGroupStrokes(ctx: PlanContext, id: Uuid, props: Rec): void {
+  const inside = (g: Uuid): Uuid[] =>
+    ctx.children(g).flatMap((k) => {
+      const type = ctx.need(k).type;
+      return type === 'group' ? inside(k) : type === 'image' ? [] : [k];
+    });
+  const all = inside(id);
+  const stroked = all.filter((k) => (ctx.need(k)['strokes'] as Rec[] | undefined)?.length);
+  const ids = 'stroke' in props && stroked.length ? stroked : all;
+  for (const k of ids) applySetProps(ctx, k, props);
+  const shown = ids.slice(0, 5).map((k) => ctx.describe(k));
+  ctx.warn(
+    `${ctx.describe(id)} is a group, and Penpot draws no stroke on a group: ` +
+      (ids.length
+        ? `set on ${ids.length} layer${ids.length === 1 ? '' : 's'} inside, as its editor does: ${shown.join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}`
+        : 'nothing inside takes one'),
+  );
+}
+
 /** Apply already-checked props to one shape. */
 export function applySetProps(
   ctx: PlanContext,
@@ -311,6 +375,20 @@ export function applySetProps(
   }
   const gaps = (['rowGap', 'columnGap'] as const).filter((k) => k in props);
   if (gaps.length) props = withGaps(s, props);
+  if (s.type === 'group' && ('stroke' in props || 'strokes' in props)) {
+    const { stroke: color, strokes, ...rest } = props;
+    setGroupStrokes(ctx, id, color ? { stroke: color } : { strokes });
+    const names = ALIASED.get(props);
+    props = rest;
+    if (names) ALIASED.set(props, names);
+  }
+  const recolour = 'stroke' in props;
+  if (recolour) {
+    const { stroke: color, ...rest } = props;
+    const names = ALIASED.get(props);
+    props = { ...rest, strokes: recolourStrokes(ctx, s, color as Rec) };
+    if (names) ALIASED.set(props, names);
+  }
   // A CSS `background` colour stands for a solid fill: on a layer painted by
   // an image or a gradient it would silently drop that paint.
   const bg = ALIASED.get(props)?.get('fills');
@@ -340,7 +418,7 @@ export function applySetProps(
       continue;
     }
     attrs[k] = props[k];
-    byValue.add(k);
+    byValue.add(k === 'strokes' && recolour ? 'stroke' : k);
   }
   // Penpot's editor stores a gradient / image paint at opacity 1 (import and
   // patch do too); without it the opacity is left to each renderer's default.

@@ -621,6 +621,8 @@ export interface FrameShape extends ShapeCommon {
   shapes: Uuid[];
 
   // ── Flex layout ────────────────────────────────────────────
+  /** The layout as Penpot stores it. */
+  layout?: LayoutType;
   layoutType?: LayoutType;
   layoutFlexDir?: FlexDirection;
   layoutAlignContent?: FlexAlign;

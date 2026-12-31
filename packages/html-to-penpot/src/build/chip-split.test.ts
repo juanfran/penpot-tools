@@ -171,6 +171,22 @@ describe('splitChipPatterns', () => {
     expect(child.textVerticalAlign).toBe('center');
   });
 
+  it('packs a justify-content: right label at the right', () => {
+    const chip = leaf({
+      index: 0,
+      rect: { x: 0, y: 0, width: 200, height: 40 },
+      text: 'Go',
+      cs: {
+        backgroundColor: 'rgb(30, 33, 40)',
+        display: 'flex',
+        flexDirection: 'row',
+        justifyContent: 'right',
+        textAlign: 'start',
+      },
+    });
+    expect(splitChipPatterns([chip])[1]!.computedStyle.textAlign).toBe('right');
+  });
+
   it('respects flex-direction: column when mapping centring axes', () => {
     // With column direction, justify-content drives the vertical (main) axis
     // and align-items drives the horizontal (cross) axis. A column-flex chip

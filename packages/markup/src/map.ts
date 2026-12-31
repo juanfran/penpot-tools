@@ -1843,15 +1843,7 @@ function inferSizingOf(
   const dim = decls.get(axis === 'h' ? 'width' : 'height');
   const main = parentLayout === 'flex' && (axis === 'h') === parentRow;
   if (main) {
-    const flex = decls.get('flex');
-    const grow = decls.get('flex-grow');
-    const g =
-      grow !== undefined
-        ? parseFloat(grow)
-        : flex !== undefined
-          ? parseFloat(splitTopLevel(flex, ' ')[0]!)
-          : 0;
-    if (g > 0) return 'fill';
+    if (flexGrowOf(decls) > 0) return 'fill';
   }
   // `align-self: stretch` on the cross axis of a flex parent fills it (the
   // dialect's fill, as the import reads a stretched child)

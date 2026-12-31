@@ -19,7 +19,9 @@ describe('detectFontFamilies', () => {
   it('skips generic families and var(...) references', () => {
     const html = `<div style="font-family: serif">x</div>
                   <div style="font-family: var(--brand-font, sans-serif)">y</div>
-                  <div style="font-family: monospace">z</div>`;
+                  <div style="font-family: monospace">z</div>
+                  <div style="font-family: -apple-system, BlinkMacSystemFont, sans-serif">m</div>
+                  <div style="font-family: BlinkMacSystemFont, 'Segoe UI'">b</div>`;
     expect(detectFontFamilies(html)).toEqual([]);
   });
 

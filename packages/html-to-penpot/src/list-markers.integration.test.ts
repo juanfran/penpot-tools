@@ -3,6 +3,7 @@
  * content; the import writes them as text, where Chromium draws them.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { captureWithRetry } from '@penpot-tools/chromium';
 import { chromium, type Browser, type Page } from 'playwright';
 import type { Uuid } from '@penpot-tools/converter/types';
 import { buildShapesFromHtml, PREFLIGHT_CSS } from './index';
@@ -53,9 +54,9 @@ describe('list markers vs Chromium', () => {
     await page.setContent(
       `<style>${PREFLIGHT_CSS}</style><div id="penpot-inner" style="font:16px Arial">${html}</div>`,
     );
-    const before = await page.screenshot();
+    const before = await captureWithRetry(() => page.screenshot());
     await page.evaluate(LIST_MARKERS_SOURCE);
-    const after = await page.screenshot();
+    const after = await captureWithRetry(() => page.screenshot());
     const scan = await page.evaluate(
       async ([a, b]) => {
         const load = (src: string) =>

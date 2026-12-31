@@ -9,6 +9,9 @@ import {
   didYouMean,
   resolveSelectorRefs,
   findShapes,
+  formulaToProperties,
+  propertiesToFormula,
+  variantComponents,
   getComponent,
   isNoopWarning,
   labelError,
@@ -357,6 +360,37 @@ function ownComponentOnly(
   );
 }
 
+/**
+ * A delete takes what names one component only: its id, its whole `path /
+ * name`, or the values of one variant. Anything looser, sent again, finds and
+ * deletes the next one: "Icon", then "Old / Icon"; a set, then each variant.
+ */
+function oneByName(file: ReplicaFile, op: Op, given: string, id: Uuid): void {
+  const c = getComponent(file, id)!;
+  const formula = typeof op['variant'] === 'string' ? op['variant'] : '';
+  if (given === c.id && !formula) return;
+  const whole = componentFullName(c);
+  const parts = given.split('/').map((p) => p.trim());
+  if (
+    given !== c.id &&
+    given !== c.variantId &&
+    parts.filter(Boolean).join(' / ').toLowerCase() !== whole.toLowerCase()
+  )
+    throw new ComponentError(
+      `delete: no component is named "${given}"; the closest is "${whole}" ${c.id}: pass that name or id to delete it`,
+    );
+  if (!c.variantId) return;
+  const asked = formulaToProperties(formula);
+  const fits = variantComponents(file, c.variantId).filter((v) =>
+    asked.every((a) => v.variantProperties?.some((p) => p.name === a.name && p.value === a.value)),
+  );
+  if (asked.length && fits.length === 1) return;
+  const list = fits.map((v) => `${propertiesToFormula(v.variantProperties ?? [])} ${v.id}`);
+  throw new ComponentError(
+    `delete: ${asked.length ? `${fits.length} variants of "${whole}" are ${formula}` : `"${whole}" is a variant set`}: pass the id of the one to delete: ${list.join('; ')} (the whole set: edit {op:"delete", ids:"${c.variantId}", force:true})`,
+  );
+}
+
 /** Ops that act on a whole variant set: any variant of it identifies the set. */
 const SET_LEVEL_OPS = new Set([
   'rename',
@@ -572,6 +606,7 @@ function planOne(
     case 'delete': {
       const c = componentOf(file, libraries, op, outs);
       ownComponentOnly(file, libraries, op, c);
+      oneByName(file, op, ref(str(op, 'component')!, outs, 'component'), c.componentId);
       return {
         plan: planDeleteComponent(file, c.componentId),
         out: { componentId: c.componentId, ids: [] },

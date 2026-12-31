@@ -3,8 +3,10 @@
  * (Penpot `update-component`): two writes, the library's first (its main
  * takes the copy's values), then this file's (the copy loses its overrides
  * and the copies of that component sync from the library as written). Each
- * is an ordinary journaled write: undo takes this file's writeId first, then
- * the library's.
+ * is an ordinary journaled write. Undo takes the library's writeId first, then
+ * this file's: undone, this file's copies point again at main layers the
+ * library's write may have removed, and Penpot refuses a reference to a layer
+ * the library does not have.
  */
 import {
   applyChanges,
@@ -45,7 +47,7 @@ export async function updateLibraryMain(call: LibraryMainCall): Promise<ToolResu
       `components update-main: the main is in library ${libraryId}, which is not linked to this file (or this token cannot open it): library link it, or edit the main where it is (fileId:"${libraryId}").`,
     );
   const p = planUpdateLibraryMain(file, lib, copyId, libraries);
-  const head = `components update-main: the main is in library "${lib.name}" ${lib.id}: two writes, the library's first, then this file's (undo: this file's writeId first, then the library's)`;
+  const head = `components update-main: the main is in library "${lib.name}" ${lib.id}: two writes, the library's first, then this file's (undo: the library's writeId first, then this file's)`;
   if (!p.library.changes.length) return ok(`${head}\n${p.library.warnings.join('\n')}`);
   const comp = p.library.componentId;
   const mainPage = pageOfShape(lib, p.library.mainId) ?? lib.data.pages[0]!;

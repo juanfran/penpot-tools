@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { planOverride } from '../components/index.ts';
 import { planEdit } from './plan.ts';
-import { frame, makeFile, obj, rect, roundTrip, seed, text, textContent } from './test-helpers.ts';
+import {
+  frame,
+  group,
+  makeFile,
+  obj,
+  rect,
+  roundTrip,
+  seed,
+  text,
+  textContent,
+} from './test-helpers.ts';
 import type { Shape, Uuid } from '../types.ts';
 
 type Rec = Record<string, any>;
@@ -30,6 +40,162 @@ function twoRuns(attrs: Rec) {
 
 const paragraph = (s: Rec) => s['content'].children[0].children[0];
 const red = [{ fillColor: '#ff0000', fillOpacity: 1 }];
+
+describe('set: stroke', () => {
+  const wide = {
+    strokeColor: '#111111',
+    strokeOpacity: 0.5,
+    strokeWidth: 4,
+    strokeAlignment: 'outer',
+    strokeStyle: 'dashed',
+  };
+  const libColor = '00000000-0000-0000-0000-0000000000cc';
+  const stop = { color: '#111111', opacity: 1 };
+  const withStrokes = (attrs: Rec) => {
+    const s = scene();
+    Object.assign(obj(s.f, s.f.pageId, s.dot.id) as Rec, attrs);
+    return s;
+  };
+
+  it('a colour recolours the strokes the layer has and keeps the rest of them', () => {
+    const { dot, set } = withStrokes({
+      strokes: [
+        { ...wide, strokeColorRefId: libColor, strokeColorRefFile: libColor },
+        { ...wide, strokeWidth: 1 },
+      ],
+      appliedTokens: { strokeColor: 'line', strokeWidth: 'thin' },
+    });
+    const { shape, plan } = set(dot.id, { stroke: '#ff0000' });
+    const red = { ...wide, strokeColor: '#ff0000', strokeOpacity: 1 };
+    expect(shape['strokes']).toEqual([red, { ...red, strokeWidth: 1 }]);
+    // the width was not set: its token stays
+    expect(shape['appliedTokens']).toEqual({ strokeWidth: 'thin' });
+    expect(plan.warnings.join()).toMatch(/token on strokeColor unapplied because stroke was set/);
+  });
+
+  it('a layer without strokes gets one of 1px inside', () => {
+    const { dot, set } = scene();
+    expect(set(dot.id, { stroke: 'rgba(255, 0, 0, 0.5)' }).shape['strokes']).toEqual([
+      {
+        strokeColor: '#ff0000',
+        strokeOpacity: 0.5,
+        strokeWidth: 1,
+        strokeAlignment: 'inner',
+        strokeStyle: 'solid',
+      },
+    ]);
+  });
+
+  it('a gradient stroke becomes the colour, said in a warning', () => {
+    const gradient = { type: 'linear', startX: 0, startY: 0, endX: 1, endY: 1, width: 1 };
+    const { dot, set } = withStrokes({
+      strokes: [
+        {
+          strokeWidth: 3,
+          strokeColorGradient: {
+            ...gradient,
+            stops: [
+              { ...stop, offset: 0 },
+              { ...stop, offset: 1 },
+            ],
+          },
+        },
+      ],
+    });
+    const { shape, plan } = set(dot.id, { stroke: '#ff0000' });
+    expect(shape['strokes']).toEqual([
+      { strokeWidth: 3, strokeColor: '#ff0000', strokeOpacity: 1 },
+    ]);
+    expect(plan.warnings.join()).toMatch(/stroke replaced a gradient or image stroke/);
+  });
+
+  /** Icon: a group of a stroked path-like rect, a filled one and a nested group with another stroked. */
+  const icon = () => {
+    const f = makeFile();
+    const at = { x: 0, y: 0, width: 24, height: 24 };
+    const g = group({ name: 'Icon', ...at });
+    const inner = group({ name: 'Inner', ...at, parentId: g.id });
+    const line = rect({ name: 'Line', ...at, parentId: g.id, strokes: [wide] });
+    const dot = rect({ name: 'Dot', ...at, parentId: g.id });
+    const deep = rect({ name: 'Deep', ...at, parentId: inner.id, strokes: [wide] });
+    seed(f, f.pageId, [g, line, dot, inner, deep]);
+    const set = (props: Rec) => {
+      const plan = planEdit(f, {
+        pageId: f.pageId,
+        ops: [{ op: 'set', ids: g.id, props } as never],
+      });
+      const post = roundTrip(f, plan);
+      const of = (id: Uuid) => ((obj(post, f.pageId, id) as Rec)['strokes'] ?? []) as Rec[];
+      return { plan, g: of(g.id), line: of(line.id), dot: of(dot.id), deep: of(deep.id), post };
+    };
+    return { f, g, line, dot, deep, set };
+  };
+
+  it("a group's stroke goes to the layers inside: the strokes they have are recoloured", () => {
+    const k = icon();
+    const r = k.set({ stroke: '#ff0000', opacity: 0.5 });
+    const now = { ...wide, strokeColor: '#ff0000', strokeOpacity: 1 };
+    expect([r.g, r.line, r.dot, r.deep]).toEqual([[], [now], [], [now]]);
+    expect(obj(r.post, k.f.pageId, k.g.id)).toMatchObject({ opacity: 0.5 });
+    expect(r.plan.warnings.join()).toMatch(
+      /"Icon".* is a group.*set on 2 layers inside.*Line.*Deep/,
+    );
+  });
+
+  it("a group's border goes to every layer inside; stroke too when none has one", () => {
+    const k = icon();
+    const b = k.set({ border: '2px solid #00ff00' });
+    expect(b.g).toEqual([]);
+    for (const s of [b.line, b.dot, b.deep])
+      expect(s).toMatchObject([{ strokeColor: '#00ff00', strokeWidth: 2 }]);
+    const none = k.set({ border: 'none' });
+    expect([none.line, none.dot, none.deep]).toEqual([[], [], []]);
+    for (const x of [k.line, k.deep]) (obj(k.f, k.f.pageId, x.id) as Rec)['strokes'] = [];
+    for (const s of Object.values(k.set({ stroke: '#ff0000' })).slice(2, 5))
+      expect(s).toMatchObject([{ strokeColor: '#ff0000', strokeWidth: 1 }]);
+  });
+
+  it('override takes the same stroke on a layer of a copy, a group too', () => {
+    const k = icon();
+    const post = (id: Uuid, props: Rec) => {
+      const f = structuredClone(k.f);
+      // copies, as far as an override looks at them
+      for (const s of [k.g, k.line, k.dot, k.deep])
+        (obj(f, f.pageId, s.id) as Rec)['shapeRef'] = libColor;
+      (obj(f, f.pageId, k.line.id) as Rec)['appliedTokens'] = {
+        strokeColor: 'a',
+        strokeWidth: 'b',
+      };
+      const plan = planOverride(f, id, props);
+      const now = roundTrip(f, plan);
+      return { plan, of: (x: { id: Uuid }) => obj(now, f.pageId, x.id) as Rec };
+    };
+    const red = { ...wide, strokeColor: '#ff0000', strokeOpacity: 1 };
+    const one = post(k.line.id, { stroke: '#ff0000' });
+    expect(one.of(k.line)).toMatchObject({ strokes: [red], appliedTokens: { strokeWidth: 'b' } });
+    expect(one.of(k.line)['touched']).toContain('stroke-group');
+    const all = post(k.g.id, { stroke: '#ff0000', opacity: 0.5 });
+    expect(all.of(k.g)).toMatchObject({ opacity: 0.5 });
+    for (const x of [k.line, k.deep]) expect(all.of(x)['strokes']).toEqual([red]);
+    expect(all.of(k.g)['strokes'] ?? []).toEqual([]);
+    expect(all.of(k.dot)['strokes'] ?? []).toEqual([]);
+    expect(all.plan.warnings.join()).toMatch(/set on 2 layers inside/);
+    expect(post(k.line.id, { stroke: '2px solid #00f' }).of(k.line)['strokes']).toMatchObject([
+      { strokeColor: '#0000ff', strokeWidth: 2 },
+    ]);
+    expect(() => post(k.line.id, { stroke: 'wavy' })).toThrow(/props\.stroke: expected a colour/);
+  });
+
+  it('a whole stroke or none is read as border', () => {
+    const { dot, set } = withStrokes({ strokes: [wide] });
+    expect(set(dot.id, { stroke: '2px solid #ff0000' }).shape['strokes']).toMatchObject([
+      { strokeColor: '#ff0000', strokeWidth: 2, strokeAlignment: 'inner' },
+    ]);
+    expect(set(dot.id, { stroke: 'none' }).shape['strokes']).toEqual([]);
+    expect(() => set(dot.id, { stroke: 'wavy' })).toThrow(/props\.stroke: expected a colour/);
+    expect(() => set(dot.id, { stroke: '#f00', border: 'none' })).toThrow(/stroke or border/);
+  });
+});
 
 describe('set: blurs and shadows', () => {
   it('backgroundBlur / backdropFilter: a number or CSS, beside a layer blur', () => {

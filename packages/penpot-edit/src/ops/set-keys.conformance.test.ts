@@ -81,6 +81,7 @@ const SAMPLES: Record<string, [{ id: Uuid }, unknown]> = {
       },
     ],
   ],
+  stroke: [box, '#112233'],
   shadow: [box, [shadow('drop-shadow')]],
   shadows: [box, [shadow('inner-shadow')]],
   blur: [box, { id: uuid(), type: 'layer-blur', value: 6, hidden: false }],

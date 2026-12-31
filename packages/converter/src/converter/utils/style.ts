@@ -1,3 +1,5 @@
+import { splitTopLevel } from './html-tree';
+
 /**
  * Joins multiple CSS style strings into a single string.
  *
@@ -34,11 +36,7 @@ export function mergeStyles(...parts: string[]): string {
   const valueByProp = new Map<string, string>();
 
   for (const part of parts) {
-    const decls = part
-      .split(';')
-      .map((d) => d.trim())
-      .filter(Boolean);
-    for (const decl of decls) {
+    for (const decl of splitTopLevel(part, ';')) {
       const colon = decl.indexOf(':');
       if (colon === -1) continue;
       const prop = decl.slice(0, colon).trim().toLowerCase();
