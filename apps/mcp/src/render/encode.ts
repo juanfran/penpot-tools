@@ -26,7 +26,7 @@ export function rasterFormatOf(path: string): RasterFormat | undefined {
   return undefined;
 }
 
-const chromium = renderChromium('image encoder');
+const chromium = renderChromium();
 
 const ENCODE_SOURCE = `async ([b64, type, quality]) => {
   const img = new Image();

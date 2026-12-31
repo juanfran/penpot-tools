@@ -51,7 +51,7 @@ img, video { max-width: 100%; height: auto; }
 // (`@penpot-tools/chromium`), in a context of its own.
 export { CHROMIUM_ARGS };
 
-const chromium = renderChromium('converter preview');
+const chromium = renderChromium();
 
 let signalsHooked = false;
 function hookSignals(): void {

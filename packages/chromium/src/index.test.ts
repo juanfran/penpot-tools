@@ -34,9 +34,9 @@ afterEach(() => vi.useRealTimers());
 describe('ChromiumPool', () => {
   it('launches lazily, once per set of flags', async () => {
     const { p, launched } = pool();
-    const a = p.user({ name: 'a' });
-    const b = p.user({ name: 'b' });
-    const r = p.user({ name: 'render', args: ['--font-render-hinting=none'] });
+    const a = p.user();
+    const b = p.user();
+    const r = p.user({ args: ['--font-render-hinting=none'] });
     expect(launched).toHaveLength(0);
     const [ba, bb] = await Promise.all([a.browser(), b.browser()]);
     expect(ba).toBe(bb);
@@ -45,13 +45,13 @@ describe('ChromiumPool', () => {
     const br = await r.browser();
     expect(br).not.toBe(ba);
     expect(launched[1]!.args).toEqual(['--font-render-hinting=none']);
-    expect(p.running).toBe(2);
+    expect(launched).toHaveLength(2);
   });
 
   it('closes after the idle period without holders, never while held', async () => {
     const { p, launched } = pool(1000);
-    const a = p.user({ name: 'a' });
-    const b = p.user({ name: 'b' });
+    const a = p.user();
+    const b = p.user();
     const closed = vi.fn();
     a.onClose(closed);
     a.retain();
@@ -80,8 +80,8 @@ describe('ChromiumPool', () => {
 
   it("a user's close keeps a browser another user holds", async () => {
     const { p, launched } = pool();
-    const a = p.user({ name: 'a' });
-    const b = p.user({ name: 'b' });
+    const a = p.user();
+    const b = p.user();
     a.retain();
     a.retain();
     b.retain();
@@ -99,8 +99,8 @@ describe('ChromiumPool', () => {
 
   it('a crash tells every user and the next use relaunches', async () => {
     const { p, launched } = pool();
-    const a = p.user({ name: 'a' });
-    const b = p.user({ name: 'b' });
+    const a = p.user();
+    const b = p.user();
     const seen: string[] = [];
     a.onClose(() => seen.push('a'));
     const off = b.onClose(() => seen.push('b'));
@@ -122,8 +122,8 @@ describe('ChromiumPool', () => {
       launched.push(new FakeBrowser(args));
       return launched.at(-1) as unknown as Browser;
     });
-    const measure = p.user({ name: 'measure' });
-    const render = p.user({ name: 'render', gpu: true });
+    const measure = p.user();
+    const render = p.user({ gpu: true });
     expect(await measure.browser()).not.toBe(await render.browser());
     expect(launches).toEqual([false, true]);
     // Closing it is not a crash.
@@ -141,7 +141,7 @@ describe('ChromiumPool', () => {
       if (fail) throw new Error('no chromium');
       return new FakeBrowser(args) as unknown as Browser;
     });
-    const a = p.user({ name: 'a' });
+    const a = p.user();
     await expect(a.use(async () => undefined)).rejects.toThrow('no chromium');
     expect(a.running).toBe(false);
     fail = false;

@@ -8,7 +8,7 @@ each; now users with the same flags share one.
 ```ts
 import { sharedChromium, closeAllChromium } from '@penpot-tools/chromium';
 
-const chromium = sharedChromium({ name: 'my measurer', args: [] });
+const chromium = sharedChromium();
 
 const out = await chromium.use(async (browser) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
