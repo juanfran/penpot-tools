@@ -6,10 +6,22 @@
 import { describe, expect, it } from 'vitest';
 import { simulate, type Change, type Uuid } from '@penpot-tools/penpot-edit';
 import { makeFile, seed } from '@penpot-tools/penpot-edit/testing';
+import { inferSizing } from '../map.ts';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
 import { charWidthText, frame, modsOf, rect, tagOf, text, uuid } from './helpers.ts';
+
+describe('inferSizing', () => {
+  it('reads the flex keywords as CSS does: auto grows, none does not', () => {
+    const main = (flex: string) =>
+      inferSizing(new Map([['flex', flex]]), 'h', 'flex', true, undefined, { type: 'rect' });
+    expect(main('auto')).toBe('fill');
+    expect(main('1')).toBe('fill');
+    expect(main('none')).toBe('fix');
+    expect(main('0 0 auto')).toBe('fix');
+  });
+});
 
 function dashboard() {
   const file = makeFile();
