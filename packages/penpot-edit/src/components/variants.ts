@@ -1013,7 +1013,7 @@ export function planSwitchVariant(
   opts: SwitchVariantOptions,
 ): WritePlan & { componentId: Uuid } {
   const libs = libraryMap(file, libraries);
-  const { objects, shape } = locateShape(file, copyHeadId);
+  const { shape } = locateShape(file, copyHeadId);
   if (!inCopy(shape) || !isInstanceHead(shape)) {
     throw new ComponentError(`"${String(shape.name)}" is not the root of a component copy`);
   }

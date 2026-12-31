@@ -100,7 +100,7 @@ function twoInRow() {
 
 describe('undo with derived changes since the write', () => {
   it('fix → fill, then the row grows: undo restores the fixed width', async () => {
-    const { p, board, a, b, common, objects } = twoInRow();
+    const { p, board, a, common, objects } = twoInRow();
     const w1 = await executeWrite({
       ...common,
       plan: plan([mod(p, a.id, { layoutItemHSizing: 'fill' })]),
@@ -160,7 +160,7 @@ describe('undo with derived changes since the write', () => {
   });
 
   it('fix → hug, then a child grows: undo restores the board size', async () => {
-    const { p, board, a, b, common, objects } = twoInRow();
+    const { p, board, a, common, objects } = twoInRow();
     const w1 = await executeWrite({
       ...common,
       plan: plan([mod(p, board.id, { layoutItemHSizing: 'auto' })]),
@@ -214,7 +214,7 @@ describe('undo with derived changes since the write', () => {
   });
 
   it('a value still derived after the undo keeps the layout one', async () => {
-    const { p, board, a, b, common, objects } = twoInRow();
+    const { p, a, b, common, objects } = twoInRow();
     // W1 fills B; W2 grows A, which narrows B and moves it; undo W1
     const w1 = await executeWrite({
       ...common,
