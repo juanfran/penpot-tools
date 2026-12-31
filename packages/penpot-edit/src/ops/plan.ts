@@ -289,7 +289,9 @@ function resolveTargets(
   if (errors.length) ctx.fail(errors.join('; '));
   const selector = resolveSelectorRefs(op.selector!, (r) => resolveRef(ctx, r, results));
   let ids = new PageQuery(ctx.work, ctx.pageId).select(selector);
-  const alt = ids.length ? undefined : byLastSegment(ctx.work, selector, [ctx.pageId]);
+  // a delete takes no near name: repeated, it would remove another layer
+  const alt =
+    ids.length || op.op === 'delete' ? undefined : byLastSegment(ctx.work, selector, [ctx.pageId]);
   if (alt) {
     ids = new PageQuery(ctx.work, ctx.pageId).select(alt.selector);
     if (ids.length) for (const note of alt.notes) ctx.warn(note);

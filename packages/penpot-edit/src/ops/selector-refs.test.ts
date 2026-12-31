@@ -49,3 +49,12 @@ it('a selector by the last part of a layer name acts on it and warns', () => {
   expect(plan.results[0]!.targets).toEqual([s.card]);
   expect(plan.warnings.join()).toContain(`"Small" taken as "Card / Small" ${s.card}`);
 });
+
+it('a delete takes only the name given: repeated, it removes no other layer', () => {
+  const s = scene();
+  const del = (selector: unknown) =>
+    planEdit(s.f, { pageId: s.p, ops: [{ op: 'delete', selector }] as never });
+  for (const selector of [{ name: 'Small' }, { within: { name: 'Small' } }])
+    expect(() => del(selector)).toThrow(/matched no shape .*did you mean: .*"Card \/ Small/);
+  expect(del({ name: 'Card / Small' }).results[0]!.targets).toEqual([s.card]);
+});
