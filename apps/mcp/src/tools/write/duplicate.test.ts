@@ -5,7 +5,7 @@
  * a free spot.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { frame, makeFile, seed } from '@penpot-tools/penpot-edit/testing';
+import { frame, makeFile, rect, seed } from '@penpot-tools/penpot-edit/testing';
 import { createTestServer, type TestServer } from '../../testing/test-server.ts';
 
 let h: TestServer | undefined;
@@ -29,5 +29,26 @@ describe('edit duplicate', () => {
       `duplicate "Card" ${id} landed at 250,0 200×100, over top-level board "Side" ${side.id}`,
     );
     expect(res.text).toContain(`edit {op:"move", ids:"${id}", x:500, y:0, relativeTo:"page"}`);
+  });
+
+  it('in a layout the answer says the copy’s place among its siblings', async () => {
+    const f = makeFile();
+    const nav = frame({ name: 'Nav', x: 0, y: 0, width: 300, height: 40, layout: 'flex' });
+    const link = (name: string, x: number) =>
+      rect({ name, parentId: nav.id, frameId: nav.id, x, y: 0, width: 50, height: 20 });
+    const [a, b] = [link('A', 0), link('B', 50)];
+    seed(f, f.pageId, [nav, b, a]);
+    h = await createTestServer({ files: [f] });
+    const last = await h.callTool('edit', {
+      dryRun: true,
+      ops: [{ op: 'duplicate', ids: b.id, name: 'C' }],
+    });
+    expect(last.isError, last.text).toBe(false);
+    expect(last.text).toMatch(/→ created [0-9a-f-]{36} at 100,0 50×20, item 3 of 3 in "Nav"/);
+    const first = await h.callTool('edit', {
+      dryRun: true,
+      ops: [{ op: 'duplicate', ids: b.id, index: 0, name: 'C' }],
+    });
+    expect(first.text).toContain('at 0,0 50×20, item 1 of 3 in "Nav"');
   });
 });

@@ -2405,6 +2405,10 @@ describe('file discovery', () => {
     // a fileId given wins, and a 404 still points at list_files
     const gone = await h!.callTool('get_html', { fileId: GONE, editable: true });
     expect(gone.text).toMatch(/HTTP 404 object-not-found.*list_files lists the files/);
+    expect(gone.text).toMatch(
+      /it may belong to another account or team, be deleted, or the id is wrong\. .*Connected as ".+" <.+@.+> on http:\S+\. To use another account call connect/,
+    );
+    expect(gone.text).not.toMatch(/not exist/);
     const created = await h!.callTool('pages', { ops: [{ op: 'create-file', name: 'New' }] });
     expect(created.isError).toBe(true);
     expect(created.text).toBe(

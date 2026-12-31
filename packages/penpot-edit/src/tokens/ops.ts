@@ -401,8 +401,15 @@ function checkName(b: PlanBuilder, set: TokenSetModel, name: string, exceptId?: 
     if (t.id === exceptId) continue;
     if (t.name === name) b.fail(`set "${set.name}" already has a token "${name}"`);
     if (t.name.startsWith(`${name}.`) || name.startsWith(`${t.name}.`)) {
+      const why = `"${name}" collides with token "${t.name}" in set "${set.name}" (a token cannot also be a group)`;
+      const group = t.name.startsWith(`${name}.`) ? name : t.name;
+      const taken = (n: string) =>
+        set.tokens.some((x) => x.name === n || x.name.startsWith(`${n}.`));
+      const own = ['default', 'base', 'main'].map((x) => `${group}.${x}`).find((n) => !taken(n));
       b.fail(
-        `"${name}" collides with token "${t.name}" in set "${set.name}" (a token cannot also be a group)`,
+        group === name
+          ? `${why}: name it "${own}"`
+          : `${why}: name it "${group}-${name.slice(group.length + 1)}", or first {op:"rename-token", set:"${set.name}", name:"${group}", newName:"${own}"}`,
       );
     }
   }

@@ -32,6 +32,11 @@ describe('renderPath', () => {
     expect(html).toMatch(/<\/svg>$/);
   });
 
+  it('carries a background blur', () => {
+    const backgroundBlur = { type: 'background-blur', value: 12, hidden: false } as const;
+    expect(renderPath(makePath({ backgroundBlur }), ctx)).toContain('backdrop-filter: blur(12px)');
+  });
+
   it('accepts content as a segment array (engine replica form)', () => {
     const html = renderPath(
       makePath({

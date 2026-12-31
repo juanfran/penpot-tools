@@ -531,6 +531,8 @@ export interface ShapeCommon {
   strokes?: Stroke[];
   shadow?: Shadow[];
   blur?: Blur;
+  /** Since Penpot 2.19; before, a `blur` of type `background-blur`. */
+  backgroundBlur?: Blur;
   blendMode?: BlendMode;
   opacity?: number;
   exports?: ShapeExport[];
@@ -790,6 +792,7 @@ export interface TextLeaf extends TextInlineStyle {
 export interface ParagraphNode extends TextInlineStyle {
   type: 'paragraph';
   key?: string;
+  textDirection?: string;
   fills?: Fill[] | null;
   children: [TextLeaf, ...TextLeaf[]];
 }

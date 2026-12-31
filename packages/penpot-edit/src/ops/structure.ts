@@ -28,11 +28,13 @@ import {
   defaultConstraints,
   emptyGroupsAfter,
   fixFlexSizing,
+  flowsReversed,
   freeGridCells,
   hasCopyAncestor,
   hasLayout,
   inAnyComponent,
   inCopyNotHead,
+  insertInGrid,
   instanceRoot,
   isGrid,
   replaceInGrid,
@@ -97,6 +99,52 @@ function refuseMainIntoComponent(ctx: PlanContext, id: Uuid, parentId: Uuid): vo
 // reparent
 // ---------------------------------------------------------------------------
 
+/**
+ * The same layer as a board, in its place with its id. Taken out and put
+ * back: no editor action changes a layer's type to a board's.
+ */
+function rectToBoard(ctx: PlanContext, s: ShapeRecord): void {
+  const { id, parentId, frameId } = s as unknown as Record<'id' | 'parentId' | 'frameId', Uuid>;
+  const index = ctx.children(parentId).indexOf(id);
+  const board = {
+    ...structuredClone(s),
+    type: 'frame',
+    shapes: [],
+    // what reaches past it showed before
+    showContent: true,
+    ...(frameId === ROOT_ID ? {} : { hideInViewer: true }),
+  };
+  ctx.emit(
+    { type: 'del-obj', pageId: ctx.pageId, id } as Change,
+    {
+      type: 'add-obj',
+      pageId: ctx.pageId,
+      id,
+      obj: board,
+      parentId,
+      frameId,
+      index,
+    } as unknown as Change,
+  );
+}
+
+/**
+ * A rectangle that can become a board with nothing lost (an empty `<div>`
+ * imports as one): not in a component, whose copies have its type, nor the
+ * mask of a group or an operand of a boolean.
+ */
+function canBeBoard(ctx: PlanContext, s: ShapeRecord): boolean {
+  const group = ctx.parentOf(s.id as Uuid);
+  return (
+    s.type === 'rect' &&
+    !s['rx'] &&
+    !s['ry'] &&
+    !inAnyComponent(ctx, s.id as Uuid) &&
+    group?.type !== 'bool' &&
+    !(group?.['maskedGroup'] === true && ctx.children(group.id as Uuid)[0] === s.id)
+  );
+}
+
 export function reparent(
   ctx: PlanContext,
   ids: Uuid[],
@@ -104,11 +152,17 @@ export function reparent(
   placement: Placement,
   pos?: { x?: number; y?: number },
 ): void {
-  const parent = ctx.need0(parentId);
+  let parent = ctx.need0(parentId);
   if (parentId !== ROOT_ID && parent.type !== 'frame' && !isGroupLike(parent)) {
-    ctx.fail(
-      `${ctx.describe(parentId)} is a ${String(parent.type)}: only boards, groups and the page root take children`,
+    if (!canBeBoard(ctx, parent))
+      ctx.fail(
+        `${ctx.describe(parentId)} is a ${String(parent.type)}: only boards, groups and the page root take children. Put it in a board first: {op:"wrap-in-board", ids:"${parentId}"}, then reparent with parent:"$N" (N: that op)`,
+      );
+    rectToBoard(ctx, parent);
+    ctx.warn(
+      `${ctx.describe(parentId)} was a rectangle, which holds no layers: it is now a board, same id and look`,
     );
+    parent = ctx.need0(parentId);
   }
   if (parent['isVariantContainer'] === true) {
     const foreign = ids.filter((id) => ctx.need(id).parentId !== parentId);
@@ -388,6 +442,27 @@ export interface DuplicateArgs {
   inPlace?: boolean;
   count?: number;
   name?: string;
+  /** Where the (first) copy goes, as `move`'s `x` / `y`; further ones step by the same distance. */
+  x?: number;
+  y?: number;
+  relativeTo?: 'parent' | 'page';
+  /** Place among the siblings (default: right after the original). */
+  place?: Placement;
+}
+
+/** What `x` / `y` count from: the parent board (Penpot's X/Y fields) or the page. */
+export function originOf(
+  ctx: PlanContext,
+  s: ShapeRecord,
+  relativeTo?: 'parent' | 'page',
+): { x: number; y: number } {
+  const frame = ctx.shape(s.frameId as Uuid);
+  return relativeTo !== 'page' && frame && s.frameId !== ROOT_ID ? selrect(frame) : { x: 0, y: 0 };
+}
+
+/** Placed by its parent's flex / grid layout. */
+function inLayout(ctx: PlanContext, s: ShapeRecord): boolean {
+  return hasLayout(ctx.parentOf(s.id as Uuid)) && s['layoutItemAbsolute'] !== true;
 }
 
 export function duplicate(ctx: PlanContext, ids: Uuid[], args: DuplicateArgs): Uuid[] {
@@ -415,14 +490,25 @@ export function duplicate(ctx: PlanContext, ids: Uuid[], args: DuplicateArgs): U
     }
   }
   const created: Uuid[] = [];
-  // each further copy goes right above the previous one (Penpot's repeated duplicate)
+  // each further copy goes right after the previous one (Penpot's repeated duplicate)
   const last = new Map<Uuid, Uuid>();
+  const { place } = args;
+  // placed copies go together, in the order they show in
+  if (place && inLayout(ctx, ctx.need(ids[0]!)) && !flowsReversed(ctx.parentOf(ids[0]!)))
+    ids.reverse();
   for (let k = 1; k <= count; k++) {
     for (const id of ids) {
       const s = ctx.need(id);
-      let dx = args.dx ?? 0;
-      let dy = args.dy ?? 0;
-      if (args.dx === undefined && args.dy === undefined && !args.inPlace) {
+      const { x, y } = selrect(s);
+      const origin = originOf(ctx, s, args.relativeTo);
+      let dx = args.x !== undefined ? origin.x + args.x - x : (args.dx ?? 0);
+      let dy = args.y !== undefined ? origin.y + args.y - y : (args.dy ?? 0);
+      const asked = [args.dx, args.dy, args.x, args.y].some((v) => v !== undefined);
+      if (k === 1 && (dx || dy) && inLayout(ctx, s))
+        ctx.warn(
+          `${ctx.describe(id)} is placed by the layout of ${ctx.describe(s.parentId as Uuid)}, and so is its copy: x / y / dx / dy do nothing (index, above or below choose its place)`,
+        );
+      if (!asked && !args.inPlace) {
         // calc-duplicate-delta: boards that are not component instances go to the right
         if (s.type === 'frame' && !s.componentId) dx = selrect(s).width + 50;
       }
@@ -442,10 +528,21 @@ export function duplicate(ctx: PlanContext, ids: Uuid[], args: DuplicateArgs): U
           ctx.warn(`variant set names are stored in path form: "${clean}"`);
         name = clean!;
       }
-      const made = cloneTree(ctx, id, dx * k, dy * k, name, last.get(id) ?? id, renameSet);
+      const group = place ? (s.parentId as Uuid) : id;
+      const prev = last.get(group);
+      const made = cloneTree(
+        ctx,
+        id,
+        dx * k,
+        dy * k,
+        name,
+        prev ?? id,
+        prev ? {} : (place ?? {}),
+        renameSet,
+      );
       // a flow starting at a duplicated board starts again at the copy; its guides are copied
       duplicatePageEntries(ctx, id, made, dx * k, dy * k);
-      last.set(id, made);
+      last.set(group, made);
       created.push(made);
     }
   }
@@ -489,14 +586,19 @@ function warnOverlaps(ctx: PlanContext, created: readonly Uuid[]): void {
   }
 }
 
-/** Clone `id`'s subtree right above it, moved by (dx, dy). Returns the new root id. */
+/**
+ * Clone `id`'s subtree, moved by (dx, dy), at `place`, else next to the
+ * sibling `after`: right above it in the layers, right after it on screen in
+ * a layout. Returns the new root id.
+ */
 function cloneTree(
   ctx: PlanContext,
   id: Uuid,
   dx: number,
   dy: number,
   name: string,
-  above: Uuid,
+  after: Uuid,
+  place: Placement,
   /** `id` is a variant set renamed `name`: its variant mains and their components take it too. */
   renameSet = false,
 ): Uuid {
@@ -520,7 +622,11 @@ function cloneTree(
     if (s.mainInstance === true && s.componentId && !newComponent.has(x))
       for (const d of [x, ...ctx.descendants(x)]) if (!mainTree.has(d)) mainTree.set(d, x);
   }
-  const index = ctx.children(parentId).indexOf(above) + 1;
+  const index =
+    (place.index ?? place.above ?? place.below) !== undefined
+      ? placementIndex(ctx, parentId, place, [])
+      : ctx.children(parentId).indexOf(after) +
+        (inLayout(ctx, src) && !flowsReversed(ctx.shape(parentId)) ? 0 : 1);
   const newRoot = idsMap.get(id)!;
   // the clone's parent chain, to decide componentRoot
   const inComponentAfter = new Map<Uuid, boolean>();
@@ -627,7 +733,8 @@ function cloneTree(
       `${ctx.describe(id)} is a main component: the duplicate is a copy of it, not a second main (as in Penpot)`,
     );
   }
-  if (isGrid(ctx.shape(parentId))) assignGridCell(ctx, parentId, newRoot);
+  if (place.cell) assignGridCell(ctx, parentId, newRoot, undefined, place.cell);
+  else insertInGrid(ctx, parentId, newRoot, after);
   regObjects(ctx, [parentId]);
   return newRoot;
 }

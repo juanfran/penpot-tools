@@ -74,7 +74,8 @@ const ADVICE: Record<string, string> = {
   'feature-not-supported': 'The team uses a feature this client did not declare.',
   'file-feature-mismatch':
     'The file and its team disagree on features (missing migration); open it in Penpot first.',
-  'object-not-found': 'It does not exist or the token cannot see it.',
+  'object-not-found':
+    'The connected account cannot see it (it may belong to another account or team, be deleted, or the id is wrong).',
 };
 
 /** The backend answered but the request could not even reach it (network, timeout). */

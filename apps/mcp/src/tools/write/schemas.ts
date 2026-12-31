@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { otherTool } from './op-specs.ts';
 
 /**
  * The revision the agent's decision is based on. Explained once, in the
@@ -55,7 +56,8 @@ export const opSchema = (kinds: readonly [string, ...string[]]) =>
   z
     .object({
       op: z.enum(kinds, {
-        error: (iss) => `unknown op ${JSON.stringify(iss.input)}; valid ops: ${kinds.join(' ')}`,
+        error: (iss) =>
+          `unknown op ${JSON.stringify(iss.input)}; ${otherTool(iss.input) ?? `valid ops: ${kinds.join(' ')}`}`,
       }),
     })
     .passthrough();

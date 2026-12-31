@@ -108,9 +108,9 @@ describe('set', () => {
     expect(() =>
       planEdit(s.f, {
         pageId: s.p,
-        ops: [{ op: 'set', ids: s.box.id, props: { colour: '#fff' } as never }],
+        ops: [{ op: 'set', ids: s.box.id, props: { flavour: '#fff' } as never }],
       }),
-    ).toThrow(/unknown key colour \(accepted: name, hidden/);
+    ).toThrow(/unknown key flavour \(accepted: name, hidden/);
     expect(() =>
       planEdit(s.f, {
         pageId: s.p,
@@ -220,8 +220,9 @@ describe('set', () => {
       }
       return '';
     };
-    expect(err({ width: 200 })).toMatch(/props.width is not a set prop: use the resize op/);
-    expect(err({ color: '#fff' })).toMatch(/use fill /);
+    expect(err({ x: 200 })).toMatch(/props.x is not a set prop: use the move op/);
+    expect(err({ width: 0 })).toMatch(/props.width: expected a size > 0 px/);
+    expect(err({ color: '#fff' })).toMatch(/color is the colour of a text; its paint is fill/);
     expect(err({ layoutPading: { p1: 1 } })).toMatch(
       /unknown key layoutPading; did you mean layoutPadding/,
     );
@@ -272,13 +273,11 @@ describe('set', () => {
       /props.gridTemplateRows: more than 1000 tracks/,
     );
     expect(err({ gridColumn: '1 / 3' })).toMatch(/gridColumn is not a set prop: use write_markup/);
-    // text styling set does not do: pointed to what does it, not "did you mean text, x?"
-    expect(err({ textDecoration: 'underline' })).toMatch(
-      /textDecoration is not a set prop: use write_markup \(text-decoration\)/,
-    );
-    expect(err({ textTransform: 'uppercase' })).toMatch(
-      /textTransform is not a set prop: use write_markup \(text-transform\)/,
-    );
+    expect(err({ textTransform: 'small-caps' })).toMatch(/textTransform: expected none | upper/);
+    expect(err({ verticalAlign: 'baseline' })).toMatch(/verticalAlign: expected top | center/);
+    expect(err({ overflow: 'scroll' })).toMatch(/overflow: expected hidden | visible/);
+    expect(err({ filter: 'grayscale(1)' })).toMatch(/filter: expected 8 or "blur\(8px\)"/);
+    expect(err({ boxShadow: '4px red' })).toMatch(/boxShadow: cannot read "4px red"/);
     expect(err({ typography: 'Body' })).toMatch(
       /typography is not a set prop: use library apply-typography/,
     );
@@ -348,7 +347,8 @@ describe('set', () => {
       layoutFlexDir: 'column',
       layoutGap: { rowGap: 12 },
       layoutJustifyContent: 'start',
-      layoutPadding: { p1: 0, p2: 0, p3: 0, p4: 0 },
+      // from where its children are
+      layoutPadding: { p1: 10, p2: 10, p3: 10, p4: 10 },
     });
     expect(obj(post, s.p, s.box.id)).toMatchObject({
       layoutItemHSizing: 'fill',
@@ -401,7 +401,11 @@ describe('set', () => {
     const row = planEdit(s.f, {
       pageId: s.p,
       ops: [
-        { op: 'set', ids: s.card.id, props: { layout: 'flex', layoutAlignItems: 'stretch' } },
+        {
+          op: 'set',
+          ids: s.card.id,
+          props: { layout: 'flex', flexDirection: 'row', layoutAlignItems: 'stretch' } as never,
+        },
         { op: 'set', ids: s.box.id, props: { layoutItemAlignSelf: 'stretch' } },
       ],
     });
@@ -673,11 +677,11 @@ describe('rename {index} in reading order', () => {
     });
     const k = (name: string, x: number) =>
       rect({ name, parentId: row.id, frameId: row.id, x, y: 0, width: 40, height: 40 });
-    // flex: `shapes` is back-to-front; visually (left-to-right) it is reversed
+    // a reverse direction shows `shapes` in order, seen from the left
     const k1 = k('k1', 0);
     const k2 = k('k2', 50);
     const k3 = k('k3', 100);
-    seed(f, p, [row, k3, k2, k1]);
+    seed(f, p, [row, k1, k2, k3]);
     const grid = frame({ name: 'Grid', x: 0, y: 100, width: 200, height: 200, layout: 'grid' });
     const g = (name: string) =>
       rect({ name, parentId: grid.id, frameId: grid.id, x: 0, y: 100, width: 10, height: 10 });
@@ -703,6 +707,33 @@ describe('rename {index} in reading order', () => {
     expect([g1, g2, g3].map((x) => obj(post, p, x.id).name)).toEqual(['G1', 'G2', 'G3']);
     expect([k3, k1].map((x) => obj(post, p, x.id).name)).toEqual(['X1', 'X2']);
   });
+
+  it.each(['row', 'column', 'row-reverse', 'column-reverse'])(
+    '%s: {index} counts in the order the items show',
+    (layoutFlexDir) => {
+      const f = makeFile();
+      const p = f.pageId;
+      const board = frame({
+        name: 'Board',
+        width: 300,
+        height: 300,
+        layout: 'flex',
+        layoutFlexDir,
+      });
+      const along = layoutFlexDir.startsWith('row') ? 'x' : 'y';
+      const kids = [0, 50, 100].map((at) =>
+        rect({ parentId: board.id, frameId: board.id, width: 40, height: 40, [along]: at }),
+      );
+      const shapes = layoutFlexDir.endsWith('reverse') ? kids : [...kids].reverse();
+      seed(f, p, [board, ...shapes]);
+      const plan = planEdit(f, {
+        pageId: p,
+        ops: [{ op: 'rename', selector: { childOf: board.id }, name: '{index}' }],
+      });
+      const post = roundTrip(f, plan);
+      expect(kids.map((k) => obj(post, p, k.id).name)).toEqual(['1', '2', '3']);
+    },
+  );
 });
 
 describe('set grid tracks', () => {

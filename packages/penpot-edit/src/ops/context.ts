@@ -93,6 +93,8 @@ export class PlanContext {
    * a swap of two cells is two reorders).
    */
   readonly laterMoves = new Map<Uuid, number>();
+  /** Boards that had no layout and got one ({@link WritePlan.layoutStarts}). */
+  readonly layoutStarts = new Set<Uuid>();
   readonly newId: () => Uuid;
 
   constructor(

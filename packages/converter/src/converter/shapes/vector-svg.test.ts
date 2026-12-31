@@ -101,6 +101,11 @@ describe('vectorContainerSvg (compact)', () => {
       {},
       { shadow: [{ hidden: false, style: 'drop-shadow', color: { color: '#000' } }] },
     ],
+    [
+      'a background-blurred vector',
+      {},
+      { backgroundBlur: { type: 'background-blur', value: 8, hidden: false } },
+    ],
     ['a blended vector', {}, { blendMode: 'multiply' }],
     [
       'an arrow-capped stroke',

@@ -222,6 +222,8 @@ export interface WritePlan {
    * layout pass's text measurer (the `remeasure` edit op).
    */
   remeasure?: Array<{ pageId: Uuid; ids: Uuid[] }>;
+  /** Boards the plan gives their first layout: `executeWrite` warns of the children it moves. */
+  layoutStarts?: { pageId: Uuid; ids: Uuid[] };
 }
 
 export interface WriteResult {

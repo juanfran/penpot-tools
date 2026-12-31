@@ -52,6 +52,13 @@ describe('screenshot caps', () => {
     expect(seen.opts.at(-1)).toMatchObject({ maxWidth: 1600, maxHeight: 300 });
   });
 
+  it('an inline scale keeps them; lowered to fit, the caption says so', async () => {
+    const shot = await takeShot({ ctx, fileId: 'f', pageId: 'p', ids: ['s'], scale: 3 });
+    expect(seen.opts.at(-1)).toMatchObject({ scale: 3, maxWidth: 1600, maxHeight: 2000 });
+    expect(shot.caption).toContain('scaled to 1.00x to fit');
+    expect(shot.caption).not.toContain('shown scaled down');
+  });
+
   it('a full-size render has no caps', async () => {
     await takeShot({ ctx, fileId: 'f', pageId: 'p', ids: ['b'], fullSize: true });
     expect(seen.opts.at(-1)!['maxWidth']).toBeUndefined();

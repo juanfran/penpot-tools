@@ -9,6 +9,7 @@
  * top, when none is). A layer whose old parent is there, or that has a new
  * wrapper around it, is a move and stays as written.
  */
+import { parseStyle, serializeStyle } from './css.ts';
 import { ATTR } from './dialect.ts';
 import { cloneNode, elementChildren, walkElements, type MElement, type MNode } from './html.ts';
 
@@ -40,6 +41,45 @@ export interface Fragments {
   nodes: MNode[];
   /** Layers patched where they are although the markup shows a layer above their parent. */
   inPlace: string[];
+  /** Every fragment put back, with the element it stands for in `base`. */
+  putBack: Array<{ el: MElement; base: MElement }>;
+}
+
+const styleOf = (el: MElement) => parseStyle(el.attrs.get('style'));
+
+/** Names in `a` or `b` whose values differ. */
+const changed = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>) =>
+  [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k));
+
+/** `el` with the changes from `read` to it made on `base` instead. */
+function rebase(
+  el: ReadonlyMap<string, string>,
+  read: ReadonlyMap<string, string>,
+  base: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const out = new Map(base);
+  for (const k of changed(read, el)) {
+    const v = el.get(k);
+    if (v === undefined) out.delete(k);
+    else out.set(k, v);
+  }
+  return out;
+}
+
+/**
+ * A fragment read alone (`alone`: the layer's own markup) says nothing of
+ * its place in the layout of its parent, as `base` does: margin, align-self,
+ * fill, min / max. Its element gets what it changed over `base`, so none of
+ * them goes. One cut out of its parent's markup stays as written.
+ */
+export function keepPlaceInParent(el: MElement, alone: MElement, base: MElement): void {
+  const style = styleOf(el);
+  if (changed(styleOf(alone), style).length >= changed(styleOf(base), style).length) return;
+  // `position:relative` is only how a layer read alone is printed
+  if (!style.has('position')) style.set('position', 'relative');
+  const attrs = rebase(el.attrs, alone.attrs, base.attrs);
+  attrs.set('style', serializeStyle(rebase(style, styleOf(alone), styleOf(base))));
+  el.attrs = attrs;
 }
 
 /**
@@ -53,7 +93,7 @@ export function fillFragments(
   base: readonly MNode[],
   opts: { pageMode: boolean; prune: boolean },
 ): Fragments {
-  const same: Fragments = { nodes, inPlace: [] };
+  const same: Fragments = { nodes, inPlace: [], putBack: [] };
   const was = layersOf(base).at;
   const { at: now, repeated } = layersOf(nodes, was);
   const root = opts.pageMode ? null : idOf(base.find((n): n is MElement => n.type === 'element'));
@@ -83,13 +123,18 @@ export function fillFragments(
   }
   if (!missing.size) return same;
 
+  const putBack: Fragments['putBack'] = [];
   /** A branch of `base` with its fragments as the markup has them, without the layers it has elsewhere. */
   const filled = (el: MElement, ids: ReadonlySet<string>): MElement => {
     const copy = cloneNode({ ...el, children: [] } as MElement);
     copy.children = el.children.flatMap((c): MNode[] => {
       const id = c.type === 'element' ? idOf(c) : undefined;
       if (c.type === 'text' || !id) return [cloneNode(c)];
-      if (ids.has(id)) return [now.get(id)!.el];
+      if (ids.has(id)) {
+        const { el: fragment } = now.get(id)!;
+        putBack.push({ el: fragment, base: c as MElement });
+        return [fragment];
+      }
       return now.has(id) ? [] : [filled(c, ids)];
     });
     return copy;
@@ -117,5 +162,5 @@ export function fillFragments(
       for (const ids of branches.values()) inPlace.push(...ids);
     } else top = list;
   }
-  return { nodes: top, inPlace };
+  return { nodes: top, inPlace, putBack };
 }

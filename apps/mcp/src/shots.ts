@@ -217,7 +217,13 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
         };
         // a crop is the changed boards: no slices of the neighbours to page through
         const cropped = !!req.crop && !req.region && !!r.region;
-        const hint = cropped ? '' : sliceHint(output, { shrunk, maxWidth: maxW, maxHeight: maxH });
+        const hint = cropped
+          ? ''
+          : sliceHint(output, {
+              shrunk: shrunk && output.scale < 1,
+              maxWidth: maxW,
+              maxHeight: maxH,
+            });
         const shot: Shot = {
           approximate: false,
           output,
@@ -243,7 +249,9 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
   const { output, caveats } = await converterShot(req, maxW, maxH);
   const cropped = !!req.crop && !req.region && !!output.region;
   const shrunk = output.scale < (req.scale ?? 1) - 1e-6;
-  const hint = cropped ? '' : sliceHint(output, { shrunk, maxWidth: maxW, maxHeight: maxH });
+  const hint = cropped
+    ? ''
+    : sliceHint(output, { shrunk: shrunk && output.scale < 1, maxWidth: maxW, maxHeight: maxH });
   return {
     approximate: true,
     output,

@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { didYouMean, findShapes, SelectorError } from './find.ts';
-import { compilePathPattern, compilePattern } from './selector.ts';
-import { frame, makeFile, rect, seed, text, uuid } from '../ops/test-helpers.ts';
+import {
+  compilePathPattern,
+  compilePattern,
+  compileTextPattern,
+  type Selector,
+} from './selector.ts';
+import { frame, makeFile, objectsOf, rect, seed, text, uuid } from '../ops/test-helpers.ts';
 import type { Uuid } from '../types.ts';
 
 function fixture() {
@@ -171,11 +176,31 @@ describe('findShapes', () => {
     // parts stay reachable explicitly: a glob, or the path syntax
     expect(findShapes(f, { pageId: p, selector: { name: '* / Forecast' } }).total).toBe(1);
     expect(findShapes(f, { pageId: p, selector: { path: 'Forecast' } }).total).toBe(2);
-    // nothing has the bare name: did-you-mean points at the full one
+    // nothing has the bare name, two layers have it as a part: did-you-mean points at them
+    const other = frame({ name: 'Old / Desk card', x: 0, y: 200, width: 100, height: 50 });
+    seed(f, p, [other]);
     const none = findShapes(f, { pageId: p, selector: { name: 'Desk card' } });
     expect(none.total).toBe(0);
-    expect(none.suggestions?.map((m) => m.id)).toEqual([main.id]);
+    expect(none.suggestions?.map((m) => m.id).sort()).toEqual([main.id, other.id].sort());
     expect(didYouMean(none.suggestions)).toContain('"Cards / Desk card"');
+  });
+
+  it('a name no layer has, the last ` / ` part of one layer’s: that layer, and it says so', () => {
+    const { f, p, ids } = fixture();
+    const names = (selector: Selector) => findShapes(f, { pageId: p, selector });
+    objectsOf(f, p)[ids.btn]!.name = 'Card / Small';
+    const r = names({ name: 'Small' });
+    expect(r.matches.map((m) => m.id)).toEqual([ids.btn]);
+    expect(r.notes).toEqual([`"Small" taken as "Card / Small" ${ids.btn}`]);
+    objectsOf(f, p)[ids.card]!.name = 'Screens / Main';
+    expect(names({ type: 'text', within: { name: 'Main' } }).total).toBe(2);
+    // an exact name wins, and two candidates are none
+    expect(names({ name: 'Title' }).notes).toBeUndefined();
+    objectsOf(f, p)[ids.header]!.name = 'Header / Small';
+    expect(names({ name: 'Small' }).total).toBe(0);
+    expect(names({ name: 'Small', type: 'rect' }).total).toBe(1);
+    objectsOf(f, p)[ids.header]!.name = 'Small';
+    expect(names({ name: 'Small' }).matches.map((m) => m.id)).toEqual([ids.header]);
   });
 
   it('no match: suggests up to 3 layers with a close name', () => {
@@ -212,6 +237,18 @@ describe('findShapes', () => {
     expect(
       findShapes(f, { pageId: p, selector: { type: ['rect', 'text'], within: ids.card } }).total,
     ).toBe(3);
+  });
+
+  it('text: `*` is a wildcard over the whole text, a literal one still matches', () => {
+    const { f, p, ids } = fixture();
+    const by = (t: string) =>
+      findShapes(f, { pageId: p, selector: { text: t } }).matches.map((m) => m.id);
+    expect(by('*APPLE*')).toEqual([ids.title]);
+    expect(by('team*')).toEqual([ids.title]);
+    expect(by('apple*')).toEqual([]);
+    expect(by('apple')).toEqual([ids.title]);
+    expect(compileTextPattern('5 * 3')('is 5 * 3?')).toBe(true);
+    expect(compileTextPattern('*(new)*')('A (NEW) one')).toBe(true);
   });
 
   it('by applied token and color (text fills, tolerance, strokes)', () => {

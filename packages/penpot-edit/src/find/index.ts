@@ -14,6 +14,7 @@ export {
 } from './find.ts';
 export {
   checkSelector,
+  resolveSelectorRefs,
   compilePattern,
   compilePathPattern,
   compileTextPattern,

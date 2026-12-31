@@ -177,7 +177,7 @@ describe('reparent', () => {
     const s = scene();
     expect(() =>
       planEdit(s.f, { pageId: s.p, ops: [{ op: 'reparent', ids: s.b.id, parent: s.deep.id }] }),
-    ).toThrow(/only boards, groups/);
+    ).toThrow(/cannot move "B" into itself/);
     expect(() =>
       planEdit(s.f, { pageId: s.p, ops: [{ op: 'reparent', ids: s.b.id, parent: s.inner.id }] }),
     ).toThrow(/into itself/);

@@ -142,7 +142,10 @@ export function renderParagraph(
         .join('')
     : '<br />';
 
-  return tag('p', { style: paraStyle || undefined }, inner);
+  // on the paragraph alone, where Penpot reads it
+  const style =
+    para.textDirection === 'rtl' ? mergeStyles(paraStyle, 'direction: rtl;') : paraStyle;
+  return tag('p', { style: style || undefined }, inner);
 }
 
 /**

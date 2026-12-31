@@ -23,7 +23,7 @@ import {
 } from './components/sync.ts';
 import { preconditionsFor } from './components/builder.ts';
 import { applyChanges } from './apply/index.ts';
-import { deepEqual } from './apply/util.ts';
+import { deepEqual, type ShapeRecord } from './apply/util.ts';
 import { diffOf, mergeDiff, withDiffNotes } from './diff.ts';
 import {
   effectiveBoards,
@@ -433,6 +433,9 @@ async function executeLockedBody(
       if (!layoutOn) break;
     }
 
+    if (args.plan.layoutStarts)
+      engineWarnings.push(...movedByLayout(replica, planned, changes, args.plan.layoutStarts));
+
     // Net no-ops of the engine (a copy synced to its main's size and hugged
     // back) are neither written nor reported.
     let reflowedFinal = reflowed;
@@ -755,6 +758,42 @@ function refused(
     { ...args.plan },
     { status: 'refused', failedPreconditions: failed, warnings },
   );
+}
+
+/** One line per board of `starts` whose first layout moved children from where they were. */
+function movedByLayout(
+  file: ReplicaFile,
+  planned: readonly Change[],
+  all: readonly Change[],
+  { pageId, ids }: NonNullable<WritePlan['layoutStarts']>,
+): string[] {
+  const after = (changes: readonly Change[]) => {
+    const f = shareFile(file);
+    applyChanges(f, changes);
+    return f.data.pagesIndex[pageId]!.objects as Record<string, ShapeRecord | undefined>;
+  };
+  const was = after(planned);
+  const now = after(all);
+  const at = (s: ShapeRecord, board: ShapeRecord) => {
+    const [a, b] = [s, board].map((x) => x.selrect as unknown as { x: number; y: number });
+    return { x: Math.round(a!.x - b!.x), y: Math.round(a!.y - b!.y) };
+  };
+  return ids.flatMap((id) => {
+    const [b0, b1] = [was[id], now[id]];
+    if (!b0 || !b1) return [];
+    const moved = ((b0['shapes'] as string[] | undefined) ?? []).flatMap((k) => {
+      const [k0, k1] = [was[k], now[k]];
+      if (!k0 || !k1) return [];
+      const [p, q] = [at(k0, b0), at(k1, b1)];
+      if (Math.abs(p.x - q.x) <= 1 && Math.abs(p.y - q.y) <= 1) return [];
+      return [`"${String(k0.name)}" ${p.x},${p.y} → ${q.x},${q.y}`];
+    });
+    if (!moved.length) return [];
+    const more = moved.length > 4 ? `, +${moved.length - 4} more` : '';
+    return [
+      `"${String(b1.name)}" ${id}: its new layout moved ${moved.slice(0, 4).join(', ')}${more} (in the board); layoutFlexDir, padding, gap, alignItems and justifyContent place them`,
+    ];
+  });
 }
 
 /**

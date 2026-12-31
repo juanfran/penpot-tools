@@ -616,9 +616,9 @@ Placement: \`penpot://guide/layout\`.
 
 | op | input |
 | --- | --- |
-| create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
+| create | \`ids\` or \`selector\` (one board becomes the main; several layers are wrapped in ONE component, warned when all are boards: for a component each, one create per board), \`name\` |
 | instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\` (default: the \`above\`/\`below\` sibling's), \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\`. Many copies: \`data-component\` in \`write_markup\` |
-| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr or the CSS names edit set reads, \`radius\`, edit set's text style on a text (\`fontFamily\` incl. the team's uploaded fonts, \`fontSize\`, \`fontWeight\`, \`fontStyle\`, \`lineHeight\`, \`letterSpacing\`), or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (px: 260 or "260px"; children follow constraints; a hugging / fill axis becomes fix, warned), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)); a value set by hand unapplies the token on that attribute, as Penpot and edit set (warned); \`fills\` on a text recolours its runs, as edit set |
+| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr or the CSS names edit set reads, \`radius\`, edit set's text style on a text (\`fontFamily\` incl. the team's uploaded fonts, \`fontSize\`, \`fontWeight\`, \`fontStyle\`, \`lineHeight\`, \`letterSpacing\`, \`textAlign\`, \`textTransform\`, \`textDecoration\`…), or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (px: 260 or "260px"; children follow constraints; a hugging / fill axis becomes fix, warned), \`color\` (hex or colour token name: a text's fill, else recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)); a value set by hand unapplies the token on that attribute, as Penpot and edit set (warned); \`fills\` on a text recolours its runs, as edit set |
 | reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
 | update-main | \`id\` (copy root): its values go into its main and its overrides are cleared; the main's other copies follow (Penpot's "Update main component"). A library's main (the copy's component is a linked library's): send the op alone in its call; it writes the library first (the main; token-bound attributes keep the library's token values), then this file (the copy's overrides cleared, the copies of that component synced): two writeIds, undo this file's first, then the library's; if this file's write is refused the library's stays written (said, with how to revert it); the library's other users get its update notice. Someone else's change to the copy since your read refuses it (nothing written in either file). Structure goes up too, as Penpot: a layer only the copy has (a swapped nested copy) is added to the main, one only the main has is removed (from its other copies too; over 50 removed layers takes \`confirm: true\`; so does any library layer the copy lacks without a swap: the copy is probably behind, \`library pull-updates\` first), a reordered one is moved (its own overrides go up on a second update-main); each is warned |
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
@@ -658,7 +658,7 @@ const EDIT_SHORT = `# edit ops
 
 Short page; each op's rules, gradients, plugin data, layers between pages and files, bulk limits: \`penpot://guide/edit-full\`. Examples of the usual ones: \`penpot://write-guide\`. Fields: \`penpot://ops/edit\`.
 
-- Usual \`set\` props: name hidden blocked opacity blendMode fill (\`fills\` for gradients) border (or \`strokes\`) shadow blur radius r1..r4 text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing padding gap margin display flex-direction justify-content align-items align-self layoutItemHSizing / layoutItemVSizing (fill | fix | auto) constraintsH constraintsV flipX flipY.
+- Usual \`set\` props: name hidden blocked opacity blendMode fill (\`fills\` for gradients) border (or \`strokes\`) shadow (CSS or a list) blur backgroundBlur (px) radius r1..r4 text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing textAlign textTransform textDecoration growType overflow padding gap margin display flex-direction justify-content align-items align-self layoutItemHSizing / layoutItemVSizing (fill | fix | auto) constraintsH constraintsV flipX flipY.
 - Place: move · resize · rotate {by | to} · align {to} · distribute {axis} · flip {axis} · reparent {parent, index | above | below} · reorder {index | above | below | to:'front'}. In a flex board \`index:0\` is the first item, \`-1\` the last, \`below:X\` right after X.
 - Structure: duplicate {name, count} · delete · rename · group / ungroup · wrap-in-board {layout:'flex'} · boolean {type} · mask · flatten · hide / show / lock / unlock · copy-to-page / move-to-page {page} · copy-to-file {file}.
 - Prototype and exports: add-interaction {event, action, destination} · add-flow · add-export {type, scale} (\`penpot://guide/prototype\`).
@@ -694,10 +694,10 @@ than 50 takes \`confirm: true\` on the call.
 | resize | \`width\`, \`height\`, \`anchor\` (top-left…bottom-right), \`keepAspect\`, \`scale\` (true = scale the content, Penpot's K: whole subtree, strokes, radii, fonts, gaps; default: children follow constraints; the layers that won't follow are listed) |
 | rotate | \`by\` or \`to\` (degrees clockwise) |
 | flip | \`axis: horizontal\\|vertical\` (Penpot's Shift+H / Shift+V): the targets mirrored together across the centre of the box around them, children with them; toggles \`flipX\` / \`flipY\` (a rotation is negated). Per layer across its own centre: \`set\` \`flipX\` / \`flipY\` |
-| reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
+| reparent | \`parent\` (id / \`$N\` / \`root\`; a rectangle becomes a board, same id and look, warned), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
 | reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
 | delete | \`force\` (needed for component mains) |
-| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`). A main → a copy of it; a variant set → a new set with new components (same properties; with \`name\` the new set, its variants and components take it, as rename-variant-set; without, they keep the original's name, which is then ambiguous: pass the set id). The op line gives each copy's \`at x,y w×h\`; a top-level board landing over others (default place: width + 50 to the right, as Penpot) is warned with a free spot |
+| duplicate | \`dx/dy\` or \`x/y\` (as move; further copies step alike), \`index\` \\| \`above\` \\| \`below\` \\| \`cell\` (default: right after the original in a flex / grid board, right above it elsewhere), \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`). A main → a copy of it; a variant set → a new set with new components (same properties; with \`name\` the new set, its variants and components take it, as rename-variant-set; without, they keep the original's name, which is then ambiguous: pass the set id). The op line gives each copy's \`at x,y w×h\` and its place among the items of a layout; a top-level board landing over others (default place: width + 50 to the right, as Penpot) is warned with a free spot |
 | move-to-page / copy-to-page | \`page\` (id or exact name), \`parent\` (a board / group there; default its root, on top), Placement, \`x/y\` (default: same page position). See "Between pages and files" |
 | copy-to-file | \`file\` (id or link), \`page\` (default its first), \`parent\`, Placement, \`x/y\`; alone in its call |
 | rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
@@ -710,23 +710,33 @@ than 50 takes \`confirm: true\` on the call.
 | add-flow / rename-flow / remove-flow | a prototype flow starting at the target board (\`name\`, default \`Flow N\`); one per board |
 | add-export / remove-export | export preset \`type: png\\|jpeg\\|webp\\|svg\\|pdf\`, \`scale\`, \`suffix\` (added first, as Penpot); remove by \`index\` or all |
 | remeasure | — re-measures every text in the targets (fresh line layout, auto sizes) and re-lays out their boards; a fallback when a text looks stale |
-| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock fixedScroll exports hideInViewer flipX flipY grids pluginData |
+| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur backgroundBlur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing textAlign textDirection verticalAlign textTransform textDecoration color growType appliedTokens width height layout layoutFlexDir layoutGap rowGap columnGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock fixedScroll showContent hideFillOnExport exports hideInViewer flipX flipY grids pluginData |
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fill:'#111'}}\`.
 Short forms: \`fill:'#1f7a4d'\` (none: no fill), \`border:'1px solid #ddd'\` (an inner
 stroke), and in the lists \`fills:['#1f7a4d', {color, opacity}]\`,
-\`strokes:[{color, width, alignment, style, opacity}]\`.
+\`strokes:[{color, width, alignment, style, opacity}]\`;
+\`shadow:'0 4px 12px rgba(0,0,0,.1), inset 0 1px #fff'\`; \`blur:4\`,
+\`backgroundBlur:8\` (0: none; a layer can have both).
 CSS names that map onto one attribute are read as it (said in a warning):
 padding, margin, gap, border-radius (and per corner), background(-color) (a colour;
 refused on an image or gradient fill: give fills), display
 (flex|grid|none), flex-direction, flex-wrap, justify-/align-content,
 align-items, justify-items, align-self, z-index, min-/max-width/height,
-mix-blend-mode, font-size/letter-spacing in px, grid-template-columns/-rows
+mix-blend-mode, box-shadow, filter / backdrop-filter (\`blur(8px)\`), overflow
+(visible | hidden → showContent), direction (ltr | rtl → textDirection),
+font-size/letter-spacing in px, grid-template-columns/-rows
 (\`"repeat(2, 1fr) 120px auto 25%"\` → layoutGridColumns/Rows), grid-auto-flow.
-width/height/x/y/color/grid-column… are refused with the op or prop to use.
+x/y/grid-column… are refused with the op or prop to use.
 On a text, \`fills\` and the font props are written into every paragraph and
-run (as Penpot's editor does); a font change re-measures the text and keeps
-its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
+run (as Penpot's editor does), and \`text\` keeps the first run's style only: a
+text whose runs differ is warned (to change one run, patch its \`<span>\` with
+write_markup). A font change re-measures the text and keeps its \`growType\`
+(auto-width | auto-height | fixed).
+\`layout\` on a board without one keeps its children in the order they show
+(a grid: in the rows and columns they form): direction or tracks, gap and
+padding come from their positions unless given; the ones that still move are
+warned. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
 \`fill\` (Penpot stretches by fill only).
 \`flipX\` / \`flipY\` (true/false): a layer whose flag differs is mirrored across
 its own centre on its own axis, children with it (rotation kept); one that
@@ -935,13 +945,13 @@ exported by writing them.
 
 const SELECTORS_GUIDE = `# Selectors (find / edit / tokens / library / get_html)
 
-Keys are ANDed: \`id\` / \`ids\` (exact layer ids), \`name\` (whole layer name, exact: \`Forecast\` ≠ \`Nav / Forecast\`; glob \`Icon/*\`, \`/regex/i\`, or a list: any), \`path\`
+Keys are ANDed: \`id\` / \`ids\` (exact layer ids), \`name\` (whole layer name, exact: \`Forecast\` ≠ \`Nav / Forecast\`, unless no layer is \`Forecast\` and that is the only one ending so: taken, and said; glob \`Icon/*\`, \`/regex/i\`, or a list: any), \`path\`
 (\`Card / * / Title\`, \`**\` = any depth, leading \`/\` anchors at the page; a
 layer named \`Cards / Desk card\` matches its parts too),
 \`type\` (board, group, rect, ellipse, path, text, image, bool, svg-raw; or a
-list), \`text\`, \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
+list), \`text\` (a part of it, any case; with \`*\` the whole text), \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
 \`{color, tolerance}\`), \`component\` (true, main, copy, \`{name}\`; false = not a main/copy head nor
-inside a copy), \`within\` / \`childOf\` (id or selector), \`has\` (a descendant
+inside a copy), \`within\` / \`childOf\` (id, \`"$N"\` in edit and components, or selector), \`has\` (a descendant
 matches: \`{component:{name:'Row'}, has:{text:'Sun 6'}}\`), \`hidden\`, \`locked\`,
 \`any\` (list, ORed: alternatives for the same layer), \`limit\` (top level only, max 500: only the first N matches).
 \`find\` pages through the matches with its own \`limit\` / \`offset\` (a cut list ends with \`next: offset N\`).

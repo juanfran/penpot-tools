@@ -117,6 +117,7 @@ export const TEXT_PROPS = new Set([
   'line-height',
   'letter-spacing',
   'text-align',
+  'direction',
   'text-decoration',
   'text-decoration-line',
   'text-transform',
@@ -132,12 +133,13 @@ export const INHERITED_TEXT_PROPS = new Set([
   'line-height',
   'letter-spacing',
   'text-align',
+  'direction',
   'text-transform',
   'color',
 ]);
 
 /** Paragraph-level text properties in Penpot. */
-export const PARAGRAPH_PROPS = new Set(['text-align', 'line-height']);
+export const PARAGRAPH_PROPS = new Set(['text-align', 'direction', 'line-height']);
 
 /** Geometry: resolved by measuring, never mapped directly. */
 export const GEOMETRY_PROPS = new Set([

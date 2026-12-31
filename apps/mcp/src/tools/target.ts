@@ -270,6 +270,25 @@ export async function fileOfIds(args: {
   return other && hasPage(other, args.pageId) ? other : file;
 }
 
+/** `args` and its ops that give `pageId` something else than an id or `$N`: a page name. */
+export function namingPages(args: unknown): Array<{ pageId: string }> {
+  const a = args as { ops?: unknown } | undefined;
+  return [a, ...(Array.isArray(a?.ops) ? (a.ops as unknown[]) : [])].filter(
+    (x): x is { pageId: string } => {
+      const v = (x as { pageId?: unknown } | null)?.pageId;
+      return typeof v === 'string' && !/^\$|^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(v);
+    },
+  );
+}
+
+/** Each page name of {@link namingPages} that exactly one page of `file` has, replaced by its id. */
+export function resolvePageNames(named: Array<{ pageId: string }>, file: ReplicaFile): void {
+  for (const x of named) {
+    const pages = file.data.pages.filter((p) => pageName(file, p) === x.pageId);
+    if (pages.length === 1) x.pageId = pages[0]!;
+  }
+}
+
 const sideName = (s: Side, file?: ReplicaFile) =>
   `${s.from === 'session' ? 'the session file' : "the viewer's file"}${file ? ` "${file.name}"` : ''} ${s.fileId}`;
 

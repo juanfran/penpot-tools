@@ -130,11 +130,16 @@ export interface DeleteOp extends Target {
   force?: boolean;
 }
 
-export interface DuplicateOp extends Target {
+/** `index` / `above` / `below` / `cell`: where the (first) copy goes; default right after the original. */
+export interface DuplicateOp extends Target, Placement {
   op: 'duplicate';
   /** Offset of each copy from the previous one. Default: boards at the root level go 50px to the right of the original (Penpot), everything else stays in place. */
   dx?: number;
   dy?: number;
+  /** Place of the first copy, as in `move`; further copies step by the same distance. */
+  x?: number;
+  y?: number;
+  relativeTo?: 'parent' | 'page';
   /** Same place as the original (overrides the default board offset). */
   inPlace?: boolean;
   /** How many copies (default 1). */
@@ -259,11 +264,16 @@ export interface SetProps {
   fills?: unknown[];
   strokes?: unknown[];
   /** Penpot `shadow` (alias `shadows`). */
-  shadow?: unknown[];
+  shadow?: unknown;
   shadows?: unknown[];
+  /** px, `"blur(8px)"` or Penpot's `{type, value}`; `null` removes it. */
   blur?: unknown;
+  backgroundBlur?: unknown;
   opacity?: number;
   blendMode?: string;
+  /** px, as the `resize` op. */
+  width?: number | string;
+  height?: number | string;
   /** All four corners, or [top-left, top-right, bottom-right, bottom-left]. */
   radius?: number | [number, number, number, number];
   r1?: number;
@@ -276,6 +286,8 @@ export interface SetProps {
   fixedScroll?: boolean;
   /** Replace a text's content, keeping the style of its first run. `\n` starts a paragraph. */
   text?: string;
+  /** A text's colour (its fill). */
+  color?: string;
   // text style, written into every paragraph and run of a text's content
   /** Family name or Penpot font id (`Inter`, `gfont-inter`); the variant closest to the weight/style. */
   fontFamily?: string;
@@ -287,12 +299,22 @@ export interface SetProps {
   lineHeight?: number | string;
   /** px. */
   letterSpacing?: number | string;
+  textTransform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
+  textDecoration?: 'none' | 'underline' | 'line-through';
+  textAlign?: 'left' | 'center' | 'right' | 'justify';
+  textDirection?: 'ltr' | 'rtl';
+  verticalAlign?: 'top' | 'center' | 'bottom';
+  /** Texts: how the box follows the content. */
+  growType?: 'auto-width' | 'auto-height' | 'fixed';
   /** Merged key by key into the shape's applied tokens; `null` removes a key. */
   appliedTokens?: Record<string, string | null>;
   // layout container (boards)
   layout?: 'flex' | 'grid' | null;
   layoutFlexDir?: string;
   layoutGap?: { rowGap?: number; columnGap?: number };
+  /** One side of the gap; the other stays. */
+  rowGap?: number | string;
+  columnGap?: number | string;
   layoutGapType?: string;
   layoutWrapType?: string;
   layoutPadding?: { p1: number; p2: number; p3: number; p4: number };
@@ -317,6 +339,10 @@ export interface SetProps {
   layoutItemMargin?: { m1?: number; m2?: number; m3?: number; m4?: number };
   layoutItemMarginType?: string;
   proportionLock?: boolean;
+  /** Boards: show what overflows them (CSS `overflow: visible`). */
+  showContent?: boolean;
+  /** Boards: leave their fill out of exports. */
+  hideFillOnExport?: boolean;
   /** Export presets, replacing the list (each `{type, scale?, suffix?}`). */
   exports?: ExportInput[];
   /** Boards: left out of view mode's board list (Penpot's "Show in view mode" off). */

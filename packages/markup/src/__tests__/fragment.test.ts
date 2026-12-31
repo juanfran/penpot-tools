@@ -1,8 +1,9 @@
 /** A patch with only the changed layers: put back in the target they were read from. */
 import { describe, expect, it } from 'vitest';
-import type { Uuid } from '@penpot-tools/penpot-edit';
+import { simulate, type Uuid } from '@penpot-tools/penpot-edit';
 import { MarkupError, planMarkupPatch, type MarkupPatchInput } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
+import { pageObjects } from '../shapes.ts';
 import { cardFile, sameSizeText, types } from './helpers.ts';
 
 async function setup() {
@@ -34,6 +35,50 @@ function part(markup: string, id: string): string {
 /** What was planned, without the ids and keys each plan makes. */
 const planned = (p: Awaited<ReturnType<typeof planMarkupPatch>>) =>
   JSON.stringify(p.changes).replace(/"key":"[^"]*"/g, '"key":""');
+
+describe('a layer read alone, sent for its parent or the page', () => {
+  const item = {
+    layoutItemMargin: { m1: 8, m2: 0, m3: 4, m4: 0 },
+    layoutItemMarginType: 'multiple',
+    layoutItemHSizing: 'fill',
+    layoutItemMaxW: 90,
+    layoutItemAlignSelf: 'center',
+  };
+  const scene = async () => {
+    const s = await setup();
+    const button = pageObjects(s.file, s.file.pageId)[s.ids.button!]!;
+    Object.assign(button, item);
+    const after = (p: Awaited<ReturnType<typeof s.plan>>) =>
+      pageObjects(simulate(s.file, p.changes).post, s.file.pageId)[s.ids.button!]!;
+    return { ...s, after };
+  };
+
+  it('keeps what only its parent’s markup shows (margin, fill, align-self, max-width)', async () => {
+    const s = await scene();
+    const own = await s.read(s.ids.button);
+    expect(own).not.toContain('margin');
+    for (const target of ['page', s.ids.card!] as const) {
+      expect((await s.plan(target, own)).changes).toEqual([]);
+      const edited = own.replace('background-color:#2b2118', 'background-color:#123456');
+      const post = s.after(await s.plan(target, edited));
+      expect(post).toMatchObject({ ...item, fills: [{ fillColor: '#123456' }] });
+      // what it does say is applied
+      const placed = own.replace('position:relative', 'position:relative;margin:2px');
+      expect(s.after(await s.plan(target, placed))).toMatchObject({
+        layoutItemMargin: { m1: 2, m2: 2, m3: 2, m4: 2 },
+        layoutItemMaxW: 90,
+      });
+    }
+  });
+
+  it('cut out of its parent’s markup, a margin taken out goes', async () => {
+    const s = await scene();
+    const cut = part(await s.read(s.ids.card), s.ids.button!);
+    expect(cut).toContain('margin:8px 0px 4px;');
+    const post = s.after(await s.plan(s.ids.card!, cut.replace('margin:8px 0px 4px;', '')));
+    expect(post).toMatchObject({ layoutItemMargin: { m1: 0, m3: 0 }, layoutItemMaxW: 90 });
+  });
+});
 
 describe('patch with only the changed layers', () => {
   it('one layer inside the target plans what the whole markup plans', async () => {

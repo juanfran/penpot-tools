@@ -35,7 +35,7 @@ const GROUP_INFO: Record<CssGroup, { penpot: string; notes?: string }> = {
   radius: { penpot: 'r1..r4', notes: '1–4 values, %, longhands' },
   opacity: { penpot: 'opacity' },
   blend: { penpot: 'blendMode' },
-  blur: { penpot: 'blur', notes: 'only blur()' },
+  blur: { penpot: 'blur (filter), backgroundBlur (backdrop-filter)', notes: 'only blur()' },
   overflow: { penpot: 'showContent (clip)', notes: 'hidden | visible' },
   layout: {
     penpot: 'flex layout',
@@ -168,6 +168,7 @@ export const IMPORT_CSS: CssSupportRow[] = [
       'line-height',
       'letter-spacing',
       'text-align',
+      'direction',
       'text-decoration',
       'text-transform',
       'color',

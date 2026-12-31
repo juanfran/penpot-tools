@@ -13,6 +13,7 @@ import {
   compilePattern,
   compileTextPattern,
   normalizeKind,
+  SEG_SEP,
   type Selector,
 } from './selector.ts';
 
@@ -36,6 +37,8 @@ export interface FindResult {
   total: number;
   /** More of the selector's set (its first `selector.limit` matches) after this page. */
   truncated: boolean;
+  /** Names taken as the last part of a longer one ({@link byLastSegment}). */
+  notes?: string[];
   /** No match: up to 3 layers whose name is close to the selector's name/path. */
   suggestions?: FindMatch[];
 }
@@ -64,9 +67,49 @@ export class SelectorError extends Error {
 
 type Rec = Record<string, unknown>;
 
+/**
+ * For a selector that matched nothing: each plain `name` in it that no layer
+ * matches, but that is the last ` / ` part of exactly one layer's name
+ * (`Small` for `Card / Small`), taken as that layer. Undefined when there is
+ * none; `notes` say what was taken.
+ */
+export function byLastSegment(
+  file: ReplicaFile,
+  sel: Selector,
+  pageIds: readonly Uuid[],
+): { selector: Selector; notes: string[] } | undefined {
+  const pages = pageIds.map((id) => new PageQuery(file, id));
+  const ids = (s: Selector) =>
+    pages.flatMap((q) => q.select(s, { ignoreLimit: true }).map((id) => ({ q, id })));
+  const notes: string[] = [];
+  const walk = (s: Selector): Selector => {
+    const out = { ...s };
+    if (typeof out.within === 'object') out.within = walk(out.within);
+    if (typeof out.childOf === 'object') out.childOf = walk(out.childOf);
+    if (out.has) out.has = walk(out.has);
+    if (out.any) out.any = out.any.map(walk);
+    const { name, ...rest } = out;
+    if (typeof name !== 'string' || /[*?]|^\/|\s\/\s/.test(name) || ids(out).length) return out;
+    const fullName = ({ q, id }: { q: PageQuery; id: Uuid }) => String(q.objects[id]?.name ?? '');
+    const found = ids(rest).filter((m) => fullName(m).split(SEG_SEP).at(-1) === name);
+    if (found.length !== 1) return out;
+    notes.push(`"${name}" taken as "${fullName(found[0]!)}" ${found[0]!.id}`);
+    return { ids: [found[0]!.id] };
+  };
+  const selector = walk(sel);
+  return notes.length ? { selector, notes } : undefined;
+}
+
 export function findShapes(file: ReplicaFile, args: FindArgs): FindResult {
   const errors = checkSelector(args.selector);
   if (errors.length) throw new SelectorError(errors);
+  const res = findExact(file, args);
+  if (res.total) return res;
+  const alt = byLastSegment(file, args.selector, args.pageId ? [args.pageId] : file.data.pages);
+  return alt ? { ...findExact(file, { ...args, selector: alt.selector }), notes: alt.notes } : res;
+}
+
+function findExact(file: ReplicaFile, args: FindArgs): FindResult {
   const pageIds = args.pageId ? [args.pageId] : file.data.pages;
   const all: FindMatch[] = [];
   for (const pageId of pageIds) {

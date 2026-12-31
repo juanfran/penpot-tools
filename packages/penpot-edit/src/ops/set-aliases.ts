@@ -5,6 +5,7 @@
  * said so); the ones that are another op or need a choice are refused with
  * the way to do it; anything else gets a did-you-mean.
  */
+import { randomUUID } from 'node:crypto';
 import { suggestNames } from '@penpot-tools/penpot-model';
 import { parseCssColor } from '@penpot-tools/penpot-geom';
 
@@ -14,7 +15,7 @@ type Rec = Record<string, unknown>;
 const camel = (k: string) => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
 
 /** `8`, `"8px"`, `"8"` → 8; anything else undefined. */
-function px(v: unknown): number | undefined {
+export function px(v: unknown): number | undefined {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
   if (typeof v !== 'string') return undefined;
   const m = /^\s*(-?\d+(?:\.\d+)?)(px)?\s*$/.exec(v);
@@ -53,15 +54,15 @@ const FLEX_JUSTIFY: Record<string, string> = {
 
 type Alias = (v: unknown) => Rec | string;
 
-/** Top-level tokens of a track list (`repeat(2, 1fr 80px)` stays one). */
-function trackTokens(v: string): string[] {
+/** Top-level parts of a CSS value (`repeat(2, 1fr 80px)` stays one). */
+function parts(v: string, sep = /\s/): string[] {
   const out: string[] = [];
   let depth = 0;
   let cur = '';
   for (const ch of v.trim()) {
     if (ch === '(') depth++;
     if (ch === ')') depth--;
-    if (/\s/.test(ch) && depth === 0) {
+    if (sep.test(ch) && depth === 0) {
       if (cur) out.push(cur);
       cur = '';
     } else cur += ch;
@@ -84,7 +85,7 @@ function tracks(target: string): Alias {
       return 'expected CSS tracks ("1fr 200px auto 25%", repeat(3, 1fr)) or [{type, value}]';
     const out: Rec[] = [];
     const read = (src: string): string | undefined => {
-      for (const tk of trackTokens(src)) {
+      for (const tk of parts(src)) {
         const rep = /^repeat\(\s*(\d+)\s*,\s*(.+)\)$/.exec(tk);
         if (rep) {
           for (let i = 0; i < Number(rep[1]); i++) {
@@ -128,7 +129,7 @@ function length(target: string): Alias {
   };
 }
 
-function fill(v: unknown): Rec | string {
+export function fill(v: unknown): Rec | string {
   if (v === null || v === 'none' || v === 'transparent') return { fills: [] };
   const c = typeof v === 'string' ? parseCssColor(v) : null;
   if (!c)
@@ -185,6 +186,69 @@ function shortStroke(v: unknown): Rec | undefined {
   return made(color, width ?? 1, rest);
 }
 
+/** `8`, `"8px"`, `"blur(8px)"` → the blur; 0 / none removes it. */
+function blur(target: 'blur' | 'backgroundBlur'): Alias {
+  const type = target === 'blur' ? 'layer-blur' : 'background-blur';
+  return (v) => {
+    const made = (rest: Rec) => ({ id: randomUUID(), type, hidden: false, ...rest });
+    if (v && typeof v === 'object') return { [target]: made(v as Rec) };
+    const n =
+      v === null || v === 'none'
+        ? 0
+        : px(typeof v === 'string' ? v.replace(/^\s*blur\((.*)\)\s*$/, '$1') : v);
+    if (n === undefined || n < 0)
+      return 'expected 8 or "blur(8px)" (a drop-shadow() goes in shadow; Penpot has no other filter)';
+    return { [target]: n ? made({ value: n }) : null };
+  };
+}
+
+/** A Penpot shadow with what it leaves out filled in (`id`, drop shadow, 0 offsets), its colour as CSS too. */
+function shadowEntry(v: unknown): unknown {
+  if (!v || typeof v !== 'object') return v;
+  const { color, ...rest } = v as Rec;
+  const c = typeof color === 'string' ? parseCssColor(color) : null;
+  return {
+    id: randomUUID(),
+    style: 'drop-shadow',
+    offsetX: 0,
+    offsetY: 0,
+    blur: 0,
+    spread: 0,
+    hidden: false,
+    ...rest,
+    color: c ? { color: c.hex, opacity: alphaOf(c.alpha) } : (color ?? { color: '#000000' }),
+  };
+}
+
+/** A CSS `box-shadow` list (`"0 4px 12px rgba(0,0,0,.1), inset 0 1px #fff"`), or Penpot's list or one of its shadows. */
+function shadow(v: unknown): Rec | string {
+  if (Array.isArray(v)) return { shadow: v.map(shadowEntry) };
+  if (typeof v !== 'string') return { shadow: v ? [shadowEntry(v)] : v };
+  if (v.trim() === 'none') return { shadow: [] };
+  const out: Rec[] = [];
+  for (const entry of parts(v, /,/)) {
+    const words = parts(entry);
+    const lengths = words.map(px).filter((n) => n !== undefined);
+    const inset = words.includes('inset');
+    const rest = words.filter((w) => w !== 'inset' && px(w) === undefined);
+    const c = parseCssColor(rest[0] ?? '#000');
+    const [offsetX, offsetY, soft = 0, spread = 0] = lengths;
+    if (!c || rest.length > 1 || offsetY === undefined || lengths.length > 4 || soft < 0)
+      return `cannot read "${entry.trim()}"; expected "0 4px 12px rgba(0,0,0,.1)" (px, comma-separated)`;
+    out.push({
+      id: randomUUID(),
+      style: inset ? 'inner-shadow' : 'drop-shadow',
+      offsetX,
+      offsetY,
+      blur: soft,
+      spread,
+      hidden: false,
+      color: { color: c.hex, opacity: alphaOf(c.alpha) },
+    });
+  }
+  return { shadow: out };
+}
+
 /** CSS name (camel-cased) → the Penpot props it sets, or why the value does not fit. */
 const ALIASES: Record<string, Alias> = {
   padding: (v) => {
@@ -230,6 +294,23 @@ const ALIASES: Record<string, Alias> = {
   },
   background: fill,
   backgroundColor: fill,
+  shadow,
+  shadows: shadow,
+  boxShadow: shadow,
+  rowGap: length('rowGap'),
+  columnGap: length('columnGap'),
+  blur: blur('blur'),
+  filter: blur('blur'),
+  backgroundBlur: blur('backgroundBlur'),
+  backdropFilter: blur('backgroundBlur'),
+  overflow: (v) =>
+    v === 'visible'
+      ? { showContent: true }
+      : v === 'hidden' || v === 'clip'
+        ? { showContent: false }
+        : 'expected hidden | visible (Penpot clips or shows; it has no scroll bars)',
+  clipContent: (v) =>
+    typeof v === 'boolean' ? { showContent: !v } : 'expected true (clip) or false (show)',
   display: (v) =>
     v === 'flex' || v === 'grid'
       ? { layout: v }
@@ -271,6 +352,27 @@ const ALIASES: Record<string, Alias> = {
     const n = px(v);
     return n === undefined ? 'expected px' : { letterSpacing: n };
   },
+  textAlign: keyword('textAlign', {
+    left: 'left',
+    center: 'center',
+    right: 'right',
+    justify: 'justify',
+    start: 'left',
+    end: 'right',
+  }),
+  direction: (v) => ({ textDirection: v }),
+  verticalAlign: keyword('verticalAlign', {
+    top: 'top',
+    center: 'center',
+    bottom: 'bottom',
+    middle: 'center',
+  }),
+  textDecoration: keyword('textDecoration', {
+    none: 'none',
+    underline: 'underline',
+    'line-through': 'line-through',
+    'strike-through': 'line-through',
+  }),
   lineHeight: (v) =>
     typeof v === 'string' && /px\s*$/.test(v)
       ? 'a ratio of the font size (24px at 16px = 1.5)'
@@ -279,8 +381,6 @@ const ALIASES: Record<string, Alias> = {
 
 /** CSS names that are not a `set` prop: what to use instead. */
 const ELSEWHERE: Record<string, string> = {
-  width: "the resize op ({op:'resize', width, height})",
-  height: "the resize op ({op:'resize', width, height})",
   x: "the move op ({op:'move', x, y})",
   y: "the move op ({op:'move', x, y})",
   left: "the move op ({op:'move', x, y})",
@@ -292,15 +392,10 @@ const ELSEWHERE: Record<string, string> = {
   flip: "flipX / flipY (true / false), or the flip op ({op:'flip', axis:'horizontal' | 'vertical'})",
   flipH: "flipX: true, or the flip op ({op:'flip', axis:'horizontal'})",
   flipV: "flipY: true, or the flip op ({op:'flip', axis:'vertical'})",
-  color: "fill (fill:'#333'; a text is painted by its fill)",
   stroke: "border:'1px solid #ddd' (inside the box), or strokes",
   borderColor: "border:'1px solid #ddd', or strokes",
   borderWidth: "border:'1px solid #ddd', or strokes",
   outline: "strokes (strokeAlignment:'outer')",
-  boxShadow: 'shadow',
-  filter: 'blur / shadow',
-  rowGap: 'gap: [row, column] or layoutGap {rowGap, columnGap}',
-  columnGap: 'gap: [row, column] or layoutGap {rowGap, columnGap}',
   flex: 'layoutItemHSizing / layoutItemVSizing: fill',
   flexGrow: 'layoutItemHSizing / layoutItemVSizing: fill',
   position: 'layoutItemAbsolute: true (in a flex/grid board)',
@@ -311,9 +406,6 @@ const ELSEWHERE: Record<string, string> = {
   gridRowStart: "write_markup patch (a grid child's grid-column / grid-row place it in a cell)",
   gridTemplateAreas: 'write_markup patch (grid-area on the children)',
   gridTemplate: 'gridTemplateColumns and gridTemplateRows (each a track list)',
-  textAlign: "write_markup (text-align), or the text's content",
-  textDecoration: 'write_markup (text-decoration)',
-  textTransform: 'write_markup (text-transform)',
   typography: "library apply-typography ({op:'apply-typography', typography, ids})",
   font: 'fontFamily, fontSize, fontWeight, fontStyle, lineHeight (one key each)',
 };

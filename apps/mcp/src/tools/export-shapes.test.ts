@@ -370,6 +370,7 @@ describe('download_asset layer exports', () => {
     const drop = group({ name: 'Drop', x: 0, y: 0, width: 60, height: 60 });
     const inner = group({ name: 'Inner', x: 100, y: 0, width: 60, height: 60 });
     const dashed = group({ name: 'Dashed', x: 200, y: 0, width: 60, height: 60 });
+    const glass = group({ name: 'Glass', x: 400, y: 0, width: 60, height: 60 });
     const plain = group({ name: 'Plain', x: 300, y: 0, width: 60, height: 60 });
     const kids = [
       path('P1', drop.id, 0, { shadow: shadow('drop-shadow') }),
@@ -377,20 +378,23 @@ describe('download_asset layer exports', () => {
       path('P3', dashed.id, 200, {
         strokes: [{ strokeColor: '#000000', strokeWidth: 2, strokeStyle: 'dashed' }],
       }),
+      path('P5', glass.id, 400, {
+        backgroundBlur: { type: 'background-blur', value: 8, hidden: false },
+      }),
       // a hidden shadow is no effect
       path('P4', plain.id, 300, { shadow: [{ ...shadow('drop-shadow')[0], hidden: true }] }),
     ];
-    seed(file, file.pageId, [drop, inner, dashed, plain, ...(kids as never[])]);
+    seed(file, file.pageId, [drop, inner, dashed, glass, plain, ...(kids as never[])]);
     h = await createTestServer({ files: [file] });
     dir = await mkdtemp(join(tmpdir(), 'export-'));
     const res = await h.callTool('download_asset', {
-      shapeIds: [drop.id, inner.id, dashed.id, plain.id],
+      shapeIds: [drop.id, inner.id, dashed.id, glass.id, plain.id],
       format: 'svg',
       dir,
     });
     // Penpot's render page is absent here: only the plain one is written (by the converter)
-    expect(res.text).toMatch(/exported 1 of 4 file/);
-    for (const name of ['Drop', 'Inner', 'Dashed'])
+    expect(res.text).toMatch(/exported 1 of 5 file/);
+    for (const name of ['Drop', 'Inner', 'Dashed', 'Glass'])
       expect(res.text).toMatch(new RegExp(`"${name}" svg: not exported`));
     expect(await readFile(join(dir, 'plain.svg'), 'utf8')).toBe(
       '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60" viewBox="0 0 60 60" fill="none"><path d="M0 0L60 0L60 60Z" fill="#cc00cc" /></svg>',

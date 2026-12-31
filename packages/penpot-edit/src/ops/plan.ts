@@ -3,8 +3,8 @@
  * {@link WritePlan}. Ops run in order on a working copy, so each sees what
  * the previous ones did (ids created by op N are reachable as `$N`).
  */
-import { checkSelector } from '../find/selector.ts';
-import { didYouMean, PageQuery, suggestShapes } from '../find/find.ts';
+import { checkSelector, resolveSelectorRefs } from '../find/selector.ts';
+import { byLastSegment, didYouMean, PageQuery, suggestShapes } from '../find/find.ts';
 import { ROOT_ID } from '../apply/util.ts';
 import { ALL_NOOP, noopOpsWarning, targetsLabel, type NoopOp } from '../noop.ts';
 import type { GridCellPlace } from './tree.ts';
@@ -32,10 +32,12 @@ import {
   type InteractionInput,
 } from './prototype.ts';
 import { applySetProps, checkSetProps, renameShapes, setFlag } from './props.ts';
+import { resizeLayer } from './resize.ts';
 import {
   deleteShapes,
   duplicate,
   groupShapes,
+  originOf,
   reorder,
   reparent,
   ungroup,
@@ -148,9 +150,14 @@ export function planEdit(
     ctx.rootIds.push(...(created.length ? created : targets.filter((t) => ctx.shape(t))));
   }
   ctx.label = '';
-  const extra = remeasure.length
-    ? { remeasure: [{ pageId: input.pageId, ids: remeasure.filter((id) => ctx.shape(id)) }] }
-    : {};
+  const extra = {
+    ...(remeasure.length
+      ? { remeasure: [{ pageId: input.pageId, ids: remeasure.filter((id) => ctx.shape(id)) }] }
+      : {}),
+    ...(ctx.layoutStarts.size
+      ? { layoutStarts: { pageId: input.pageId, ids: [...ctx.layoutStarts] } }
+      : {}),
+  };
   if (ctx.changes.length === 0) {
     // a remeasure writes only once executed: the other ops are still named
     const noop = remeasure.length ? noopOpsWarning(noops, input.ops.length) : ALL_NOOP;
@@ -285,17 +292,23 @@ function resolveTargets(
   }
   const errors = checkSelector(op.selector, 'selector');
   if (errors.length) ctx.fail(errors.join('; '));
-  const ids = new PageQuery(ctx.work, ctx.pageId).select(op.selector!);
+  const selector = resolveSelectorRefs(op.selector!, (r) => resolveRef(ctx, r, results));
+  let ids = new PageQuery(ctx.work, ctx.pageId).select(selector);
+  // a delete takes no near name: repeated, it would remove another layer
+  const alt =
+    ids.length || op.op === 'delete' ? undefined : byLastSegment(ctx.work, selector, [ctx.pageId]);
+  if (alt) {
+    ids = new PageQuery(ctx.work, ctx.pageId).select(alt.selector);
+    if (ids.length) for (const note of alt.notes) ctx.warn(note);
+  }
   if (ids.length === 0) {
-    const hint = didYouMean(suggestShapes(ctx.work, op.selector!, ctx.pageId));
+    const hint = didYouMean(suggestShapes(ctx.work, selector, ctx.pageId));
     ctx.fail(
       `selector ${JSON.stringify(op.selector)} matched no shape on page "${ctx.pageName()}"${hint ? `; ${hint}` : ''}`,
     );
   }
   return ids;
 }
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 function num(ctx: PlanContext, v: unknown, what: string): number | undefined {
   if (v === undefined) return undefined;
@@ -330,64 +343,12 @@ function runOp(
       distributeOp(ctx, ids, op.axis);
       return [];
     case 'resize': {
-      const w = num(ctx, op.width, 'width');
-      const h = num(ctx, op.height, 'height');
-      if (w === undefined && h === undefined) ctx.fail('give width and/or height');
-      if ((w !== undefined && w <= 0) || (h !== undefined && h <= 0))
+      const width = num(ctx, op.width, 'width');
+      const height = num(ctx, op.height, 'height');
+      if (width === undefined && height === undefined) ctx.fail('give width and/or height');
+      if ((width !== undefined && width <= 0) || (height !== undefined && height <= 0))
         ctx.fail('width/height must be > 0');
-      for (const id of ids) {
-        const s = ctx.need(id);
-        const sr = s.selrect as unknown as { width: number; height: number };
-        const keep = op.scale === true || (op.keepAspect ?? s.proportionLock === true);
-        const ratio = sr.width / Math.max(sr.height, 1e-9);
-        const nw = w ?? (keep ? h! * ratio : sr.width);
-        let nh = h ?? (keep ? w! / ratio : sr.height);
-        const geo = new GeometryEdit(ctx);
-        if (op.scale === true) {
-          const f = nw / Math.max(sr.width, 1e-9);
-          // both given: the width's scale, the height may be off by rounding (½ px)
-          if (Math.abs(nh - sr.height * f) > 0.5)
-            ctx.fail(
-              `${ctx.describe(id)}: scale keeps the proportions (${round2(sr.width)}×${round2(sr.height)}): width ${round2(nw)} gives height ${round2(sr.height * f)}; give width or height, or both in that ratio`,
-            );
-          nh = sr.height * f;
-          const r = geo.scaleTree(id, f, op.anchor);
-          if (r.unbound.length)
-            ctx.warn(
-              `scaled ${ctx.describe(id)}: ${r.unbound.length} token binding(s) removed, their values were scaled: ${r.unbound.slice(0, 8).join(', ')}${r.unbound.length > 8 ? ', …' : ''}`,
-            );
-          if (r.unlinked)
-            ctx.warn(
-              `scaled ${ctx.describe(id)}: ${r.unlinked} text(s) unlinked from their library typography (font size scaled)`,
-            );
-        } else {
-          geo.resize(id, nw, nh, op.anchor);
-          const stuck = geo.notFollowing(id);
-          if (stuck.length)
-            ctx.warn(
-              `${ctx.describe(id)} resized: ${stuck.length} layer(s) won't follow: ${stuck.slice(0, 4).join(', ')}${stuck.length > 4 ? `, +${stuck.length - 4} more` : ''}; set their constraintsH/V (edit set) or sizing`,
-            );
-        }
-        geo.commit();
-        // a hand-set size turns fill/auto sizing into fix (Penpot's measures panel)
-        const sizing: Record<string, unknown> = {};
-        if (
-          Math.abs(nw - sr.width) > 1e-9 &&
-          ['fill', 'auto'].includes(String(s['layoutItemHSizing']))
-        ) {
-          sizing['layoutItemHSizing'] = 'fix';
-        }
-        if (
-          Math.abs(nh - sr.height) > 1e-9 &&
-          ['fill', 'auto'].includes(String(s['layoutItemVSizing']))
-        ) {
-          sizing['layoutItemVSizing'] = 'fix';
-        }
-        if (Object.keys(sizing).length) {
-          ctx.mod(id, sizing);
-          ctx.warn(`${ctx.describe(id)}: sizing switched to fix because its size was set by hand`);
-        }
-      }
+      for (const id of ids) resizeLayer(ctx, id, { ...op, width, height });
       return [];
     }
     case 'rotate': {
@@ -448,14 +409,17 @@ function runOp(
     case 'delete':
       deleteShapes(ctx, ids, op.force === true);
       return [];
-    case 'duplicate':
+    case 'duplicate': {
+      const place = placement(ctx, op, results);
       return duplicate(ctx, ids, {
-        dx: num(ctx, op.dx, 'dx'),
-        dy: num(ctx, op.dy, 'dy'),
+        ...offsets(ctx, op),
+        relativeTo: op.relativeTo,
+        ...(Object.keys(place).length ? { place } : {}),
         inPlace: op.inPlace,
         count: op.count,
         name: op.name,
       });
+    }
     case 'rename':
       renameShapes(ctx, ids, op.name, op.selector !== undefined);
       return [];
@@ -590,27 +554,27 @@ function placement(
   };
 }
 
-function moveOp(ctx: PlanContext, ids: Uuid[], op: Extract<EditOp, { op: 'move' }>): void {
-  const dx0 = num(ctx, op.dx, 'dx');
-  const dy0 = num(ctx, op.dy, 'dy');
+/** `dx` / `dy` or `x` / `y`, one per axis at most. */
+function offsets(ctx: PlanContext, op: { dx?: number; dy?: number; x?: number; y?: number }) {
+  const dx = num(ctx, op.dx, 'dx');
+  const dy = num(ctx, op.dy, 'dy');
   const x = num(ctx, op.x, 'x');
   const y = num(ctx, op.y, 'y');
-  if (dx0 === undefined && dy0 === undefined && x === undefined && y === undefined)
-    ctx.fail('give dx/dy or x/y');
-  if ((dx0 !== undefined && x !== undefined) || (dy0 !== undefined && y !== undefined)) {
+  if ((dx !== undefined && x !== undefined) || (dy !== undefined && y !== undefined)) {
     ctx.fail('give either dx or x (and either dy or y), not both');
   }
+  return { dx, dy, x, y };
+}
+
+function moveOp(ctx: PlanContext, ids: Uuid[], op: Extract<EditOp, { op: 'move' }>): void {
+  const { dx: dx0, dy: dy0, x, y } = offsets(ctx, op);
+  if (dx0 === undefined && dy0 === undefined && x === undefined && y === undefined)
+    ctx.fail('give dx/dy or x/y');
   const geo = new GeometryEdit(ctx);
   for (const id of cleanLoops(ctx, ids)) {
     const s = ctx.need(id);
     const sr = s.selrect as unknown as { x: number; y: number };
-    let origin = { x: 0, y: 0 };
-    if (op.relativeTo !== 'page') {
-      // Penpot's X/Y fields are relative to the parent board
-      const frame = ctx.shape(s.frameId as Uuid);
-      if (frame && s.frameId !== ROOT_ID)
-        origin = frame.selrect as unknown as { x: number; y: number };
-    }
+    const origin = originOf(ctx, s, op.relativeTo);
     const dx = dx0 ?? (x !== undefined ? origin.x + x - sr.x : 0);
     const dy = dy0 ?? (y !== undefined ? origin.y + y - sr.y : 0);
     if (dx === 0 && dy === 0) continue;

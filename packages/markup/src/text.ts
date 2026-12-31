@@ -390,6 +390,13 @@ function alignOf(v: string | undefined): TextParagraphModel['align'] | undefined
   return 'left';
 }
 
+/** The paragraph's align: CSS's start side when it gives none (right in `direction: rtl`). */
+function paragraphAlign(decls: DeclMap): TextParagraphModel['align'] | undefined {
+  return alignOf(
+    decls.get('text-align') ?? (decls.get('direction') === 'rtl' ? 'right' : undefined),
+  );
+}
+
 /** Content of a new text from its paragraphs. */
 export function buildNewTextContent(
   paras: TextParaM[],
@@ -413,9 +420,8 @@ export function buildNewTextContent(
       }
       const pStyle = declsToTextStyle(p.decls, ctx);
       return {
-        ...(alignOf(p.decls.get('text-align'))
-          ? { align: alignOf(p.decls.get('text-align')) }
-          : {}),
+        ...(paragraphAlign(p.decls) ? { align: paragraphAlign(p.decls) } : {}),
+        ...(p.decls.get('direction') === 'rtl' ? { direction: 'rtl' as const } : {}),
         style: pStyle,
         leaves: leaves.length
           ? leaves.map((l) => ({ text: l.text, style: declsToTextStyle(l.decls, ctx) }))
@@ -631,8 +637,9 @@ function applyParagraphProp(
   np: TextParaM,
   ctx: TextMapContext,
 ): void {
-  if (prop === 'text-align') {
-    para['textAlign'] = alignOf(value) ?? 'left';
+  if (prop === 'text-align' || prop === 'direction') {
+    para['textAlign'] = paragraphAlign(np.decls) ?? 'left';
+    if (prop === 'direction') para['textDirection'] = value === 'rtl' ? 'rtl' : 'ltr';
   } else if (prop === 'line-height') {
     const size =
       Number(

@@ -189,6 +189,7 @@ export function resolveTargets(b: PlanBuilder, t: TokenTarget): Target[] {
     });
     const cap = { left: limit ?? Infinity };
     for (const m of r.matches) if (!add(m.pageId, m.id, cap)) break;
+    for (const note of r.notes ?? []) b.warn(note);
     if (r.suggestions) b.warn(`selector matched nothing; ${didYouMean(r.suggestions)}`);
   }
   if (!t.shapeIds?.length && !t.selector) b.fail('no target: give shapeIds or a selector');

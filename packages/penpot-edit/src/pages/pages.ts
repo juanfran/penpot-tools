@@ -139,7 +139,10 @@ export function planPages(
     const say = (line: string) => summaries.push(`op #${i} ${line}`);
     const page = (id: Uuid) => {
       const p = work.data.pagesIndex[id] as unknown as Rec | undefined;
-      if (!p) fail(`page ${id} not found`);
+      if (!p)
+        fail(
+          `page ${id} not found (pages: ${work.data.pages.map((x) => `${nameOf(x)} ${x}`).join(', ')})`,
+        );
       if (file.data.pagesIndex[id]) extra.push(captureEntityPrecondition(file, 'page', id, id, []));
       return p!;
     };

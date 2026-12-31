@@ -139,7 +139,17 @@ const EDIT = {
     y: num,
   }),
   delete: editOp({ force: bool }),
-  duplicate: editOp({ dx: num, dy: num, inPlace: bool, count: num, name: str }),
+  duplicate: editOp({
+    dx: num,
+    dy: num,
+    x: num,
+    y: num,
+    relativeTo: oneOf('parent', 'page'),
+    ...placement,
+    inPlace: bool,
+    count: num,
+    name: str,
+  }),
   rename: editOp({ name: req(str) }),
   hide: editOp(),
   show: editOp(),
@@ -590,6 +600,18 @@ function checkField(where: string, f: Field, v: unknown): string[] {
   return [];
 }
 
+/** Arguments of the call that agents put inside an op. */
+const CALL_ARGS = new Set(['dryRun', 'screenshot', 'basedOn', 'atomic', 'fileId']);
+
+/** An op a tool does not have: the tools that have it, as calls. */
+export function otherTool(op: unknown): string | undefined {
+  if (typeof op !== 'string') return undefined;
+  const calls = (Object.keys(OP_SPECS) as OpsTool[])
+    .filter((t) => Object.hasOwn(OP_SPECS[t], op))
+    .map((t) => `${t}({ops:[{op:"${op}", …}]})`);
+  return calls.length ? `another tool has it: ${calls.join(' or ')}` : undefined;
+}
+
 function checkFields(
   where: string,
   fields: Record<string, Field>,
@@ -599,9 +621,13 @@ function checkFields(
   const out: string[] = [];
   const pre = where ? `${where}.` : '';
   const unknown = Object.keys(o).filter((k) => !(k in fields) && !skip.has(k));
+  const callArgs = where ? [] : unknown.filter((k) => CALL_ARGS.has(k));
   if (unknown.length)
     out.push(
-      `unknown field${unknown.length > 1 ? 's' : ''} ${unknown.map((k) => pre + k).join(', ')}`,
+      `unknown field${unknown.length > 1 ? 's' : ''} ${unknown.map((k) => pre + k).join(', ')}` +
+        (callArgs.length
+          ? ` (${callArgs.join(', ')} go${callArgs.length > 1 ? '' : 'es'} at the top level of the call, next to ops: {${callArgs[0]}: …, ops:[…]})`
+          : ''),
     );
   for (const [k, f] of Object.entries(fields)) {
     const v = o[k];

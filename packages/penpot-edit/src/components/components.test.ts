@@ -235,6 +235,20 @@ describe('create component', () => {
     });
   });
 
+  it('several boards in one create: one component, warned', () => {
+    const file = makeFile();
+    const boards = [0, 1, 2].map((i) =>
+      frame({ name: `Board ${i}`, x: i * 100, y: 0, width: 80, height: 80 }),
+    );
+    seed(file, file.pageId, boards);
+    const create = (shapeIds: Uuid[]) =>
+      planCreateComponent(file, { pageId: file.pageId, shapeIds }).warnings;
+    expect(create(boards.map((b) => b.id))).toEqual([
+      expect.stringMatching(/3 boards wrapped in ONE component; .*one create op per board/),
+    ]);
+    expect(create([boards[0]!.id])).toEqual([]);
+  });
+
   it('refuses mains inside mains and shapes inside copies', () => {
     const { file, pageId, ids } = kit();
     expect(() => planCreateComponent(file, { pageId, shapeIds: [ids['bg']!] })).toThrow(/main/);
@@ -429,6 +443,54 @@ describe('overrides, reset, detach', () => {
     expect(() => planOverride(c.file, c.nbg, { radious: 4 })).toThrow(
       /unknown key radious; did you mean radius/,
     );
+  });
+
+  it('on a text color is its fill (a token binds); on an icon the layers inside', () => {
+    const c = withCopy();
+    const colored = (props: Rec) =>
+      objectsOf(apply(c.file, planOverride(c.file, c.title, props)), c.pageId)[c.title]!;
+    const runOf = (s: Rec) => (s['content'] as Rec)['children'][0].children[0].children[0];
+    const red = [{ fillColor: '#ff0000', fillOpacity: 1 }];
+    expect(runOf(colored({ color: '#ff0000', text: 'New' }))).toMatchObject({
+      text: 'New',
+      fills: red,
+    });
+    const bound = colored({ color: '#ff0000', colorToken: 'color.red' });
+    expect(runOf(bound).fills).toEqual(red);
+    expect(bound['appliedTokens']).toMatchObject({ fill: 'color.red' });
+    expect(() => colored({ color: '#ff0000', fill: '#fff' })).toThrow(/either color or fill/);
+  });
+
+  it('text and fill say what they drop, as edit set', () => {
+    const c = withCopy();
+    const title = objectsOf(c.file, c.pageId)[c.title]! as Rec;
+    const runs = title['content'].children[0].children[0].children as Rec[];
+    runs.push({ ...runs[0], text: ' more', fills: [{ fillColor: '#00ff00', fillOpacity: 1 }] });
+    const said = (props: Rec) => planOverride(c.file, c.title, props).warnings.join('\n');
+    expect(said({ text: 'New' })).toContain("the new text has the first run's style only");
+    expect(said({ color: '#ff0000' })).toContain('its runs had different fills');
+    const nbg = objectsOf(c.file, c.pageId)[c.nbg]! as Rec;
+    nbg['fills'] = [...nbg['fills'], ...nbg['fills']];
+    expect(planOverride(c.file, c.nbg, { fill: '#ff0000' }).warnings.join()).toContain(
+      'fill replaced its 2 fills',
+    );
+  });
+
+  it('one side of the gap, a shadow without id', () => {
+    const c = withCopy();
+    Object.assign(objectsOf(c.file, c.pageId)[c.nested]!, {
+      layout: 'flex',
+      layoutGap: { rowGap: 4, columnGap: 8 },
+      appliedTokens: { rowGap: 's', columnGap: 'm' },
+    });
+    const plan = planOverride(c.file, c.nested, {
+      columnGap: '12px',
+      shadow: { blur: 4, color: '#000' },
+    });
+    const o = objectsOf(apply(c.file, plan), c.pageId)[c.nested]! as Rec;
+    expect(o['layoutGap']).toEqual({ rowGap: 4, columnGap: 12 });
+    expect(o['appliedTokens']).toEqual({ rowGap: 's' });
+    expect(o['shadow'][0]).toMatchObject({ id: expect.any(String), blur: 4, style: 'drop-shadow' });
   });
 
   it('move override moves the subtree and marks geometry', () => {

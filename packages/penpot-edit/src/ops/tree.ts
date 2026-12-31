@@ -29,6 +29,11 @@ export function isGrid(s: ShapeRecord | undefined): boolean {
   return s?.['layout'] === 'grid';
 }
 
+/** A flex board that shows `shapes` from its start (`row-reverse`, `column-reverse`). */
+export function flowsReversed(s: ShapeRecord | undefined): boolean {
+  return isFlex(s) && String(s!['layoutFlexDir'] ?? 'row').endsWith('reverse');
+}
+
 /** Penpot `has-any-copy-parent?`: some ancestor is a component copy shape. */
 export function hasCopyAncestor(ctx: PlanContext, id: Uuid): boolean {
   return ctx.ancestors(id).some((a) => a !== ROOT_ID && inComponentCopy(ctx.shape(a)));
@@ -100,7 +105,7 @@ export function placementIndex(
     // `shapes` (left→right / top→bottom), the reversed directions from the
     // start. `index` counts in that order (0 = first, -1 = last), `above` is
     // right before a sibling and `below` right after; default: last.
-    const reverse = String(parent!['layoutFlexDir'] ?? 'row').endsWith('reverse');
+    const reverse = flowsReversed(parent);
     const visual = reverse ? rest : [...rest].reverse();
     let v: number;
     if (sib !== undefined) v = visual.indexOf(sib) + (p.above !== undefined ? 0 : 1);
@@ -533,6 +538,41 @@ export function assignGridCell(
   const r = placeInGrid(g!, id, ctx.newId, at, preferCell, at ? ctx.movedLater() : undefined);
   if (r.note) ctx.warn(`${ctx.describe(id)} in grid ${ctx.describe(gridId)}: ${r.note}`);
   ctx.mod(gridId, r.attrs);
+}
+
+/**
+ * `id` takes the cell after `after`'s in grid `gridId` (flow order); the
+ * layers of the automatic cells from there on move one cell, up to the
+ * first free one (a new row when there is none).
+ */
+export function insertInGrid(ctx: PlanContext, gridId: Uuid, id: Uuid, after: Uuid): void {
+  const g = ctx.shape(gridId);
+  const from = isGrid(g) ? cellOf(ctx, gridId, after) : undefined;
+  if (!from) return assignGridCell(ctx, gridId, id);
+  if (ctx.shape(id)?.['layoutItemAbsolute'] === true) return;
+  const cells = { ...(g!['layoutGridCells'] as Record<string, Cell>) };
+  const rows = [...((g!['layoutGridRows'] as Rec[] | undefined) ?? [])];
+  const next = () => {
+    const flow = sortedCells(g!, cells);
+    return flow
+      .slice(flow.findIndex((c) => c.id === from) + 1)
+      .filter((c) => (c.position ?? 'auto') === 'auto' && !c['areaName']);
+  };
+  if (next().every((c) => c.shapes?.length)) {
+    const cols = ((g!['layoutGridColumns'] as Rec[] | undefined) ?? []).length || 1;
+    rows.push({ type: 'auto', value: 1 });
+    for (let c = 1; c <= cols; c++) {
+      const cid = ctx.newId();
+      cells[cid] = autoCell(cid, rows.length, c);
+    }
+  }
+  let push: string[] = [id];
+  for (const c of next()) {
+    cells[c.id] = { ...c, shapes: push };
+    push = c.shapes ?? [];
+    if (!push.length) break;
+  }
+  ctx.mod(gridId, { layoutGridCells: cells, layoutGridRows: rows });
 }
 
 /**

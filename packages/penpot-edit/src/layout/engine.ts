@@ -146,7 +146,9 @@ export function mayAffectLayout(file: ReplicaFile, changes: readonly Change[]): 
     const objects = objectsOf(file, c['pageId'] as Uuid | undefined);
     switch (c['type']) {
       case 'mod-obj': {
-        if (!relevantMod(opAttrs(c['operations'] as ObjOperation[]))) break;
+        const attrs = opAttrs(c['operations'] as ObjOperation[]);
+        if (!relevantMod(attrs)) break;
+        if (attrs.includes('layout')) return true; // a plain board getting one
         const s = objects[c['id'] as Uuid];
         if (!s) return true; // added by an earlier change of the plan: decide on the post state
         if (layoutKind(s) || layoutAbove(objects, s.parentId as Uuid)) return true;

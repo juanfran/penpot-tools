@@ -3,9 +3,11 @@ import { z } from 'zod';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import {
   ComponentError,
+  componentFullName,
   composePlans,
   describeCreatedVariant,
   didYouMean,
+  resolveSelectorRefs,
   findShapes,
   getComponent,
   isNoopWarning,
@@ -162,7 +164,8 @@ export function registerComponentsTool(server: McpServer): void {
       const lines: string[] = [];
       const noops: NoopOp[] = [];
       const scoped: SelectorMatch[] = [];
-      const steps = ops.map((op, i) => (cur: ReplicaFile): WritePlan => {
+      const steps = ops.map((asked, i) => (cur: ReplicaFile): WritePlan => {
+        const op = withSelectorRefs(asked, i, outs);
         const match =
           op['selector'] !== undefined
             ? selectorMatches(cur, i, pageId, op['selector'])
@@ -195,7 +198,9 @@ export function registerComponentsTool(server: McpServer): void {
           }
           lines.push(
             `op #${i} ${op.op}:` +
-              (out.componentId ? ` component ${out.componentId}` : '') +
+              (out.componentId
+                ? ` component ${fullName([cur, ...libraries], out.componentId)}${out.componentId}`
+                : '') +
               (out.variantId ? ` variant set ${out.variantId}` : '') +
               (out.ids.length ? ` shapes ${out.ids.join(', ')}` : '') +
               (out.summary ? ` · ${out.summary}` : ''),
@@ -270,6 +275,30 @@ function noopLabel(file: ReplicaFile, pageId: Uuid, op: Op, out: OpOut, outs: Op
 /** The libraries `file` uses (replicas), or none when they cannot be listed. */
 export function libsOf(ctx: EngineContext, file: ReplicaFile): Promise<ReplicaFile[]> {
   return linkedLibraries(ctx, file.id).catch(() => []);
+}
+
+/** `"Card / Small" `: the whole name of a component one of `files` has. */
+function fullName(files: readonly ReplicaFile[], id: string): string {
+  for (const f of files) {
+    const c = getComponent(f, id as Uuid);
+    if (c) return `"${componentFullName(c)}" `;
+  }
+  return '';
+}
+
+/** `op` with the `$N` inside its selector replaced by the layers of op N. */
+function withSelectorRefs(op: Op, i: number, outs: OpOut[]): Op {
+  if (!op['selector']) return op;
+  const resolve = (v: string): Uuid[] => {
+    const one = ref(v, outs, 'shape') as Uuid;
+    return v.includes('.') ? [one] : (outs[Number(v.slice(1))]!.ids as Uuid[]);
+  };
+  try {
+    return { ...op, selector: resolveSelectorRefs(op['selector'] as Selector, resolve) };
+  } catch (err) {
+    if (err instanceof Error) err.message = `op #${i} (${op.op}): ${err.message}`;
+    throw err;
+  }
 }
 
 function ref(v: string, outs: OpOut[], what: 'component' | 'shape'): string {
@@ -359,6 +388,7 @@ function shapeIds(file: ReplicaFile, pageId: Uuid, op: Op, outs: OpOut[]): Uuid[
       const hint = didYouMean(r.suggestions);
       throw new ComponentError(`selector matched nothing${hint ? `; ${hint}` : ''}`);
     }
+    resolveWarnings.push(...(r.notes ?? []));
     return r.matches.map((m) => m.id);
   }
   const v = op['ids'] ?? op['id'];
