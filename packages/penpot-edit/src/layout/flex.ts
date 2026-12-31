@@ -220,14 +220,11 @@ function initTracks(axis: Axis, items: Item[]): Track[] {
     items: [],
     anchor: 0,
   };
-  let first = true;
   for (const it of items) {
-    const childMain = it.mMainStart + it.mMainEnd + (it.fillMain ? it.minMain : it.mainSize);
-    const childAcross =
-      it.mAcrossStart + it.mAcrossEnd + (it.fillAcross ? it.minAcross : it.acrossSize);
+    const childMain = it.mMainStart + it.mMainEnd + it.mainSize;
+    const childAcross = it.mAcrossStart + it.mAcrossEnd + it.acrossSize;
     const childMaxAcross = it.fillAcross ? it.maxAcross : it.acrossSize;
-    const gap = first ? 0 : axis.gapMain;
-    const next = cur.items.length === 0 ? childMain : cur.mainSize + childMain + gap;
+    const next = cur.items.length === 0 ? childMain : cur.mainSize + childMain + axis.gapMain;
     const exceeds = next > mainSpace(axis) + MIN_SIZE;
     if (!axis.autoMain && axis.wrap && exceeds) {
       tracks.push(cur);
@@ -246,7 +243,6 @@ function initTracks(axis: Axis, items: Item[]): Track[] {
       cur.fillAcross = cur.fillAcross || it.fillAcross;
       cur.maxAcross = Math.max(cur.maxAcross, childMaxAcross);
     }
-    first = false;
   }
   tracks.push(cur);
   return tracks;
@@ -277,7 +273,7 @@ function distributeFillMain(axis: Axis, tracks: Track[]): void {
 const closeTo = (a: number, b: number) => Math.abs(a - b) <= 1e-4;
 
 function distributeFillAcross(axis: Axis, tracks: Track[]): void {
-  const n = Math.max(tracks.length, 1);
+  const n = tracks.length;
   const total = tracks.reduce((s, t) => s + t.acrossSize, 0) + (n - 1) * axis.gapAcross;
   let left = axis.autoAcross ? 0 : acrossSpace(axis) - total;
   const pending = tracks.filter((t) => t.fillAcross && t.acrossSize < t.maxAcross);
@@ -321,7 +317,7 @@ function trackPositions(
   totalAcross: number,
 ): void {
   const align: AlignContent = axis.autoAcross || !axis.wrap ? 'start' : alignContent0;
-  const n = Math.max(tracks.length, 1);
+  const n = tracks.length;
   const totalGap = totalAcross + (n - 1) * axis.gapAcross;
   let margin: number;
   let gap: number;
@@ -432,7 +428,7 @@ export function solveFlex(input: FlexInput): LayoutResult {
   const totalAcross = tracks.reduce((s, t) => s + t.acrossSize, 0);
   const stretch = !axis.wrap || p.alignContent === 'stretch';
   if (!axis.autoAcross && stretch) {
-    const n = Math.max(tracks.length, 1);
+    const n = tracks.length;
     const left = acrossSpace(axis) - (totalAcross + (n - 1) * axis.gapAcross);
     const delta = left / tracks.length;
     for (const t of tracks) t.acrossSize += delta;

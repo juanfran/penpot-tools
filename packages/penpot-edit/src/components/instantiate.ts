@@ -47,8 +47,8 @@ import {
 } from './model.ts';
 import { remapGridCells } from '../layout/grid-cells.ts';
 
-/** Attrs a copy root never inherits from its main (Penpot `swap-keep-attrs`). */
-export const SWAP_KEEP_ATTRS = [
+/** What a shape is as a layout child (Penpot `layout-child-attrs`). */
+export const LAYOUT_CHILD_ATTRS = [
   'layoutItemMargin',
   'layoutItemMarginType',
   'layoutItemHSizing',
@@ -60,8 +60,10 @@ export const SWAP_KEEP_ATTRS = [
   'layoutItemAbsolute',
   'layoutItemZIndex',
   'layoutItemAlignSelf',
-  'interactions',
 ] as const;
+
+/** Attrs a copy root never inherits from its main (Penpot `swap-keep-attrs`). */
+export const SWAP_KEEP_ATTRS = [...LAYOUT_CHILD_ATTRS, 'interactions'] as const;
 
 export interface InstantiateOptions {
   pageId: Uuid;

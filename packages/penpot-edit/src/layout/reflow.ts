@@ -625,15 +625,13 @@ export class LayoutWork {
     // move that, so the parent is not laid out again for it (no ping-pong).
     const parent = cljs ? this.layoutParentOf(id) : undefined;
     if (parent && (kind === 'grid' || layoutKind(this.objects[parent]) === 'grid')) {
-      const it = itemProps(s, 'svg');
       const hFill = it.hSizing === 'fill';
       const vFill = it.vSizing === 'fill';
       const c = hFill || vFill ? this.minContent(id) : undefined;
       if (c) {
-        const now = this.objects[id]!;
         const excess = {
-          x: hFill ? c.width - Number(now['width']) : 0,
-          y: vFill ? c.height - Number(now['height']) : 0,
+          x: hFill ? c.width - Number(s['width']) : 0,
+          y: vFill ? c.height - Number(s['height']) : 0,
         };
         const seen = this.contentSeen.get(id);
         const step = seen

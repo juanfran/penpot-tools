@@ -7,7 +7,16 @@ import { executeUndo, executeWrite } from '../execute.ts';
 import { Journal } from '../journal.ts';
 import { ReplicaStore } from '../replica.ts';
 import { FakePenpotClient } from '../testing/fake-client.ts';
-import { frame, group, makeFile, objectsOf, rect, seed, uuid } from '../testing/fixtures.ts';
+import {
+  barePlan,
+  frame,
+  group,
+  makeFile,
+  objectsOf,
+  rect,
+  seed,
+  uuid,
+} from '../testing/fixtures.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
 import { flexOrder, solveFlex } from './flex.ts';
 import { solveGrid } from './grid.ts';
@@ -548,14 +557,7 @@ describe('executeWrite runs the layout pass', () => {
     dirs.push(dir);
     const journal = new Journal({ dir: join(dir, 'j') });
     const common = { client, store, fileId: f.id, journal, lock: { dir: join(dir, 'l') } } as const;
-    const plan: WritePlan = {
-      changes: [mod(p, a.id, resizeRect(a, 80, 40))],
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    };
+    const plan: WritePlan = barePlan([mod(p, a.id, resizeRect(a, 80, 40))]);
     const res = await executeWrite({ ...common, plan });
     expect(res.status).toBe('written');
     expect(res.plan.layout).toEqual({ boards: 1, layers: 2 });
@@ -613,14 +615,7 @@ describe('executeWrite runs the layout pass', () => {
           fileId: f.id,
           journal: null,
           lock: false,
-          plan: {
-            changes: [mod(f.pageId, a.id, resizeRect(a, 80, 40))],
-            inverse: [],
-            preconditions: [],
-            diff: [],
-            warnings: [],
-            rootIds: [],
-          },
+          plan: barePlan([mod(f.pageId, a.id, resizeRect(a, 80, 40))]),
         });
         return { x: objectsOf(client.server(f.id), f.pageId)[a.id]!['x'], layout: res.plan.layout };
       } finally {
@@ -647,14 +642,7 @@ describe('executeWrite runs the layout pass', () => {
       journal: null,
       lock: false,
       layout: false,
-      plan: {
-        changes: [mod(p, a.id, resizeRect(a, 80, 40))],
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
+      plan: barePlan([mod(p, a.id, resizeRect(a, 80, 40))]),
     });
     expect(res.plan.changes.length).toBe(1);
   });
@@ -741,14 +729,7 @@ describe('measured texts, undo and diff', () => {
       common: { client, store, fileId: f.id, journal, lock: { dir: join(dir, 'l') } },
     };
   }
-  const plan = (changes: Change[]): WritePlan => ({
-    changes,
-    inverse: [],
-    preconditions: [],
-    diff: [],
-    warnings: [],
-    rootIds: [],
-  });
+  const plan = barePlan;
 
   it('a fill auto-width text keeps its content width: no fill ↔ measure ping-pong', async () => {
     const f = makeFile();

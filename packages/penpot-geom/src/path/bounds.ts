@@ -107,9 +107,6 @@ export function pathExtremities(
 }
 
 /** Bounding box of the curve (not of the control points), min size 0.01 like Penpot. */
-export function pathSelrect(
-  segments: readonly PathSegment[],
-  opts: PathBoundsOptions = {},
-): Selrect {
-  return pointsToSelrect(pathExtremities(segments, opts)) ?? makeSelrect(0, 0, 0.01, 0.01);
+export function pathSelrect(segments: readonly PathSegment[]): Selrect {
+  return pointsToSelrect(pathExtremities(segments)) ?? makeSelrect(0, 0, 0.01, 0.01);
 }

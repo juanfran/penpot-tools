@@ -42,7 +42,7 @@ import { hasSwapGroup, normalTouched } from '../components/model.ts';
 import { uniqueName } from '../pages/pages.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
-import { deleteCleanupOf } from './prototype.ts';
+import { deleteCleanupOf, deleteCleanupPageChanges } from './prototype.ts';
 import { refuseVariant, reparent } from './structure.ts';
 import {
   cleanLoops,
@@ -594,15 +594,8 @@ function removeFromSource(src: PlanContext, dst: PlanContext, ids: Uuid[], gone:
       `removed ${x.removed} interaction(s) of ${src.describe(x.id)} that led to a board moved to page "${dst.pageName()}" (interactions link boards of one page)`,
     );
   }
-  for (const f of c.flows)
-    src.emit({ type: 'set-flow', pageId: src.pageId, id: f['id'] as Uuid, params: null } as Change);
-  for (const g of c.guides)
-    src.emit({
-      type: 'set-guide',
-      pageId: src.pageId,
-      id: g['id'] as Uuid,
-      params: null,
-    } as Change);
+  for (const ch of deleteCleanupPageChanges(src.pageId, c, (id) => src.describe(id)).changes)
+    src.emit(ch);
   const parents = [...new Set(ids.map((id) => src.need(id).parentId as Uuid))];
   for (const [group, mask] of unmaskLosing(src, ids, (g) => gone.has(g)))
     src.warn(

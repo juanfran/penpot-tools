@@ -42,23 +42,9 @@ import {
   type Rec,
   type ShapeRecord,
 } from './model.ts';
+import { LAYOUT_CHILD_ATTRS } from './instantiate.ts';
 
 const IDENTITY = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
-
-/** Layout-child attrs a wrapping board takes from a single wrapped shape (Penpot `layout-child-attrs`). */
-const LAYOUT_CHILD_ATTRS = [
-  'layoutItemMargin',
-  'layoutItemMarginType',
-  'layoutItemHSizing',
-  'layoutItemVSizing',
-  'layoutItemMaxH',
-  'layoutItemMinH',
-  'layoutItemMaxW',
-  'layoutItemMinW',
-  'layoutItemAbsolute',
-  'layoutItemZIndex',
-  'layoutItemAlignSelf',
-];
 
 /** A board as Penpot's `setup-shape` makes it for "selection to board" (fill-less, hidden in viewer). */
 export function wrapperBoard(
@@ -121,12 +107,6 @@ export interface CreateComponentOptions {
   /** Ids to use (tests, idempotent retries). */
   componentId?: Uuid;
   boardId?: Uuid;
-  /**
-   * An artwork main (see {@link artworkLayers}: an icon, an imported SVG)
-   * gets `scale` constraints on its layers left at the default left / top,
-   * so a copy sized to another px size scales its drawing. Default true.
-   */
-  scaleArtwork?: boolean;
 }
 
 /** Layer types an artwork main is drawn with (`svg-raw`: an SVG import). */
@@ -205,10 +185,8 @@ export function planCreateComponent(
   const single = shapes.length === 1 && isFrame(first) && !isInstanceHead(first);
 
   let rootId: Uuid;
-  let oldRootChildren: Uuid[];
   if (single) {
     rootId = first.id as Uuid;
-    oldRootChildren = childIds(first);
   } else {
     if (shapes.length > 1 && shapes.every(isFrame))
       b.warn(
@@ -225,6 +203,7 @@ export function planCreateComponent(
       parentId,
       (first.frameId as Uuid) ?? ROOT_ID,
     );
+    // a wrapping board takes the layout-child attrs of a single wrapped shape
     if (shapes.length === 1 && hasLayout(objects[parentId])) {
       for (const k of LAYOUT_CHILD_ATTRS) if (first[k] !== undefined) (board as Rec)[k] = first[k];
     }
@@ -250,7 +229,6 @@ export function planCreateComponent(
     for (const s of ordered) {
       b.setAttrs(pageId, s.id as Uuid, { constraintsH: 'scale', constraintsV: 'scale' });
     }
-    oldRootChildren = ordered.map((s) => s.id as Uuid);
   }
 
   if (opts.name !== undefined) {
@@ -285,8 +263,7 @@ export function planCreateComponent(
   for (const id of getChildrenIds(objs, rootId)) {
     if (objs[id]?.componentRoot !== undefined) b.setAttrs(pageId, id, { componentRoot: null });
   }
-  void oldRootChildren;
-  if (opts.scaleArtwork !== false && scaleArtwork(b, pageId, rootId) > 0)
+  if (scaleArtwork(b, pageId, rootId) > 0)
     b.note(pageId, rootId, 'artwork: its layers scale with it (constraints scale)');
   b.rootIds.push(rootId);
   return { ...b.finish(), componentId, mainId: rootId };

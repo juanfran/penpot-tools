@@ -143,6 +143,7 @@ export function readDtcg(json: unknown, opts: DtcgReadOptions = {}): DtcgDocumen
   const multi =
     opts.format === 'multi' ||
     (opts.format !== 'single' && ('$themes' in json || '$metadata' in json));
+  const meta = isObj(json['$metadata']) ? (json['$metadata'] as Rec) : {};
   const sets: DtcgSet[] = [];
   if (!multi) {
     const name = normalizeSetName(opts.setName ?? 'Global');
@@ -150,7 +151,6 @@ export function readDtcg(json: unknown, opts: DtcgReadOptions = {}): DtcgDocumen
     readTokens(json, [], undefined, tokens, warnings, name);
     sets.push({ name, tokens });
   } else {
-    const meta = isObj(json['$metadata']) ? (json['$metadata'] as Rec) : {};
     const order = asList(meta['tokenSetOrder']);
     const names = Object.keys(json).filter((k) => !k.startsWith('$'));
     const ordered = [
@@ -193,7 +193,6 @@ export function readDtcg(json: unknown, opts: DtcgReadOptions = {}): DtcgDocumen
     if (typeof t['id'] === 'string') theme.externalId = t['id'];
     themes.push(theme);
   }
-  const meta = isObj(json['$metadata']) ? (json['$metadata'] as Rec) : {};
   return {
     sets,
     themes,

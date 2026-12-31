@@ -22,6 +22,7 @@ import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { EditOp } from '../ops/types.ts';
 import type { Shape, Uuid, WritePlan } from '../types.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 const CONF = conformanceEnv();
 type Rec = Record<string, unknown>;
@@ -118,14 +119,7 @@ describe.skipIf(!CONF.enabled)('concurrent edits (real backend)', () => {
       fileId,
       journal: null,
       lock: false,
-      plan: {
-        changes: [board, a, b].map((s) => addObj(pageId, s)),
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
+      plan: barePlan([board, a, b].map((s) => addObj(pageId, s))),
     });
     expect(seeded.status, JSON.stringify(seeded.warnings)).toBe('written');
   }, 60_000);

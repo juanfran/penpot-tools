@@ -182,7 +182,7 @@ describe('bounds', () => {
   it('exact mode includes extrema next to the endpoints', () => {
     // Extremum at t≈0.005: Penpot's (0.01, 0.99) window skips it.
     const segs = parsePathData('M0 0 C -1 0 100 0 100 0');
-    expect(pathSelrect(segs, { exact: true }).x).toBeLessThan(0);
+    expect(Math.min(...pathExtremities(segs, { exact: true }).map((p) => p.x))).toBeLessThan(0);
     expect(pathSelrect(segs).x).toBe(0);
   });
 });

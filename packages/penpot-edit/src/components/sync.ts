@@ -44,7 +44,7 @@ import type { DiffEntry, Precondition, ReplicaFile, Uuid, WritePlan } from '../t
 import { capturePreconditions } from '../preconditions.ts';
 import { PlanBuilder, preconditionsFor } from './builder.ts';
 import { followParent, movedShape, selrectXY } from './geometry.ts';
-import { SWAP_KEEP_ATTRS } from './instantiate.ts';
+import { LAYOUT_CHILD_ATTRS, SWAP_KEEP_ATTRS } from './instantiate.ts';
 import { modComponent } from './create.ts';
 import {
   childIds,
@@ -108,7 +108,6 @@ const UPDATABLE_ATTRS_221: readonly string[] = Object.keys(syncAttrs(true)).filt
 export const updatableAttrs = (v221: boolean): readonly string[] =>
   v221 ? UPDATABLE_ATTRS_221 : UPDATABLE_ATTRS;
 const FLIP_ATTRS = new Set(['flipX', 'flipY']);
-const FLEX_CHILD_ATTRS = SWAP_KEEP_ATTRS.filter((a) => a !== 'interactions');
 const DRIFTING = new Set(['x', 'y', 'width', 'height', 'selrect', 'points']);
 
 /** Penpot `position-data-close?`: entry by entry, numbers with tolerance, the rest exact. */
@@ -575,7 +574,7 @@ function flexChildAttrs(
     const childMain =
       (child.shapeRef ? componentShapeById(mainCC, child.shapeRef as Uuid) : undefined) ??
       (slot ? componentShapeById(mainCC, slot) : undefined);
-    if (childMain) propagate(ctx, child, childMain, FLEX_CHILD_ATTRS);
+    if (childMain) propagate(ctx, child, childMain, LAYOUT_CHILD_ATTRS);
   }
 }
 

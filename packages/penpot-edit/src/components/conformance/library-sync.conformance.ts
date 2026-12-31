@@ -23,7 +23,7 @@ import { executeWrite } from '../../execute.ts';
 import { planLibrary } from '../../library/index.ts';
 import { ReplicaStore } from '../../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../../testing/conformance-env.ts';
-import { frame, rect } from '../../testing/fixtures.ts';
+import { barePlan, frame, rect } from '../../testing/fixtures.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../../types.ts';
 import {
   composePlans,
@@ -53,14 +53,7 @@ const devBuild = enabled && (await frontendInfo(CONF.baseUrl)).devBuild;
 const id = () => randomUUID() as Uuid;
 const LIBS = `P.ns('app.main.data.workspace.libraries')`;
 
-const raw = (changes: unknown[]): WritePlan => ({
-  changes: changes as Change[],
-  inverse: [],
-  preconditions: [],
-  diff: [],
-  warnings: [],
-  rootIds: [],
-});
+const raw = (changes: unknown[]): WritePlan => barePlan(changes as Change[]);
 
 const addObjs = (pageId: Uuid, shapes: Shape[]) =>
   raw(

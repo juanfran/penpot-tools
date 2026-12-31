@@ -7,8 +7,8 @@ import { executeUndo, executeWrite } from './execute.ts';
 import { Journal } from './journal.ts';
 import { ReplicaStore } from './replica.ts';
 import { FakePenpotClient } from './testing/fake-client.ts';
-import { frame, makeFile, objectsOf, rect, ROOT_ID, seed } from './testing/fixtures.ts';
-import type { ReplicaFile, Shape, Uuid, WritePlan } from './types.ts';
+import { barePlan, frame, makeFile, objectsOf, rect, ROOT_ID, seed } from './testing/fixtures.ts';
+import type { ReplicaFile, Shape, Uuid } from './types.ts';
 
 // An undo whose layers changed since only in values the layout derives keeps
 // those values, unless the undo itself restores what made them derived
@@ -27,14 +27,7 @@ const mod = (p: Uuid, id: Uuid, attrs: Record<string, unknown>) =>
     id,
     operations: Object.entries(attrs).map(([attr, val]) => ({ type: 'set', attr, val })),
   }) as unknown as Change;
-const plan = (changes: Change[]): WritePlan => ({
-  changes,
-  inverse: [],
-  preconditions: [],
-  diff: [],
-  warnings: [],
-  rootIds: [],
-});
+const plan = barePlan;
 function resizeRect(s: Record<string, unknown>, w: number, h: number) {
   const x = Number(s['x']);
   const y = Number(s['y']);

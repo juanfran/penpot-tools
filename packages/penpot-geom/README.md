@@ -45,11 +45,11 @@ shapeRenderMatrix(shape) / localToPage(shape, p)
 
 // path/
 parsePathData(d, warnings?): PathSegment[]          // any SVG d → move-to/line-to/curve-to/close-path
-parsePathContent(content: string | PathSegment[] | null, warnings?): PathSegment[]
+parsePathContent(content: string | PathSegment[] | null): PathSegment[]
 arcToCurves(x1, y1, rx, ry, phiDeg, largeArc, sweep, x2, y2): CurveTo[]
 serializePathData(segments): string // "M x,y L x,y C … Z", Penpot's form
 transformPathContent(segments, m) / toFloat32Content(segments)
-pathSelrect(segments, { exact? }): Selrect / pathExtremities(segments, { exact? }): Point[]
+pathSelrect(segments): Selrect / pathExtremities(segments, { exact? }): Point[]
 
 // svg/
 svgToShapeSpecs(svg: string, target: { x, y, width?, height? }, { currentColor?, name?, resolveVar?, clips? })
@@ -127,8 +127,8 @@ Spec references are paths in the Penpot repo (`common/src/app/common/…`).
 - Bounding box = nodes + cubic extrema, where Penpot only takes extrema with
   t ∈ (0.01, 0.99) (`types/path/helpers.cljc` `curve-extremities`); a
   trailing move-to is ignored (`types/path/segment.cljc`
-  `calculate-extremities`). `pathSelrect` does the same by default
-  (`{ exact: true }` for the strict bbox).
+  `calculate-extremities`). `pathSelrect` does the same;
+  `pathExtremities(…, { exact: true })` takes every extremum.
 - **Wire format (`fdata/path-data`)**: `get-file` returns `content` as a
   string, absolute commands only, no spaces: `M10.0,10.0L60.0,10.0C…Z`
   (`types/path/impl.cljc` `to-string`; Java float formatting, so `1.0E-5` can

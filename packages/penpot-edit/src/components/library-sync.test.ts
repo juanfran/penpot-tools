@@ -19,6 +19,7 @@ import { applied as step } from '../testing/apply-plan.ts';
 import { planCreateComponent, planInstantiate, planLibrarySync, planOverride } from './index.ts';
 import { withTokens } from '../tokens/testing.ts';
 import { touchComponents } from './sync.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 type Rec = Record<string, any>;
 const objectsOf = (f: ReplicaFile, pageId: Uuid) => rawObjects(f, pageId) as Record<string, Rec>;
@@ -473,14 +474,7 @@ describe('touchComponents', () => {
     const k = kit();
     const client = new FakePenpotClient([k.lib]);
     const store = new ReplicaStore(client);
-    const plan: WritePlan = {
-      changes: [mod(k.lp, k.ids.bg, { r2: 6 })],
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    };
+    const plan: WritePlan = barePlan([mod(k.lp, k.ids.bg, { r2: 6 })]);
     const res = await executeWrite({
       client,
       store,
@@ -517,14 +511,9 @@ describe('touchComponents', () => {
       ...(k.lib.data as Rec)['typographies'][k.typoId],
       fontSize: '20',
     };
-    const plan: WritePlan = {
-      changes: [{ type: 'mod-typography', typography: typo } as unknown as Change],
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    };
+    const plan: WritePlan = barePlan([
+      { type: 'mod-typography', typography: typo } as unknown as Change,
+    ]);
     const res = await executeWrite({
       client,
       store,

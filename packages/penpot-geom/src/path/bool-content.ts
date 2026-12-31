@@ -703,11 +703,6 @@ function containsSegment(seg: Seg, content: readonly Seg[], sr: Rect, geom: Geom
   return containsPoint(sr, p) && (isPointInGeomData(p, geom) || isPointInBorder(p, content));
 }
 
-function insideSegment(seg: Seg, sr: Rect, geom: GeomData[]): boolean {
-  const p = midpoint(seg);
-  return containsPoint(sr, p) && isPointInGeomData(p, geom);
-}
-
 function overlapSegment(seg: Seg, content: readonly Seg[]): boolean {
   if (seg.command !== 'line-to' && seg.command !== 'curve-to') return false;
   return content.some((o) => {
@@ -907,13 +902,10 @@ function createUnion(a: Seg[], aSplit: Seg[], b: Seg[], bSplit: Seg[], srA: Rect
     ...aSplit.filter((sg) => !containsSegment(sg, b, srB, bGeom)),
     ...bSplit.filter((sg) => !containsSegment(sg, a, srA, aGeom)),
   ];
-  const contentGeom = geomData(content);
-  const contentSr = contentSelrect(fixMoveTo(content));
+  // Penpot also drops the segments inside `content`; its check reads content whose
+  // move-tos are gone, so it never matches
   const border = bSplit.filter(
-    (sg) =>
-      containsSegment(sg, a, srA, aGeom) &&
-      overlapSegment(sg, aSplit) &&
-      !insideSegment(sg, contentSr, contentGeom),
+    (sg) => containsSegment(sg, a, srA, aGeom) && overlapSegment(sg, aSplit),
   );
   return [...content, ...border];
 }

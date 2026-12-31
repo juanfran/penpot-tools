@@ -371,9 +371,9 @@ export class ReplicaStore {
   }): IngestResult {
     const { fileId, baseRevn, sessionId, response } = args;
     this.notePlaced(fileId, args.changes);
-    const lagged = (response.lagged ?? []).filter((l) => l.revn > baseRevn);
+    const lagged = response.lagged.filter((l) => l.revn > baseRevn);
     const maxLagged = lagged.reduce((m, l) => Math.max(m, l.revn), 0);
-    const newRevn = Math.max(maxLagged, response.revn ?? 0, baseRevn + 1);
+    const newRevn = Math.max(maxLagged, response.revn, baseRevn + 1);
     // Our own row: our session id, or (a client that does not report
     // sessions) the revision the response says we saved at. Everything else
     // is another session's (repairs included) and must be ingested.

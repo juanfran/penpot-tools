@@ -17,6 +17,7 @@ import { conformanceEnv, frontendInfo, resolveTeamId } from '../testing/conforma
 import type { ReplicaFile, Shape, Uuid } from '../types.ts';
 import { planEdit } from './plan.ts';
 import { text } from './test-helpers.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -82,7 +83,7 @@ describe.skipIf(!devBuild)('set on texts vs the Penpot editor (oracle)', () => {
       fileId,
       journal: null,
       lock: false,
-      plan: { changes: seed, inverse: [], preconditions: [], diff: [], warnings: [], rootIds: [] },
+      plan: barePlan(seed),
     });
     expect(res.status).toBe('written');
     oracle = new PenpotOracle({

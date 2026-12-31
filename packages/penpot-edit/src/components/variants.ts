@@ -29,7 +29,6 @@ import {
   childIds,
   ComponentError,
   componentFullName,
-  componentContainer,
   componentsOf,
   getComponent,
   getParentIds,
@@ -41,7 +40,6 @@ import {
   isVariantContainer,
   libraryMap,
   locateShape,
-  nestingLoop,
   normalizePathName,
   parentsOf,
   ROOT_ID,
@@ -823,14 +821,9 @@ function addVariantInto(b: PlanBuilder, comp: ComponentRecord, pageId: Uuid): Uu
   const newProps = props.map((p, i) => (i === props.length - 1 ? { ...p, value } : { ...p }));
   if (props.length) setComponentProps(b, liveComponent(b, newCompId), newProps, pageId);
   b.emit({ type: 'mov-objects', pageId, parentId: variantId, shapes: [newRootId], index: 0 });
-  if (!flex) {
-    const width = Number(container.width) + Number(main.width) + 20;
+  if (!flex || container['layoutItemHSizing'] === 'auto') {
     const c = b.shape(pageId, variantId)!;
-    const sr = makeSelrect(Number(c.x), Number(c.y), width, Number(c.height));
-    b.setAttrs(pageId, variantId, { width: sr.width, selrect: sr, points: rectToPoints(sr) });
-  } else if (container['layoutItemHSizing'] === 'auto') {
-    const c = b.shape(pageId, variantId)!;
-    const width = Number(c.width) + Number(main.width) + gap;
+    const width = Number(c.width) + Number(main.width) + (flex ? gap : 20);
     const sr = makeSelrect(Number(c.x), Number(c.y), width, Number(c.height));
     b.setAttrs(pageId, variantId, { width: sr.width, selrect: sr, points: rectToPoints(sr) });
   }
@@ -1078,14 +1071,6 @@ export function planSwitchVariant(
     )
       nearest = c;
   }
-  const cc = componentContainer(lib, nearest);
-  const kids = subtreePreorder(cc.objects, nearest.mainInstanceId).map((id) => cc.objects[id]!);
-  const parents = [
-    objects[shape.parentId as Uuid],
-    ...parentsOf(objects, shape.parentId as Uuid),
-  ].filter((x): x is ShapeRecord => !!x);
-  if (nestingLoop(kids, parents))
-    throw new ComponentError('the switch would nest a component in itself');
   const rootId = swapInto(b, libs, copyHeadId, nearest.id, {
     libraryFileId: lib.id,
     keepTouched: true,

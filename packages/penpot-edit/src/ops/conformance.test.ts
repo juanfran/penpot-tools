@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { conformanceEnv } from '../testing/conformance-env.ts';
+import { barePlan } from '../testing/fixtures.ts';
 import type { Change } from '@penpot-tools/penpot-model';
 import { parsePathContent } from '@penpot-tools/penpot-geom';
 import { applyChanges } from '../apply/index.ts';
@@ -221,7 +222,7 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
       fileId,
       journal: null,
       lock: false,
-      plan: { changes: seed, inverse: [], preconditions: [], diff: [], warnings: [], rootIds: [] },
+      plan: barePlan(seed),
     });
     expect(res.status, JSON.stringify(res.warnings)).toBe('written');
   }, 60_000);
@@ -455,7 +456,7 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
       fileId,
       journal: null,
       lock: false,
-      plan: { changes: mk, inverse: [], preconditions: [], diff: [], warnings: [], rootIds: [] },
+      plan: barePlan(mk),
     });
     expect(made.status, JSON.stringify(made.warnings)).toBe('written');
     const withMain = await replica();
@@ -516,14 +517,7 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
       fileId,
       journal: null,
       lock: false,
-      plan: {
-        changes: [p1, p2, ...k1, ...k2].map(add),
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
+      plan: barePlan([p1, p2, ...k1, ...k2].map(add)),
     });
     expect(seeded.status, JSON.stringify(seeded.warnings)).toBe('written');
     const names = (f: ReplicaFile, p: Shape) =>
@@ -541,7 +535,7 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
         fileId,
         journal: null,
         lock: false,
-        plan: { changes, inverse: [], preconditions: [], diff: [], warnings: [], rootIds: [] },
+        plan: barePlan(changes),
       });
       expect(res.status, JSON.stringify(res.warnings)).toBe('written');
       const local = structuredClone(before);

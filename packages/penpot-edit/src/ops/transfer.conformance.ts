@@ -24,6 +24,7 @@ import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
 import { planEdit } from './plan.ts';
 import { frame, rect } from './test-helpers.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -37,14 +38,7 @@ const PNG = Uint8Array.from(
   ),
 );
 
-const raw = (changes: Change[]): WritePlan => ({
-  changes,
-  inverse: [],
-  preconditions: [],
-  diff: [],
-  warnings: [],
-  rootIds: [],
-});
+const raw = barePlan;
 
 function addAll(pageId: Uuid, shapes: Shape[]): Change[] {
   return shapes.map((sh) => {

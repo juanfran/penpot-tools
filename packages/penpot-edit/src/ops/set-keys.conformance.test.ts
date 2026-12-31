@@ -20,6 +20,7 @@ import type { ReplicaFile, Uuid } from '../types.ts';
 import { planEdit } from './plan.ts';
 import { SET_KEYS } from './props.ts';
 import { frame, rect, ROOT_ID, text, uuid } from './test-helpers.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 const CONF = conformanceEnv();
 
@@ -194,7 +195,7 @@ describe.skipIf(!CONF.enabled)('set, one property at a time (real backend)', () 
       fileId,
       journal: null,
       lock: false,
-      plan: { changes, inverse: [], preconditions: [], diff: [], warnings: [], rootIds: [] },
+      plan: barePlan(changes),
     });
     expect(seeded.status, JSON.stringify(seeded.warnings)).toBe('written');
     before = await client.getFile(fileId);

@@ -99,7 +99,7 @@ function layoutData(input: GridInput, box: Box): Data {
   }
 
   // the cells with their first shape, once per shape (Penpot's `(vals shape-cells)`)
-  const cellEntries = [...shapeCells.entries()].map(([sid, cell]) => ({ sid, cell }));
+  const cells = [...shapeCells.values()];
   const firstChild = (cell: GridCell) => {
     const sid = (cell.shapes ?? (cell.shape ? [cell.shape] : []))[0];
     return sid ? byId.get(sid) : undefined;
@@ -112,8 +112,8 @@ function layoutData(input: GridInput, box: Box): Data {
     const to = clampI(pos - 1 + span, tracks.length);
     return tracks.slice(from, to).some((t) => t.type === 'flex');
   };
-  const bySpanDesc = (column: boolean) => (a: { cell: GridCell }, b: { cell: GridCell }) =>
-    spanOf(column, b.cell)[1] - spanOf(column, a.cell)[1];
+  const bySpanDesc = (column: boolean) => (a: GridCell, b: GridCell) =>
+    spanOf(column, b)[1] - spanOf(column, a)[1];
 
   // set-auto-multi-span
   for (const column of [true, false]) {
@@ -132,8 +132,8 @@ function layoutData(input: GridInput, box: Box): Data {
       }
       return left;
     };
-    for (const { cell } of cellEntries
-      .filter(({ cell }) => spanOf(column, cell)[1] > 1 && !hasFlex(tracks, column, cell))
+    for (const cell of cells
+      .filter((cell) => spanOf(column, cell)[1] > 1 && !hasFlex(tracks, column, cell))
       .sort(bySpanDesc(column))) {
       const c = firstChild(cell);
       if (!c) continue;
@@ -167,8 +167,8 @@ function layoutData(input: GridInput, box: Box): Data {
     const tracks = column ? cols : rows;
     if (!tracks.length) continue;
     const alloc = new Map<number, number>();
-    for (const { cell } of cellEntries
-      .filter(({ cell }) => spanOf(column, cell)[1] > 1 && hasFlex(tracks, column, cell))
+    for (const cell of cells
+      .filter((cell) => spanOf(column, cell)[1] > 1 && hasFlex(tracks, column, cell))
       .sort(bySpanDesc(column))) {
       const c = firstChild(cell);
       if (!c) continue;
@@ -207,8 +207,8 @@ function layoutData(input: GridInput, box: Box): Data {
       MIN_SIZE,
     );
   const finite = (v: number) => (Number.isFinite(v) ? v : 0);
-  const colFr = input.autoW ? minFr(cols) : colFrs === 0 ? 0 : finite(frColSpace / colFrs);
-  const rowFr = input.autoH ? minFr(rows) : rowFrs === 0 ? 0 : finite(frRowSpace / rowFrs);
+  const colFr = input.autoW ? minFr(cols) : finite(frColSpace / colFrs);
+  const rowFr = input.autoH ? minFr(rows) : finite(frRowSpace / rowFrs);
   setFrValue(cols, colFr, input.autoW);
   setFrValue(rows, rowFr, input.autoH);
 

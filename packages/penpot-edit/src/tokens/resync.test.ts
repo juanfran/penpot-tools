@@ -8,7 +8,7 @@ import { isDerivedTokenWrite } from './resync.ts';
 import { Journal } from '../journal.ts';
 import { ReplicaStore } from '../replica.ts';
 import { FakePenpotClient } from '../testing/fake-client.ts';
-import { frame, makeFile, objectsOf, rect, seed } from '../testing/fixtures.ts';
+import { barePlan, frame, makeFile, objectsOf, rect, seed } from '../testing/fixtures.ts';
 import type { ReplicaFile } from '../types.ts';
 import { planApplyToken } from './apply.ts';
 import { tokenLibraryDiff } from './describe.ts';
@@ -236,14 +236,7 @@ describe('token re-sync', () => {
     } as Change;
     const w = await executeWrite({
       ...common,
-      plan: {
-        changes: [rename],
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
+      plan: barePlan([rename]),
     });
     const u = await executeUndo({ ...common, writeId: w.writeId });
     expect(u.plan.changes).toHaveLength(1);

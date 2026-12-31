@@ -103,10 +103,6 @@ describe('planPages', () => {
 
   it('duplicate: variant mains get new ids and new components', () => {
     const s = scene();
-    const objs = s.f.data.pagesIndex[s.p]!.objects as unknown as Record<
-      string,
-      Record<string, unknown>
-    >;
     // valid as Penpot checks it: the set, its main and its component share one name
     const set = frame({
       name: 'Btn / Primary',
@@ -144,7 +140,6 @@ describe('planPages', () => {
       variantId: set.id,
       variantProperties: [{ name: 'Type', value: 'Primary' }],
     };
-    void objs;
     const plan = planPages(s.f, [{ op: 'duplicate', pageId: s.p, name: 'Copy' }]);
     const post = roundTrip(s.f, plan);
     const np = plan.pages[0]!;

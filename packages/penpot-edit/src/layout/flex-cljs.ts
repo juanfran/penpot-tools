@@ -56,9 +56,7 @@ interface Item {
   /** `child-min-width` (layout data): min of a fill child, else its size. */
   minM: number;
   minC: number;
-  /** `ctl/child-min-*` / `ctl/child-max-*` (clamps). */
-  ctlMinC: number;
-  ctlMaxM: number;
+  /** `ctl/child-max-*` (clamp). */
   ctlMaxC: number;
   /** Max for the line: fill → ctl max, else the size. */
   maxM: number;
@@ -163,7 +161,6 @@ function itemOf(c: FlexChild, row: boolean): Item {
   const [fillM, fillC] = row ? [c.hFill, c.vFill] : [c.vFill, c.hFill];
   const minM = cljsLayoutMin(c, row, false);
   const minC = cljsLayoutMin(c, !row, false);
-  const ctlMaxM = ctlMax(fillM, row ? c.maxW : c.maxH);
   const ctlMaxC = ctlMax(fillC, row ? c.maxH : c.maxW);
   return {
     c,
@@ -177,10 +174,8 @@ function itemOf(c: FlexChild, row: boolean): Item {
     fillC,
     minM,
     minC,
-    ctlMinC: ctlMin(fillC, row ? c.minH : c.minW),
-    ctlMaxM,
     ctlMaxC,
-    maxM: fillM ? ctlMaxM : sizeM,
+    maxM: fillM ? ctlMax(fillM, row ? c.maxW : c.maxH) : sizeM,
     maxC: fillC ? ctlMaxC : sizeC,
     childM: minM,
   };
@@ -359,7 +354,6 @@ function layoutLines(input: FlexInput, axis: Axis, items: Item[]): Line[] {
             ? Math.max(axis.gapM, space / (k - 1))
             : axis.gapM;
     // add-children-resizes
-    for (const it of l.items) it.childM = it.minM;
     distributeSpace(
       l.items,
       (it) => it.childM,

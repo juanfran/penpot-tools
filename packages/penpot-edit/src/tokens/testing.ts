@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { emptyTokensLib } from '../apply/tokens.ts';
-import { ROOT_ID } from '../apply/util.ts';
+import { box } from '../testing/fixtures.ts';
 import type { ReplicaFile, Shape, TokenSetModel, TokenThemeModel, Uuid } from '../types.ts';
 
 export type TokenSpec = Record<string, [type: string, value: unknown]>;
@@ -101,26 +101,9 @@ export function textShape(o: TextOpts = {}): Shape {
     ...o.leaf,
   };
   const text = o.text ?? 'Hello';
-  return {
-    id: o.id ?? (randomUUID() as Uuid),
-    type: 'text',
-    name: o.name ?? text,
-    x,
-    y,
-    width,
-    height,
-    rotation: 0,
-    selrect: { x, y, width, height, x1: x, y1: y, x2: x + width, y2: y + height },
-    points: [
-      { x, y },
-      { x: x + width, y },
-      { x: x + width, y: y + height },
-      { x, y: y + height },
-    ],
-    transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
-    transformInverse: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
-    parentId: o.parentId ?? ROOT_ID,
-    frameId: o.frameId ?? ROOT_ID,
+  const { id, parentId, frameId } = o;
+  const at = { id, name: o.name ?? text, x, y, width, height, parentId, frameId };
+  return box('text', at, {
     growType: o.growType ?? 'auto-width',
     content: {
       type: 'root',
@@ -153,5 +136,5 @@ export function textShape(o: TextOpts = {}): Shape {
         letterSpacing: `${leafAttrs.letterSpacing}px`,
       },
     ],
-  } as unknown as Shape;
+  });
 }

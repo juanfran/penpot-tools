@@ -27,6 +27,7 @@ import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { planApplyToken } from './apply.ts';
 import { planTokens, type TokenOp } from './ops.ts';
 import { rememberTokenSource } from './source.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 const CONF = conformanceEnv();
 const PROJECT = CONF.projectId as Uuid;
@@ -94,23 +95,16 @@ describe.skipIf(!CONF.enabled)('tokens source conformance (real Penpot)', () => 
     const shape = rect({ name: 'Card', width: 120, height: 80 });
     await write(
       lib.id,
-      {
-        changes: [
-          {
-            type: 'add-obj',
-            id: shape.id,
-            pageId: lp,
-            frameId: shape.frameId,
-            parentId: shape.parentId,
-            obj: shape,
-          } as never,
-        ],
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
+      barePlan([
+        {
+          type: 'add-obj',
+          id: shape.id,
+          pageId: lp,
+          frameId: shape.frameId,
+          parentId: shape.parentId,
+          obj: shape,
+        } as never,
+      ]),
       'library card',
     );
     await write(
@@ -134,23 +128,16 @@ describe.skipIf(!CONF.enabled)('tokens source conformance (real Penpot)', () => 
     card = r.id;
     await write(
       app.id,
-      {
-        changes: [
-          {
-            type: 'add-obj',
-            id: r.id,
-            pageId: ap,
-            frameId: r.frameId,
-            parentId: r.parentId,
-            obj: r,
-          } as never,
-        ],
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
+      barePlan([
+        {
+          type: 'add-obj',
+          id: r.id,
+          pageId: ap,
+          frameId: r.frameId,
+          parentId: r.parentId,
+          obj: r,
+        } as never,
+      ]),
       'app panel',
     );
     await write(

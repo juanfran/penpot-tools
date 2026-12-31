@@ -20,18 +20,12 @@ import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
 import { compareReplicas } from './compare.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 const CONF = conformanceEnv();
 type Rec = Record<string, unknown>;
 
-const plan = (changes: Change[]): WritePlan => ({
-  changes,
-  inverse: [],
-  preconditions: [],
-  diff: [],
-  warnings: [],
-  rootIds: [],
-});
+const plan = barePlan;
 
 /** Attributes whose hash differs between the two copies of every shape of `ids` (all when omitted). */
 function hashDiffs(local: ReplicaFile, server: ReplicaFile, pageId: Uuid): string[] {

@@ -52,13 +52,20 @@ function bell(): Shape[] {
   return [outer, svg, glyph];
 }
 
-function iconKit(opts: { scaleArtwork?: boolean } = {}) {
+/** `fixed`: a main whose layers keep Penpot's default constraints, as in older files. */
+function iconKit(opts: { fixed?: boolean } = {}) {
   let file: ReplicaFile = makeFile();
   const pageId = (file as Rec)['pageId'] as Uuid;
   const [outer, svg, glyph] = bell();
   seed(file, pageId, [outer!, svg!, glyph!]);
-  const made = planCreateComponent(file, { pageId, shapeIds: [outer!.id as Uuid], ...opts });
+  const made = planCreateComponent(file, { pageId, shapeIds: [outer!.id as Uuid] });
   file = apply(file, made);
+  if (opts.fixed)
+    for (const l of [svg!, glyph!]) {
+      const s = (objectsOf(file, pageId) as Rec)[l.id];
+      delete s['constraintsH'];
+      delete s['constraintsV'];
+    }
   const copy = planInstantiate(file, null, made.componentId, { pageId, x: 0, y: 100 });
   file = apply(file, copy);
   const o = objectsOf(file, pageId) as Rec;
@@ -104,7 +111,7 @@ describe('artwork mains scale their layers', () => {
 
 describe('write-time warning: a resize that leaves the layers behind', () => {
   it('a copy of a left/top main resized to 18 px: warned, with the fix', () => {
-    const k = iconKit({ scaleArtwork: false });
+    const k = iconKit({ fixed: true });
     const plan = planOverride(k.file, k.copyId, { width: 18, height: 18 });
     const post = simulate(k.file, plan.changes).post;
     const lines = layoutFitWarnings(k.file, post, plan.changes);
@@ -114,7 +121,7 @@ describe('write-time warning: a resize that leaves the layers behind', () => {
   });
 
   it('a new copy whose main fits, made smaller in the same write: warned', () => {
-    const k = iconKit({ scaleArtwork: false });
+    const k = iconKit({ fixed: true });
     // the copy and its resize in one write (as a markup import does)
     let file = k.file;
     const before = structuredClone(file);

@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
 import { getOwnTokensStatus, getTokensStatus } from '../apply/tokens.ts';
-import { makeFile, objectsOf, rect, seed } from '../testing/fixtures.ts';
+import { barePlan, makeFile, objectsOf, rect, seed } from '../testing/fixtures.ts';
 import { simulate } from '../simulate.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import { planTokens, type TokenOp } from './ops.ts';
@@ -140,28 +140,14 @@ describe('set-source', () => {
     const k = kit();
     const p = plan(k, k.file, { op: 'set-source', library: k.lib.id });
     const post = applied(k.file, p.changes);
-    const undone = withTokenResync(post, {
-      changes: p.inverse,
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    });
+    const undone = withTokenResync(post, barePlan(p.inverse));
     const back = applied(post, undone.changes);
     expect(data(back)['tokensSource']).toBeUndefined();
     expect(getOwnTokensStatus(back)).toBeUndefined();
     expect(getTokensStatus(back)).toEqual(getTokensStatus(k.file));
     expect(fill(back, k.file.pageId, k.rectId)).toBe(OWN);
     // redo (the inverse of the undo) needs the library again: the replica still knows it
-    const redo = withTokenResync(back, {
-      changes: simulate(post, undone.changes).inverse,
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    });
+    const redo = withTokenResync(back, barePlan(simulate(post, undone.changes).inverse));
     const again = applied(back, redo.changes);
     expect(data(again)['tokensSource']).toBe(k.lib.id);
     expect(fill(again, k.file.pageId, k.rectId)).toBe(LIGHT);

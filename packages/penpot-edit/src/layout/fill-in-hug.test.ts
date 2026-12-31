@@ -18,6 +18,7 @@ import { planEdit } from '../ops/plan.ts';
 import { ReplicaStore } from '../replica.ts';
 import { FakePenpotClient, frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 type Rec = Record<string, any>;
 
@@ -149,14 +150,9 @@ describe('fill children in a hugging board', () => {
         id,
         operations: Object.entries(attrs).map(([attr, val]) => ({ type: 'set', attr, val })),
       }) as Change;
-    const { o } = await write(s.file, () => ({
-      changes: s.cards.map((id) => set(id, { layoutItemHSizing: 'fill' })),
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    }));
+    const { o } = await write(s.file, () =>
+      barePlan(s.cards.map((id) => set(id, { layoutItemHSizing: 'fill' }))),
+    );
     for (const id of [...s.cards, ...s.titles]) {
       expect(flipped(o[id]!)).toBe(false);
       expect(width(o[id]!)).toBeGreaterThan(0);

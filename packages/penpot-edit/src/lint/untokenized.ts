@@ -37,6 +37,7 @@ import { hasLayout, type LintContext, type Rec } from './context.ts';
 import { fillCanRender, strokeDrawn, strokeSideWidths } from './paint.ts';
 import { textLeaves } from './text.ts';
 import { effectiveTokensLib } from '../tokens/source.ts';
+import { STROKE_WIDTH_KEYS } from '../tokens/attributes.ts';
 
 type Index = Map<string, string[]>;
 
@@ -550,7 +551,6 @@ function reportArtwork(
   );
 }
 
-const STROKE_SIDES = ['strokeWidthTop', 'strokeWidthRight', 'strokeWidthBottom', 'strokeWidthLeft'];
 const SIDE_NAME: Record<string, string> = {
   strokeWidthTop: 'top',
   strokeWidthRight: 'right',
@@ -646,13 +646,13 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
       // take a token, so linking never adds the borders it does not have
       const sides = strokeSideWidths(stroke);
       const widthOf = (k: string) => sides[k]!;
-      const drawn = STROKE_SIDES.filter((k) => widthOf(k) > 0);
-      const widthToken = ['strokeWidth', ...STROKE_SIDES].some((k) => tokenOf(s, k));
+      const drawn = STROKE_WIDTH_KEYS.filter((k) => widthOf(k) > 0);
+      const widthToken = ['strokeWidth', ...STROKE_WIDTH_KEYS].some((k) => tokenOf(s, k));
       const chromeWidth =
-        chrome && STROKE_SIDES.every((k) => widthOf(k) === VARIANT_STROKE.strokeWidth);
+        chrome && STROKE_WIDTH_KEYS.every((k) => widthOf(k) === VARIANT_STROKE.strokeWidth);
       if (drawn.length && !widthToken && !chromeWidth) {
         const values = [...new Set(drawn.map((k) => num(widthOf(k))))];
-        const all = drawn.length === STROKE_SIDES.length;
+        const all = drawn.length === STROKE_WIDTH_KEYS.length;
         const on = all ? '' : ` on ${drawn.map((k) => SIDE_NAME[k]).join(' + ')}`;
         site({
           attr: 'strokeWidth',

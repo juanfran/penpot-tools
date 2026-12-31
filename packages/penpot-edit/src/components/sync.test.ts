@@ -24,6 +24,7 @@ import {
   planOverride,
 } from './index.ts';
 import { attrEqual, syncPlan, tokenAttrsOf, withComponentSync } from './sync.ts';
+import { barePlan } from '../testing/fixtures.ts';
 
 type Rec = Record<string, any>;
 const ch = (c: unknown) => c as Change;
@@ -255,20 +256,16 @@ describe('component sync: attributes', () => {
     let { file, pageId, ids } = kit();
     const gap = (g: number) => ({ rowGap: g, columnGap: g });
     file = step(file, {
-      ...syncPlan(file, {
-        changes: [
+      ...syncPlan(
+        file,
+        barePlan([
           set(pageId, ids.btn, {
             layout: 'flex',
             layoutGap: gap(16),
             appliedTokens: { rowGap: 'space.4', columnGap: 'space.4' },
           }),
-        ],
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      }),
+        ]),
+      ),
     });
     expect(objectsOf(file, pageId)[ids.b1]!['appliedTokens']).toEqual({
       rowGap: 'space.4',
@@ -621,14 +618,9 @@ describe('component sync in executeWrite', () => {
     const store = new ReplicaStore(client);
     const journal = new Journal({ dir: join(dir, 'journal') });
     const common = { client, store, fileId: k.file.id, journal, lock: { dir: join(dir, 'locks') } };
-    const plan: WritePlan = {
-      changes: [set(k.pageId, k.ids.bg, { fills: [{ fillColor: '#FF0000', fillOpacity: 1 }] })],
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    };
+    const plan: WritePlan = barePlan([
+      set(k.pageId, k.ids.bg, { fills: [{ fillColor: '#FF0000', fillOpacity: 1 }] }),
+    ]);
     const res = await executeWrite({ ...common, plan });
     expect(res.status).toBe('written');
     expect(res.plan.componentSync).toEqual({ copies: 3, components: ['Button', 'Card'] });
@@ -651,14 +643,9 @@ describe('component sync in executeWrite', () => {
     const k = kit();
     const client = new FakePenpotClient([k.file]);
     const store = new ReplicaStore(client);
-    const plan: WritePlan = {
-      changes: [set(k.pageId, k.ids.bg, { fills: [{ fillColor: '#FF0000', fillOpacity: 1 }] })],
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    };
+    const plan: WritePlan = barePlan([
+      set(k.pageId, k.ids.bg, { fills: [{ fillColor: '#FF0000', fillOpacity: 1 }] }),
+    ]);
     const res = await executeWrite({
       client,
       store,
@@ -674,14 +661,7 @@ describe('component sync in executeWrite', () => {
 
   it('syncPlan folds the sync into a plan (dry planning)', () => {
     const k = kit();
-    const plan = syncPlan(k.file, {
-      changes: [set(k.pageId, k.ids.dot, { hidden: true })],
-      inverse: [],
-      preconditions: [],
-      diff: [],
-      warnings: [],
-      rootIds: [],
-    });
+    const plan = syncPlan(k.file, barePlan([set(k.pageId, k.ids.dot, { hidden: true })]));
     expect(plan.componentSync?.copies).toBe(4);
     const back = step(step(k.file, plan), { ...plan, changes: plan.inverse });
     expect(compareReplicas(back, k.file)).toEqual([]);
