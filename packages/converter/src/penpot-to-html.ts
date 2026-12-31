@@ -5,9 +5,8 @@
  *   npx tsx src/penpot-to-html.ts --file-id <uuid> [--page-id <uuid>] [--shape-id <uuid>] [--output <path>] [--base-url <url>]
  *   npx tsx src/penpot-to-html.ts --url "https://design.penpot.app/#/workspace?file-id=...&page-id=..." [--shape-id <uuid>] [--output <path>]
  *
- * Authentication (pick one):
- *   PENPOT_TOKEN=<access-token>          (recommended)
- *   PENPOT_EMAIL + PENPOT_PASSWORD       (username/password login)
+ * Authentication:
+ *   PENPOT_TOKEN=<access-token>
  *
  * Optional env vars:
  *   PENPOT_BASE_URL   Penpot instance (default: https://design.penpot.app).
@@ -64,27 +63,17 @@ function parseArgs(argv: string[]): Args {
   };
 
   const rawUrl = get('--url');
-  if (rawUrl) {
-    const { fileId, pageId } = parsePenpotUrl(rawUrl);
-    return {
-      fileId,
-      pageId,
-      shapeId: get('--shape-id'),
-      output: get('--output'),
-      baseUrl: get('--base-url'),
-      cache: args.includes('--cache'),
-    };
-  }
-
-  const fileId = get('--file-id');
+  const { fileId, pageId } = rawUrl
+    ? parsePenpotUrl(rawUrl)
+    : { fileId: get('--file-id'), pageId: get('--page-id') };
   if (!fileId) {
     console.error('Error: --file-id is required (or use --url <penpot-workspace-url>)');
     process.exit(1);
   }
 
   return {
-    fileId: fileId!,
-    pageId: get('--page-id'),
+    fileId,
+    pageId,
     shapeId: get('--shape-id'),
     output: get('--output'),
     baseUrl: get('--base-url'),
@@ -110,55 +99,19 @@ class PenpotClient {
     };
   }
 
-  static async loginWithPassword(
-    apiBase: string,
-    email: string,
-    password: string,
-  ): Promise<PenpotClient> {
-    const res = await fetch(`${apiBase}/login-with-password`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({ email, password }),
-    });
-
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`Login failed (${res.status}): ${text}`);
-    }
-
-    const data = (await res.json()) as { authToken?: string };
-    const token = data.authToken;
-    if (!token) {
-      throw new Error('Login response did not contain an auth token');
-    }
-    return new PenpotClient(apiBase, token);
-  }
-
   async getPage(fileId: string, pageId?: string): Promise<Page> {
     const params: Record<string, string> = { 'file-id': fileId };
     if (pageId) params['page-id'] = pageId;
 
     const url = `${this.apiBase}/methods/get-page?${new URLSearchParams(params).toString()}`;
 
-    console.log(`Fetching page from ${url}...`);
-
-    console.time('Fetch page');
-    console.log(`GET ${url}`);
-    console.log('Headers:', this.headers);
     const res = await fetch(url, { method: 'GET', headers: this.headers });
-    console.timeEnd('Fetch page');
 
     if (!res.ok) {
       const text = await res.text();
       throw new Error(`get-page failed (${res.status}): ${text}`);
     }
-    console.time('Parse page response');
-    const result = (await res.json()) as Promise<Page>;
-    console.timeEnd('Parse page response');
-    return result;
+    return (await res.json()) as Page;
   }
 }
 
@@ -178,23 +131,16 @@ function makeImageResolver(apiBase: string): (id: Uuid) => string {
 function wrapHtml(
   body: string,
   fontsCss: string,
-  tokens?: Map<string, string>,
-  baseUrl?: string,
+  tokens: Map<string, string>,
+  baseUrl: string,
 ): string {
-  const tokensCss = tokens ? tokensToCss(tokens) : '';
   const fontsBlock = fontsCss ? `  <style>${fontsCss}</style>` : '';
-  const preconnect = fontsCss && baseUrl ? `  <link rel="preconnect" href="${baseUrl}" />` : '';
-  const styleBlock = tokensCss
-    ? `  <style>
+  const preconnect = fontsCss ? `  <link rel="preconnect" href="${baseUrl}" />` : '';
+  const styleBlock = `  <style>
     body {
       background-color: #e8e9ea;
     }
-  ${tokensCss}
-  </style>`
-    : `  <style>
-    body {
-      background-color: #e8e9ea;
-    }
+  ${tokensToCss(tokens)}
   </style>`;
 
   return `<!DOCTYPE html>
@@ -269,30 +215,17 @@ async function main(): Promise<void> {
     }
   }
 
-  const token = process.env['PENPOT_TOKEN'];
-
   if (!page) {
-    let client: PenpotClient;
-
-    if (token) {
-      client = new PenpotClient(apiBase, token);
-    } else {
-      const email = process.env['PENPOT_EMAIL'];
-      const password = process.env['PENPOT_PASSWORD'];
-      if (!email || !password) {
-        console.error(
-          'Error: set PENPOT_TOKEN, or both PENPOT_EMAIL and PENPOT_PASSWORD env vars.',
-        );
-        process.exit(1);
-      }
-      client = await PenpotClient.loginWithPassword(apiBase, email, password);
+    const token = process.env['PENPOT_TOKEN'];
+    if (!token) {
+      console.error('Error: set PENPOT_TOKEN to a Penpot access token.');
+      process.exit(1);
     }
-
+    const client = new PenpotClient(apiBase, token);
     page = await client.getPage(fileId, pageId);
     await saveCache(fileId, page);
   }
 
-  console.time('Render');
   const tokens = extractTokens(page.objects);
 
   const ctx: ConverterContext = {
@@ -314,8 +247,6 @@ async function main(): Promise<void> {
   } else {
     ({ html: body, fonts } = await convertPage(page, ctx));
   }
-
-  console.timeEnd('Render');
 
   const penpotOrigin = new URL(apiBase).origin;
   const fontsCss = await buildPenpotFontsCss(fonts, { baseUrl: penpotOrigin });

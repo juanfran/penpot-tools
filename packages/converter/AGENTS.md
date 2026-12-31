@@ -38,7 +38,6 @@ packages/converter/src/
     utils.ts                # import.meta.glob loader for fixture JSON
     preview.mts             # opens a fixture in the browser (pnpm preview <name>)
     *.json                  # fixture: raw Penpot page
-    *.expected.html         # fixture: current expected HTML fragment (used by preview)
     __screenshots__/        # visual-regression baselines (committed)
 ```
 

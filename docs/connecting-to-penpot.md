@@ -75,7 +75,7 @@ change what the login screen offers by default. All three tools take the same va
 | Variable          | Value                                                            | Read by                                                                                           |
 | ----------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `PENPOT_BASE_URL` | Instance root, e.g. `https://penpot.example.com` (no `/api/...`) | **Viewer**: default for the login screen only. **MCP** and **CLI**: the instance to call.         |
-| `PENPOT_TOKEN`    | Access token for that instance                                   | **MCP**: used instead of `state.json`. **CLI**: required (or `PENPOT_EMAIL` + `PENPOT_PASSWORD`). |
+| `PENPOT_TOKEN`    | Access token for that instance                                   | **MCP**: used instead of `state.json`. **CLI**: required. |
 
 The viewer does not read `PENPOT_TOKEN`; it always asks for the token at login.
 
@@ -85,7 +85,7 @@ How each tool picks the instance, first match wins:
 | ------ | ----------------------------------------------------------------- | ------------------------------------------ |
 | Viewer | login cookie → `PENPOT_BASE_URL` → `https://design.penpot.app`    | login cookie                               |
 | MCP    | `PENPOT_BASE_URL` → `baseUrl` in `state.json` → design.penpot.app | `PENPOT_TOKEN` → `token` in `state.json`   |
-| CLI    | `--base-url` → `PENPOT_BASE_URL` → design.penpot.app              | `PENPOT_TOKEN` → `PENPOT_EMAIL`/`PASSWORD` |
+| CLI    | `--base-url` → `PENPOT_BASE_URL` → design.penpot.app              | `PENPOT_TOKEN` |
 
 Set both variables together. If you give the MCP `PENPOT_TOKEN` alone, it still
 takes the instance from `state.json`, and a token from one instance sent to
