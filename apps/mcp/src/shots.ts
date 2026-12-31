@@ -48,7 +48,6 @@ export interface ShotRequest {
 
 export interface Shot {
   output: ScreenshotOutput;
-  approximate: boolean;
   /** One line: who rendered it, size, why approximate. */
   caption: string;
 }
@@ -58,10 +57,6 @@ export function prewarmRenderer(ctx: EngineContext): void {
   void canRenderWithPenpot(ctx.baseUrl, ctx.token)
     .then((cap) => (cap.ok ? prewarmPenpotRenderer(ctx.baseUrl, ctx.token) : false))
     .catch(() => false);
-}
-
-function pngSize(buf: Buffer): { width: number; height: number } {
-  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
 /** Penpot's canvas colour when a page has no background of its own. */
@@ -196,7 +191,7 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
           ...(req.region ? { region: req.region } : {}),
           ...(req.crop && !req.region ? { pageRegion: req.crop } : {}),
         });
-        const { width, height } = pngSize(r.png);
+        const { width, height } = r;
         const notes = [...(r.fitNote ? [r.fitNote] : []), ...r.warnings];
         const shrunk = r.scale < (req.scale ?? 1) - 1e-6;
         const output: ScreenshotOutput = {
@@ -205,7 +200,6 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
           height: Math.round(r.region?.height ?? height / r.scale),
           fullWidth: Math.round(r.content.width),
           fullHeight: Math.round(r.content.height),
-          trimmed: false,
           ...(r.region ? { region: r.region } : {}),
           scale: r.scale,
           pixelWidth: width,
@@ -221,7 +215,6 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
               maxHeight: maxH,
             });
         const shot: Shot = {
-          approximate: false,
           output,
           caption:
             `Rendered by Penpot (${r.renderer} renderer, ${r.timings.totalMs} ms)` +
@@ -249,7 +242,6 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
     ? ''
     : sliceHint(output, { shrunk: shrunk && output.scale < 1, maxWidth: maxW, maxHeight: maxH });
   return {
-    approximate: true,
     output,
     caption:
       `APPROXIMATE preview (penpot-tools converter, not Penpot's renderer; ${reason}) — do not treat it as proof` +
@@ -307,9 +299,7 @@ export function shotContent(
   image?: { base64: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' },
 ): McpContentBlock[] {
   const o = shot.output;
-  const size = o.trimmed
-    ? `${o.width}×${o.height} px, trimmed from ${o.fullWidth}×${o.fullHeight}`
-    : `${o.pixelWidth}×${o.pixelHeight} px`;
+  const size = `${o.pixelWidth}×${o.pixelHeight} px`;
   return [
     { type: 'text', text: `${what}: ${shot.caption} (${size})` },
     { type: 'image', data: image?.base64 ?? o.base64, mimeType: image?.mimeType ?? 'image/png' },

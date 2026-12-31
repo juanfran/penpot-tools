@@ -8,6 +8,7 @@ import type { EngineContext } from './runtime.ts';
 
 const renders = vi.hoisted(() => ({
   count: 0,
+  opts: [] as Record<string, unknown>[],
   extra: {} as { fitNote?: string; warnings?: string[] },
 }));
 
@@ -15,11 +16,11 @@ vi.mock('./render/capabilities.ts', () => ({
   canRenderWithPenpot: async () => ({ ok: true }),
 }));
 vi.mock('./render/penpot-render.ts', () => ({
-  isPenpotRenderError: () => false,
   prewarmPenpotRenderer: async () => true,
-  renderWithPenpot: async () => {
+  renderWithPenpot: async (opts: Record<string, unknown>) => {
     renders.count++;
-    // a 1×1 PNG with its IHDR size where shots.ts reads it
+    renders.opts.push(opts);
+    // a 1×1 PNG
     const png = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
       'base64',
@@ -56,6 +57,7 @@ function ctx(revn: { n: number }): EngineContext {
 beforeEach(() => {
   clearShotCache();
   renders.count = 0;
+  renders.opts = [];
   renders.extra = {};
 });
 
@@ -97,5 +99,34 @@ describe('render cache', () => {
     expect((await takeShot(other)).caption).toContain('Font "X" failed');
     await takeShot(other);
     expect(renders.count).toBe(3);
+  });
+});
+
+/**
+ * maxWidth / maxHeight reach Penpot's renderer as two caps: the image fits
+ * both (a 1280×989 board with maxWidth 800 is 800 px wide, not 1280 because
+ * the default maxHeight 2000 is larger).
+ */
+describe('screenshot caps', () => {
+  const c = ctx({ n: 1 });
+
+  it('maxWidth and maxHeight are passed as separate caps', async () => {
+    await takeShot({ ctx: c, fileId: 'f', pageId: 'p', ids: ['a'], maxWidth: 800 });
+    expect(renders.opts.at(-1)).toMatchObject({ maxWidth: 800, maxHeight: 2000 });
+    await takeShot({ ctx: c, fileId: 'f', pageId: 'p', ids: ['a'], maxHeight: 300 });
+    expect(renders.opts.at(-1)).toMatchObject({ maxWidth: 1600, maxHeight: 300 });
+  });
+
+  it('an inline scale keeps them; lowered to fit, the caption says so', async () => {
+    const shot = await takeShot({ ctx: c, fileId: 'f', pageId: 'p', ids: ['s'], scale: 3 });
+    expect(renders.opts.at(-1)).toMatchObject({ scale: 3, maxWidth: 1600, maxHeight: 2000 });
+    expect(shot.caption).toContain('scaled to 1.00x to fit');
+    expect(shot.caption).not.toContain('shown scaled down');
+  });
+
+  it('a full-size render has no caps', async () => {
+    await takeShot({ ctx: c, fileId: 'f', pageId: 'p', ids: ['b'], fullSize: true });
+    expect(renders.opts.at(-1)!['maxWidth']).toBeUndefined();
+    expect(renders.opts.at(-1)!['maxHeight']).toBeUndefined();
   });
 });

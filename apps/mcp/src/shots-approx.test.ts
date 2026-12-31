@@ -6,46 +6,14 @@
  * could not fetch, a mask whose alpha Penpot uses), so a blank area is not
  * read as an empty layer.
  */
-import { deflateSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { frame, group, makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
+import { solidPng } from './render/conformance-fixture.ts';
 import { decodePng, pixelAt } from './render/png.ts';
 import type { EngineContext } from './runtime.ts';
 import { takeShot } from './shots.ts';
 
 const BASE = 'http://penpot.test';
-
-/** A solid w×h PNG. */
-function solidPng(w: number, h: number, [r, g, b]: [number, number, number]): Buffer {
-  const crc = (buf: Buffer) => {
-    let c = ~0;
-    for (const byte of buf) {
-      c ^= byte;
-      for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
-    }
-    return ~c >>> 0;
-  };
-  const chunk = (type: string, data: Buffer) => {
-    const len = Buffer.alloc(4);
-    len.writeUInt32BE(data.length);
-    const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
-    const c = Buffer.alloc(4);
-    c.writeUInt32BE(crc(td));
-    return Buffer.concat([len, td, c]);
-  };
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(w, 0);
-  ihdr.writeUInt32BE(h, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 2;
-  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array(w).fill([r, g, b]).flat())]);
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(Buffer.concat(Array(h).fill(row)))),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
-}
 
 const GREEN = solidPng(4, 4, [0, 200, 0]);
 const image = (id: string) => ({
@@ -141,7 +109,7 @@ describe('APPROXIMATE preview', () => {
       ids: [board],
       approximateOnly: 'test',
     });
-    expect(shot.approximate).toBe(true);
+    expect(shot.caption).toMatch(/^APPROXIMATE preview/);
     expect(assetCalls).toEqual([
       { url: `${BASE}/assets/by-file-media-id/${imageId}`, auth: 'Token tok' },
     ]);

@@ -26,7 +26,7 @@ import {
   type DesignCommentsResult,
 } from './comments.ts';
 import { threadsInScope } from '@penpot-tools/converter/comments';
-import { prepareOutputPath, saveBytes, saveScreenshot } from './screenshot.ts';
+import { prepareOutputPath, saveBytes } from './screenshot.ts';
 import { exportTokens, pageTokensCss } from './tokens-export.ts';
 import { unlinkedSourceNote } from './tools/token-source-note.ts';
 import { encodeRaster, RASTER_MIME, rasterFormatOf, type RasterFormat } from './render/encode.ts';
@@ -175,15 +175,6 @@ function opsHint(keys: readonly PropertyKey[], accepted: readonly string[]): str
   return onOps.length ? ` (put ${onOps.join(', ')} on each op)` : '';
 }
 
-function isRawShape(v: unknown): v is z.ZodRawShape {
-  return (
-    !!v &&
-    typeof v === 'object' &&
-    !(v instanceof z.ZodType) &&
-    Object.values(v).every((x) => x instanceof z.ZodType)
-  );
-}
-
 /**
  * Every tool handler must be wrapped in `guard` (error mapping, engine
  * notices): registering one that is not throws, so a new tool cannot skip it.
@@ -208,17 +199,11 @@ function withStrictArgs(server: McpServer): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
   (server as { registerTool: unknown }).registerTool = (
     name: string,
-    config: { inputSchema?: unknown },
+    config: { inputSchema: z.ZodRawShape },
     cb: unknown,
   ) => {
-    if (isRawShape(config.inputSchema)) recordToolArgs(name, Object.keys(config.inputSchema));
-    return register(
-      name,
-      isRawShape(config.inputSchema)
-        ? { ...config, inputSchema: strictArgs(config.inputSchema) }
-        : config,
-      cb,
-    );
+    recordToolArgs(name, Object.keys(config.inputSchema));
+    return register(name, { ...config, inputSchema: strictArgs(config.inputSchema) }, cb);
   };
 }
 
@@ -1065,14 +1050,10 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
           : shapeId
             ? `shape ${shapeId}`
             : `page ${resolved.pageId}`;
-      const bytes =
-        format === 'png'
-          ? undefined
-          : await encodeRaster(Buffer.from(shot.output.base64, 'base64'), format);
+      const png = Buffer.from(shot.output.base64, 'base64');
+      const bytes = format === 'png' ? undefined : await encodeRaster(png, format);
       if (savePath !== undefined) {
-        const saved = bytes
-          ? await saveBytes(bytes, savePath, { overwrite, extensions })
-          : await saveScreenshot(shot.output, savePath, { overwrite });
+        const saved = await saveBytes(bytes ?? png, savePath, { overwrite, extensions });
         return ok(
           `${resolved.note ? `note: ${resolved.note}\n` : ''}${what} saved to ${saved.path}: ${shot.output.pixelWidth}×${shot.output.pixelHeight} px ${format}, ${saved.bytes} bytes. ${shot.caption}`,
         );

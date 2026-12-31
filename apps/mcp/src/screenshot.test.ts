@@ -3,12 +3,13 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
+import { CHROMIUM_ARGS } from './render/browser';
+import { readPngSize } from './render/plan';
 import { decodePng, pixelAt } from './render/png';
 import {
-  CHROMIUM_ARGS,
   prepareOutputPath,
   renderScreenshot,
-  saveScreenshot,
+  saveBytes,
   sliceHint,
   type ScreenshotOutput,
 } from './screenshot';
@@ -40,11 +41,7 @@ describe('screenshot browser', () => {
   }, 30_000);
 });
 
-/** Width/height from a PNG's IHDR chunk (bytes 16–24, big-endian). */
-function pngSize(base64: string): { width: number; height: number } {
-  const buf = Buffer.from(base64, 'base64');
-  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
-}
+const pngSize = (base64: string) => readPngSize(Buffer.from(base64, 'base64'));
 
 const render = (html: string, extra: Partial<Parameters<typeof renderScreenshot>[0]> = {}) =>
   renderScreenshot({ html, fontsCss: '', tokensCss: '', ...extra });
@@ -52,7 +49,7 @@ const render = (html: string, extra: Partial<Parameters<typeof renderScreenshot>
 describe('renderScreenshot', () => {
   it('scales down to fit the default caps (never crops)', async () => {
     const shot = await render('<div style="width: 2400px; height: 300px; background: red"></div>');
-    expect(shot).toMatchObject({ width: 2400, height: 300, fullWidth: 2400, trimmed: false });
+    expect(shot).toMatchObject({ width: 2400, height: 300, fullWidth: 2400 });
     expect(shot.scale).toBeCloseTo(2 / 3);
     expect(pngSize(shot.base64)).toEqual({ width: 1600, height: 200 });
   }, 30_000);
@@ -61,7 +58,7 @@ describe('renderScreenshot', () => {
     const board = '<div style="width: 1280px; height: 989px; background: red"></div>';
     const shot = await render(board, { maxWidth: 800, maxHeight: 2000 });
     expect(pngSize(shot.base64)).toEqual({ width: 800, height: 618 });
-    expect(shot).toMatchObject({ pixelWidth: 800, pixelHeight: 618, trimmed: false });
+    expect(shot).toMatchObject({ pixelWidth: 800, pixelHeight: 618 });
     const img = decodePng(Buffer.from(shot.base64, 'base64'));
     // the whole board, scaled: its last column and row are still red
     expect(pixelAt(img, 799, 617).slice(0, 3)).toEqual([255, 0, 0]);
@@ -71,7 +68,7 @@ describe('renderScreenshot', () => {
     const shot = await render('<div style="width: 2400px; height: 300px; background: red"></div>', {
       fullSize: true,
     });
-    expect(shot).toMatchObject({ width: 2400, height: 300, trimmed: false, scale: 1 });
+    expect(shot).toMatchObject({ width: 2400, height: 300, scale: 1 });
     expect(pngSize(shot.base64)).toEqual({ width: 2400, height: 300 });
   }, 30_000);
 
@@ -153,8 +150,6 @@ describe('renderScreenshot', () => {
       { fullSize: true },
     );
     expect(shot.width).toBeGreaterThanOrEqual(130);
-    const data = Buffer.from(shot.base64, 'base64');
-    expect(data.length).toBeGreaterThan(0);
   }, 30_000);
 
   it('keeps the shadow of a zero-size element', async () => {
@@ -186,7 +181,7 @@ describe('renderScreenshot region', () => {
       height: 500,
       fullWidth: 400,
       fullHeight: 3000,
-      trimmed: false,
+
       region: { x: 0, y: 1400, width: 400, height: 500 },
     });
     const img = decodePng(Buffer.from(shot.base64, 'base64'));
@@ -227,7 +222,6 @@ describe('sliceHint', () => {
     height: 7200,
     fullWidth: 1440,
     fullHeight: 7200,
-    trimmed: false,
     scale: 1,
     pixelWidth: 1440,
     pixelHeight: 7200,
@@ -256,34 +250,21 @@ describe('sliceHint', () => {
     );
   });
 
-  it('a trimmed converter preview: the next column', () => {
+  it('content wider than the slice: the next column', () => {
     expect(
-      sliceHint(
-        out({ width: 1600, height: 300, fullWidth: 2400, fullHeight: 300, trimmed: true }),
-        caps,
-      ),
+      sliceHint(out({ width: 1600, height: 300, fullWidth: 2400, fullHeight: 300 }), caps),
     ).toMatch(/next: region \{x:1600,y:0,width:800,height:300\}$/);
   });
 });
 
-describe('saveScreenshot', () => {
-  const shot = {
-    base64: Buffer.from('png-bytes').toString('base64'),
-    width: 10,
-    height: 5,
-    fullWidth: 10,
-    fullHeight: 5,
-    trimmed: false,
-    scale: 1,
-    pixelWidth: 10,
-    pixelHeight: 5,
-  };
+describe('saveBytes', () => {
+  const png = Buffer.from('png-bytes');
 
   it('writes the PNG, creating missing folders', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'penpot-shot-'));
     try {
       const target = join(dir, 'nested', 'board@1x.png');
-      const saved = await saveScreenshot(shot, target);
+      const saved = await saveBytes(png, target);
       expect(saved).toEqual({ path: target, bytes: 9 });
       expect(await readFile(target, 'utf8')).toBe('png-bytes');
     } finally {
@@ -302,8 +283,8 @@ describe('saveScreenshot', () => {
       const target = join(dir, 'board.png');
       await writeFile(target, 'old');
       await expect(prepareOutputPath(target)).rejects.toThrow(/already exists/);
-      await expect(saveScreenshot(shot, target)).rejects.toThrow(/already exists/);
-      await saveScreenshot(shot, target, { overwrite: true });
+      await expect(saveBytes(png, target)).rejects.toThrow(/already exists/);
+      await saveBytes(png, target, { overwrite: true });
       expect(await readFile(target, 'utf8')).toBe('png-bytes');
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -318,9 +299,7 @@ describe('saveScreenshot', () => {
       const link = join(dir, 'board.png');
       await symlink(victim, link);
       await expect(prepareOutputPath(link, { overwrite: true })).rejects.toThrow(/symbolic link/);
-      await expect(saveScreenshot(shot, link, { overwrite: true })).rejects.toThrow(
-        /symbolic link/,
-      );
+      await expect(saveBytes(png, link, { overwrite: true })).rejects.toThrow(/symbolic link/);
       expect(await readFile(victim, 'utf8')).toBe('keep me');
     } finally {
       await rm(dir, { recursive: true, force: true });

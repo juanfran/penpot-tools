@@ -6,7 +6,7 @@
  */
 import { chromium, type Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
-import { CHROMIUM_ARGS } from '../screenshot.ts';
+import { CHROMIUM_ARGS } from './browser.ts';
 import { callInPage, SVG_EXPORT_SOURCE } from './page-scripts.ts';
 import { decodePng, pixelAt, type DecodedPng } from './png.ts';
 

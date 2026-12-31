@@ -1181,11 +1181,20 @@ export function seeLine(uris: readonly string[]): string {
 
 export function registerGuideResources(server: McpServer, options: { writable: boolean }): void {
   const served = new Map<string, () => string>();
-  const text = (uri: string, body: () => string) => {
+  const resource = (
+    name: string,
+    uri: string,
+    title: string,
+    description: string,
+    body: () => string,
+  ) => {
     served.set(uri, body);
-    return async () => ({
-      contents: [{ uri, mimeType: 'text/markdown', text: body() }],
-    });
+    server.registerResource(
+      name,
+      uri,
+      { title, description, mimeType: 'text/markdown' },
+      async () => ({ contents: [{ uri, mimeType: 'text/markdown', text: body() }] }),
+    );
   };
   // the same texts as a tool, for clients that cannot read resources
   server.registerTool(
@@ -1205,78 +1214,49 @@ export function registerGuideResources(server: McpServer, options: { writable: b
       return ok(served.get(uri)!());
     }),
   );
-  server.registerResource(
+  resource(
     'convert-guide',
     'penpot://convert-guide',
-    {
-      title: 'Converting Penpot designs to code',
-      description: 'Framework detection, semantic tags, tokens, images — for get_html output.',
-      mimeType: 'text/markdown',
-    },
-    text('penpot://convert-guide', () => CONVERT_GUIDE),
+    'Converting Penpot designs to code',
+    'Framework detection, semantic tags, tokens, images — for get_html output.',
+    () => CONVERT_GUIDE,
   );
   const topic = (t: GuideTopic) => {
     const uri = `penpot://guide/${t}`;
-    server.registerResource(
-      `guide-${t}`,
-      uri,
-      {
-        title: GUIDE_TOPICS[t].title,
-        description: GUIDE_TOPICS[t].when,
-        mimeType: 'text/markdown',
-      },
-      text(uri, () => GUIDES[t]),
-    );
+    resource(`guide-${t}`, uri, GUIDE_TOPICS[t].title, GUIDE_TOPICS[t].when, () => GUIDES[t]);
   };
   // find and get_html take selectors in read-only mode too
   topic('selectors');
   if (!options.writable) return;
-  server.registerResource(
+  resource(
     'write-guide',
     'penpot://write-guide',
-    {
-      title: 'Writing to Penpot',
-      description:
-        'Read first, and enough for most work: which tool, examples to copy, the topic index.',
-      mimeType: 'text/markdown',
-    },
-    text('penpot://write-guide', () => WRITE_GUIDE),
+    'Writing to Penpot',
+    'Read first, and enough for most work: which tool, examples to copy, the topic index.',
+    () => WRITE_GUIDE,
   );
   for (const t of Object.keys(GUIDES) as GuideTopic[]) if (t !== 'selectors') topic(t);
   for (const t of FULL_TOPICS) {
     const uri = `penpot://guide/${t}-full`;
-    server.registerResource(
+    resource(
       `guide-${t}-full`,
       uri,
-      {
-        title: `${GUIDE_TOPICS[t].title}: every rule`,
-        description: `Only when penpot://guide/${t} is not enough.`,
-        mimeType: 'text/markdown',
-      },
-      text(uri, () => FULL_GUIDES[`${t}-full`]),
+      `${GUIDE_TOPICS[t].title}: every rule`,
+      `Only when penpot://guide/${t} is not enough.`,
+      () => FULL_GUIDES[`${t}-full`],
     );
   }
-  server.registerResource(
+  resource(
     'supported-css',
     'penpot://supported-css',
-    {
-      title: 'CSS accepted by write_markup',
-      description: "Patch vs import, generated from the writer's own tables.",
-      mimeType: 'text/markdown',
-    },
-    text('penpot://supported-css', supportedCssMarkdown),
+    'CSS accepted by write_markup',
+    "Patch vs import, generated from the writer's own tables.",
+    supportedCssMarkdown,
   );
   for (const tool of Object.keys(OP_SPECS) as OpsTool[]) {
     const uri = `penpot://ops/${tool}`;
-    server.registerResource(
-      `ops-${tool}`,
-      uri,
-      {
-        title: `${tool} op fields`,
-        description: `Fields of every ${tool} op.`,
-        mimeType: 'text/markdown',
-      },
-      text(uri, () => opsHelp(tool)),
+    resource(`ops-${tool}`, uri, `${tool} op fields`, `Fields of every ${tool} op.`, () =>
+      opsHelp(tool),
     );
   }
 }

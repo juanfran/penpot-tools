@@ -32,8 +32,11 @@ import { callInPage, COMPILE_WASM_SOURCE, MODULE_READY_SOURCE } from './page-scr
 
 /**
  * Same flag Penpot's exporter launches Chromium with: fractional glyph
- * advances. Browser wide, so renders never share a browser with
- * html-to-penpot's measurement (default flags).
+ * advances. Chromium's default hinting rounds every advance to a whole pixel:
+ * a line that fits its box in Penpot (291.1px in 294px) then measures 298px
+ * and wraps. Browser wide, so renders (the converter preview too, in its own
+ * context) never share a browser with html-to-penpot's measurement (default
+ * flags).
  */
 export const CHROMIUM_ARGS = ['--font-render-hinting=none'];
 
