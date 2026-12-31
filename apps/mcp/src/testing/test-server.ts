@@ -222,6 +222,10 @@ export class TestPenpotClient extends FakePenpotClient {
     return served.get(this)?.has(fileId) ?? false;
   }
 
+  async getFileSnapshot(fileId: Uuid, id: Uuid): Promise<ReplicaFile> {
+    return this.rpc('get-file-snapshot', { fileId, id });
+  }
+
   override async getFile(fileId: Uuid) {
     if (!this.has(fileId)) throw notFound('get-file', fileId);
     return super.getFile(fileId);
@@ -393,6 +397,7 @@ export class TestPenpotClient extends FakePenpotClient {
           );
           return v;
         }
+        case 'get-file-snapshot':
         case 'restore-file-snapshot': {
           const fileId = String(body['fileId']);
           const v = this.versions.get(fileId)?.find((x) => x.id === body['id']);
@@ -401,6 +406,7 @@ export class TestPenpotClient extends FakePenpotClient {
               type: 'not-found',
               code: 'snapshot-not-found',
             });
+          if (method === 'get-file-snapshot') return structuredClone(v.file);
           const live = this.server(fileId as Uuid);
           // 2.21 keeps no copy (files_snapshot.clj `::restore-file-snapshot`)
           if (!isPenpot221File(live)) this.snapshot(fileId, 'Automatic backup', 'system');

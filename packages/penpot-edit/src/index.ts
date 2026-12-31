@@ -17,6 +17,7 @@ export {
   captureEntityPrecondition,
   checkPreconditions,
 } from './preconditions.ts';
+export { compareVersions } from './compare-versions.ts';
 export { MAX_FOREIGN_ENTRIES } from './changelog.ts';
 export { simulate, validateTree } from './simulate.ts';
 export { diffOf, otherDiffOf, foldSubtrees, layerPath, type OtherDiffEntry } from './diff.ts';

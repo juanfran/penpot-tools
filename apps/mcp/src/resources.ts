@@ -905,6 +905,16 @@ result says how to take it back.
   with that version for everyone. The state before it is kept as a version
   (the result names it, to go back); save-version first to name it yourself. \`id\` may be the exact label.
   Read the file again after a restore.
+- To review changes since a version, use
+  \`list_files({versionsOf: fileId, compare: "Monday"})\` (read access, Penpot
+  2.16+). Add \`with: "Friday"\` to compare two saved versions instead of
+  comparing with now. Both take a version id or an exact, unique label.
+  The report counts changes to pages, layers and library entries. Added or
+  deleted boards include their children in the count. Copies that followed
+  a main appear on its line. For a long report repeat with \`pageId\` to
+  see just that page, including a page present in only one version. Layers that
+  only moved or resized because their layout did are counted, not listed; x and
+  y are from the layer's board.
 `;
 
 const PROTOTYPE_GUIDE = `# Prototype and export settings
