@@ -99,3 +99,79 @@ describe('CLJS reflow settles', () => {
     expect(Number(objectsOf(f, f.pageId)[b3.id]!['height'])).toBe(h3);
   });
 });
+
+describe('reflow, CLJS propagation', () => {
+  it('new content in a fill flex board lays its grid parent out again (the content is its min there)', async () => {
+    const f = makeFile();
+    const g = frame({
+      name: 'G',
+      x: 0,
+      y: 0,
+      width: 240,
+      height: 120,
+      layout: 'grid',
+      layoutGridDir: 'row',
+      layoutGap: { rowGap: 0, columnGap: 10 },
+      layoutPadding: { p1: 0, p2: 0, p3: 0, p4: 0 },
+      layoutGridColumns: [
+        { type: 'flex', value: 1 },
+        { type: 'fixed', value: 150 },
+      ],
+      layoutGridRows: [{ type: 'fixed', value: 90 }],
+      layoutJustifyContent: 'start',
+      layoutAlignContent: 'start',
+      layoutJustifyItems: 'start',
+      layoutAlignItems: 'start',
+    });
+    const fb = frame({
+      name: 'F',
+      x: 0,
+      y: 0,
+      width: 60,
+      height: 40,
+      parentId: g.id,
+      frameId: g.id,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutGap: { rowGap: 0, columnGap: 6 },
+      layoutPadding: { p1: 5, p2: 5, p3: 5, p4: 5 },
+      layoutJustifyContent: 'start',
+      layoutAlignItems: 'start',
+      layoutItemHSizing: 'fill',
+      layoutItemVSizing: 'fill',
+    });
+    const kid = (name: string, parent: string, w: number, h: number) =>
+      rect({ name, x: 3, y: 3, width: w, height: h, parentId: parent, frameId: parent } as never);
+    const f1 = kid('f1', fb.id, 40, 20);
+    const f2 = kid('f2', fb.id, 30, 30);
+    const c = kid('c', g.id, 30, 30);
+    (g as unknown as Record<string, unknown>)['layoutGridCells'] = {
+      a: cell(1, 1, fb.id),
+      b: cell(1, 2, c.id),
+    };
+    seed(f, f.pageId, [g, c, fb, f2, f1]);
+    // content 5 + 40 + 6 + 30 + 5 = 86 over a free space of 80
+    await run(f, [g.id]);
+    let o = objectsOf(f, f.pageId);
+    expect(o[fb.id]!['width']).toBeCloseTo(86, 3);
+    expect(o[c.id]!['x']).toBeCloseTo(96, 3);
+    // f1 grows (its board F is dirty, as after an edit): the track and c follow F's content
+    const s1 = o[f1.id]!;
+    const x = Number(s1['x']);
+    const y = Number(s1['y']);
+    Object.assign(s1, {
+      width: 70,
+      selrect: { x, y, width: 70, height: 20, x1: x, y1: y, x2: x + 70, y2: y + 20 },
+      points: [
+        { x, y },
+        { x: x + 70, y },
+        { x: x + 70, y: y + 20 },
+        { x, y: y + 20 },
+      ],
+    });
+    await run(f, [f1.id]);
+    o = objectsOf(f, f.pageId);
+    expect(o[fb.id]!['width']).toBeCloseTo(116, 3);
+    expect(o[c.id]!['x']).toBeCloseTo(126, 3);
+  });
+});

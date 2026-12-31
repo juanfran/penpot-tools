@@ -14,7 +14,7 @@ import { diffOf, withDiffNotes } from '../diff.ts';
 import { invertChangesWithReport } from '../inverse.ts';
 import { ALL_ATTRS, captureEntityPrecondition } from '../preconditions.ts';
 import type { DiffNote, PlanIntent, Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
-import { clone, type Objects, type Rec, type ShapeRecord } from './model.ts';
+import { clone, mergePathItem, type Objects, type Rec, type ShapeRecord } from './model.ts';
 
 export class PlanBuilder {
   readonly scratch: ReplicaFile;
@@ -227,7 +227,7 @@ function variantSetWarnings(post: ReplicaFile, changes: readonly Change[]): stri
           .filter((p) => p.value.trim() !== '')
           .map((p) => `${p.name}=${p.value}`)
           .join(', ');
-        const name = m['path'] ? `${String(m['path'])} / ${String(m['name'])}` : String(m['name']);
+        const name = mergePathItem(String(m['path'] ?? ''), String(m['name']));
         out.push(
           `${VARIANT_SET_WARNING}${name}" has two variants with ${formula || 'the same values'} (${String(other['id'])}, ${String(m['id'])}); Penpot flags the set as invalid until one changes`,
         );

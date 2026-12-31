@@ -13,29 +13,7 @@ import { flexOrder, solveFlex } from './flex.ts';
 import { solveGrid } from './grid.ts';
 import { containerProps, itemProps, type ContainerProps } from './props.ts';
 import { mayAffectLayout, withLayout } from './engine.ts';
-
-const props = (o: Partial<ContainerProps> = {}): ContainerProps => ({
-  kind: 'flex',
-  dir: 'row',
-  rowGap: 0,
-  columnGap: 0,
-  padding: { top: 0, right: 0, bottom: 0, left: 0 },
-  justifyContent: 'stretch',
-  alignItems: 'start',
-  alignContent: 'stretch',
-  justifyItems: 'start',
-  wrap: false,
-  ...o,
-});
-const m0 = { top: 0, right: 0, bottom: 0, left: 0 };
-const child = (id: string, w: number, h: number, o: Record<string, unknown> = {}) => ({
-  id,
-  box: { x: 0, y: 0, width: w, height: h },
-  hFill: false,
-  vFill: false,
-  margin: m0,
-  ...o,
-});
+import { child, m0, props } from './solver.testing.ts';
 
 describe('solveFlex (numbers recorded from the Penpot editor)', () => {
   it('row, center, uneven padding, fill child, align-self start falls back to align-items', () => {

@@ -311,7 +311,7 @@ const cases: Array<[string, (c: Ctx) => Change[], { inexact?: boolean }?]> = [
         type: 'mov-objects',
         pageId: c.p,
         parentId: c.inner.id,
-        shapes: [c.r1.id, c.g.id === c.r1.id ? c.r2.id : c.r3.id],
+        shapes: [c.r1.id, c.r3.id],
         index: 0,
       }),
       ch({ type: 'mov-objects', pageId: c.p, parentId: ROOT_ID, shapes: [c.r4.id, c.g.id] }),
@@ -548,9 +548,9 @@ describe('invertChanges: apply(changes) then apply(inverse) restores the file', 
       const ctx = base();
       const changes = build(ctx);
       const { original, work, afterForward, inexact } = roundTrip(ctx, changes);
-      expect(normalize(afterForward)).not.toEqual(
-        name === 'invalid mov-objects is a no-op' ? {} : normalize(original),
-      );
+      if (name === 'invalid mov-objects is a no-op')
+        expect(normalize(afterForward)).toEqual(normalize(original));
+      else expect(normalize(afterForward)).not.toEqual(normalize(original));
       if (opts?.inexact) {
         expect(inexact.length).toBeGreaterThan(0);
       } else {
@@ -653,10 +653,6 @@ describe('invertChanges: random shape edit sequences', () => {
       expect(normalize(work), `seed ${seedN}`).toEqual(normalize(original));
     }
   });
-});
-
-it('hidden theme exists in the base fixture', () => {
-  expect(base().f.tokens!.themes.some((t) => t.id === HIDDEN_THEME_ID)).toBe(true);
 });
 
 describe('component inverses: Penpot pairs, schema-valid, no hazards', () => {

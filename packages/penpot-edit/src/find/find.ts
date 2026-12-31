@@ -3,7 +3,9 @@
  * replica and return compact matches, in layer-panel order (top layer
  * first, parents before children).
  */
+import { editDistance } from '@penpot-tools/penpot-model';
 import { inComponentCopy, ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
+import { mergePathItem } from '../components/model.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import {
   checkSelector,
@@ -216,23 +218,7 @@ function closeTypo(a: string, b: string): boolean {
   if (a.length < 3 || b.length < 3) return false;
   const limit = Math.min(a.length, b.length) <= 5 ? 1 : 2;
   if (Math.abs(a.length - b.length) > limit) return false;
-  // Optimal string alignment distance (a swap of two neighbours counts once).
-  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) =>
-    Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)),
-  );
-  for (let i = 1; i <= a.length; i++) {
-    let rowMin = Infinity;
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      let v = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
-        v = Math.min(v, d[i - 2]![j - 2]! + 1);
-      d[i]![j] = v;
-      rowMin = Math.min(rowMin, v);
-    }
-    if (rowMin > limit) return false;
-  }
-  return d[a.length]![b.length]! <= limit;
+  return editDistance(a, b) <= limit;
 }
 
 /** `did you mean: <id> "<path>"; …` for a selector that matched nothing ('' if none). */
@@ -424,7 +410,7 @@ export class PageQuery {
           if (!c) return false;
           const name = String(c['name'] ?? '');
           const path = String(c['path'] ?? '').trim();
-          const full = path ? `${path} / ${name}` : name;
+          const full = mergePathItem(path, name);
           if (!namePat(name) && !namePat(full)) return false;
         }
         return true;
@@ -473,10 +459,9 @@ export class PageQuery {
   }
 }
 
-export function componentKind(s: ShapeRecord | undefined): 'main' | 'copy' | undefined {
+function componentKind(s: ShapeRecord | undefined): 'main' | 'copy' | undefined {
   if (!s || !s.componentId) return undefined;
   if (s.mainInstance === true) return 'main';
-  if (s.componentRoot === true && s.shapeRef) return 'copy';
   // nested copy heads inside another component carry componentId without componentRoot
   if (s.shapeRef) return 'copy';
   return undefined;
@@ -515,7 +500,7 @@ function colorsOf(list: unknown, key: 'fillColor' | 'strokeColor'): string[] {
 }
 
 /** Fill colors of a shape; for texts also the fills of every paragraph and leaf. */
-export function fillColors(s: ShapeRecord): string[] {
+function fillColors(s: ShapeRecord): string[] {
   const out = colorsOf(s['fills'], 'fillColor');
   if (s.type === 'text') {
     const walk = (n: AnyNode | null | undefined) => {
@@ -528,6 +513,6 @@ export function fillColors(s: ShapeRecord): string[] {
   return out;
 }
 
-export function strokeColors(s: ShapeRecord): string[] {
+function strokeColors(s: ShapeRecord): string[] {
   return colorsOf(s['strokes'], 'strokeColor');
 }

@@ -12,8 +12,7 @@
  */
 import { shareFile } from './clone-file.ts';
 import { randomUUID } from 'node:crypto';
-import * as model from '@penpot-tools/penpot-model';
-import type { Change } from '@penpot-tools/penpot-model';
+import { noteStoredShapeAttrs, validateChanges, type Change } from '@penpot-tools/penpot-model';
 import {
   ownSyncDiff,
   syncDiff,
@@ -54,7 +53,7 @@ import {
   lookupEntity,
   type PreconditionFailure,
 } from './preconditions.ts';
-import { defaultWriteQueue, type KeyedQueue } from './queue.ts';
+import { defaultWriteQueue } from './queue.ts';
 import { stampsServerDates, touchedIds, type ReplicaStore } from './replica.ts';
 import { rememberTokenSource } from './tokens/source.ts';
 
@@ -103,12 +102,8 @@ export interface ExecuteWriteArgs {
   basedOn?: number | BaseOf;
   /** Where to record the write for undo. `null` = do not journal. Default: a `Journal` in the default dir. */
   journal?: Journal | null;
-  /** In-process queue. Default: the process-wide one. */
-  queue?: KeyedQueue;
   /** Cross-process lock options, or `false` to skip the lockfile. */
   lock?: LockOptions | false;
-  /** Penpot session id for the update (default: random per write). */
-  sessionId?: string;
   /** Free-form label stored in the journal. */
   label?: string;
   /** When this write undoes another one (journal bookkeeping). */
@@ -133,12 +128,6 @@ export interface ExecuteWriteArgs {
    * previous geometry) and keeps it for a partial or out-of-order one.
    */
   layout?: LayoutPassOptions | false;
-  /**
-   * Warn about layout problems the write leaves (children sticking out of
-   * their layout / clipping board, fill children in a hugging parent), on
-   * the subtrees it touched or re-laid out (default: on when `layout` is).
-   */
-  layoutCheck?: boolean;
   /**
    * Called once every check has passed, right before the changes are sent
    * (never on a dry run, a refusal or a rejection). It may return string
@@ -185,38 +174,26 @@ export async function writeRenderer(
   }
 }
 
-/** Default validator: penpot-model's `validateChanges`, if present (guarded so this compiles without it). */
+/** Default validator: penpot-model's `validateChanges`. */
 export const defaultValidator: ChangeValidator = (changes, file) => {
-  const fn = (model as unknown as Record<string, unknown>)['validateChanges'];
-  if (typeof fn !== 'function') return [];
   // copies keep the undeclared attributes their stored source carries
-  model.noteStoredShapeAttrs(file.data);
-  const objectsFor = (id: string) => {
+  noteStoredShapeAttrs(file.data);
+  const shapeOf = (id: string) => {
     for (const pid of file.data.pages) {
-      const s = (
-        file.data.pagesIndex[pid]?.objects as
-          | Record<string, { type?: string; name?: string }>
-          | undefined
-      )?.[id];
+      const s = file.data.pagesIndex[pid]?.objects[id as Uuid];
       if (s) return s;
     }
     return undefined;
   };
-  const res = (fn as (c: readonly unknown[], o?: unknown) => unknown)(changes, {
-    shapeType: (id: string) => objectsFor(id)?.type,
-    shapeName: (id: string) => objectsFor(id)?.name,
+  const res = validateChanges(changes, {
+    shapeType: (id) => shapeOf(id)?.type,
+    shapeName: (id) => shapeOf(id)?.name,
   });
-  if (res && typeof res === 'object' && 'ok' in res) {
-    const r = res as { ok: boolean; errors?: string[] };
-    return r.ok ? [] : (r.errors ?? ['invalid changes']);
-  }
-  if (Array.isArray(res)) return res.map(String);
-  return [];
+  return res.ok ? [] : res.errors;
 };
 
 export async function executeWrite(args: ExecuteWriteArgs): Promise<WriteResult> {
-  const queue = args.queue ?? defaultWriteQueue;
-  return queue.run(args.fileId, () => executeLocked(args));
+  return defaultWriteQueue.run(args.fileId, () => executeLocked(args));
 }
 
 function result(
@@ -537,7 +514,7 @@ async function executeLockedBody(
       warnings.push(`change #${s.index} (${s.type}) has no effect: ${s.reason}`);
     for (const a of sim.report.approximate) warnings.push(`local preview is approximate: ${a}`);
     for (const n of sim.inexact) warnings.push(n);
-    if (layoutOn && args.layoutCheck !== false) {
+    if (layoutOn) {
       try {
         warnings.push(...layoutFitWarnings(replica, sim.post, changes));
         warnings.push(...ignoredBoundWarnings(sim.post, changes));
@@ -626,7 +603,7 @@ async function executeLockedBody(
     }
 
     // 5. send ---------------------------------------------------------------
-    const sessionId = args.sessionId ?? randomUUID();
+    const sessionId = randomUUID();
     let postconditions = capturePostconditions(replica, sim.post, changes);
     // last-moment values (images uploaded only once the write is sure to go)
     const swap = await args.beforeSend?.();
@@ -869,17 +846,11 @@ async function serverPostconditions(
   conds: Precondition[],
   post: ReplicaFile,
 ): Promise<Precondition[]> {
-  let fresh: ReplicaFile | undefined;
-  try {
-    fresh = await store.get(fileId);
-  } catch {
-    fresh = undefined;
-  }
+  const fresh = await store.get(fileId).catch(() => undefined);
   if (fresh?.revn === revn) {
-    const file = fresh;
-    const index = indexFor(file, conds);
+    const index = indexFor(fresh, conds);
     return conds.map((p) =>
-      captureEntityPrecondition(file, p.kind ?? 'shape', p.pageId, p.shapeId, p.attrs, index),
+      captureEntityPrecondition(fresh, p.kind ?? 'shape', p.pageId, p.shapeId, p.attrs, index),
     );
   }
   return conds.map((p) => {
@@ -904,16 +875,12 @@ export async function executeUndo(
   const file = await args.store.get(args.fileId);
   // undoing a switch back to the file's own tokens makes a library the
   // source again: its token library must be known to re-resolve the layers
-  await rememberUndoTokenSources(
-    args.store,
-    file,
-    (await journal.list(args.fileId)).find((e) => e.writeId === args.writeId)?.inverse ?? [],
-  );
+  const entry = (await journal.list(args.fileId)).find((e) => e.writeId === args.writeId);
+  await rememberUndoTokenSources(args.store, file, entry?.inverse ?? []);
   const plan = await journal.planUndo(file, args.writeId);
   // An exact undo (nothing refused, nothing written since) restores the
   // geometry the layout had: no re-layout. A partial or out-of-order one
   // re-lays out the boards its inverse touches, as the editor would.
-  const entry = (await journal.list(args.fileId)).find((e) => e.writeId === args.writeId);
   const exact = !!entry && plan.refused.length === 0 && file.revn === entry.revn;
   const res = await executeWrite({
     ...args,

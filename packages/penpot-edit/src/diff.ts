@@ -5,7 +5,7 @@ import { getParentIds, opAttrs, ROOT_ID, type Objects } from './apply/util.ts';
 import { displayNamespace } from './plugin-data.ts';
 import type { DiffEntry, DiffNote, ReplicaFile, Uuid } from './types.ts';
 
-function objectsOf(file: ReplicaFile, pageId: Uuid | undefined): Objects {
+export function objectsOf(file: ReplicaFile, pageId: Uuid | undefined): Objects {
   return ((pageId && file.data.pagesIndex[pageId]?.objects) ?? {}) as Objects;
 }
 
@@ -78,7 +78,6 @@ export function diffOf(
     if (!prev) return void out.set(key, e);
     if (e.attrs) prev.attrs = [...new Set([...(prev.attrs ?? []), ...e.attrs])];
   };
-  const createdHere = new Set<string>();
   for (const c of changes) {
     const pageId = (c as { pageId?: Uuid }).pageId;
     const after = objectsOf(post, pageId);
@@ -98,18 +97,9 @@ export function diffOf(
     };
     switch (c.type) {
       case 'add-obj':
-        createdHere.add(`${pageId ?? ''}|${c.id}`);
         put(entry('created', c.id));
         break;
       case 'del-obj':
-        if (createdHere.has(`${pageId ?? ''}|${c.id}`)) {
-          // created and deleted by the same plan (e.g. grouped then ungrouped): nothing to report
-          const k = `${pageId ?? ''}|${c.id}`;
-          out.delete(`${k}|life`);
-          out.delete(`${k}|modified`);
-          out.delete(`${k}|moved`);
-          break;
-        }
         if (before[c.id]) put(entry('deleted', c.id));
         break;
       case 'mod-obj':

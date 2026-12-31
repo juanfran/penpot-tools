@@ -32,7 +32,7 @@ import {
   opAttrs,
 } from '../apply/util.ts';
 import { PlanBuilder } from '../components/builder.ts';
-import { layerPath } from '../diff.ts';
+import { layerPath, objectsOf } from '../diff.ts';
 import type { DiffEntry, ReplicaFile, Uuid } from '../types.ts';
 import { CONTAINER_ATTRS, GEOMETRY_ATTRS, ITEM_ATTRS, layoutKind } from './props.ts';
 import { assignCellPositions, reorderGridChildren } from './grid-cells.ts';
@@ -101,10 +101,6 @@ export interface LayoutPassResult {
   added: Change[];
   boards: ReflowedBoard[];
   warnings: string[];
-}
-
-function objectsOf(file: ReplicaFile, pageId: Uuid | undefined): Objects {
-  return ((pageId && file.data.pagesIndex[pageId]?.objects) ?? {}) as Objects;
 }
 
 /** The layout board (through groups) a shape with parent `parentId` sits in, in `objects`. */

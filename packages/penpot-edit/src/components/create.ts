@@ -415,7 +415,7 @@ export function planAnnotateComponent(
     );
   }
   const b = new PlanBuilder(file);
-  const label = c.path ? `${c.path} / ${c.name}` : c.name;
+  const label = componentFullName(c);
   let text = annotation;
   if (text !== null && text.trim() === '') {
     b.warn('an empty annotation removes it (the editor never keeps a blank one)');

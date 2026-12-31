@@ -4,30 +4,11 @@ import { cljsFlexContentBounds, solveFlexCljs } from './flex-cljs.ts';
 import { solveGridCljs } from './grid-cljs.ts';
 import { solveGrid, type GridInput } from './grid.ts';
 import { containerProps, itemProps, type ContainerProps } from './props.ts';
+import { child, m0, props as containerPropsOf } from './solver.testing.ts';
 import type { ShapeRecord } from '../apply/util.ts';
 
-const props = (o: Partial<ContainerProps> = {}): ContainerProps => ({
-  kind: 'flex',
-  dir: 'row',
-  rowGap: 0,
-  columnGap: 0,
-  padding: { top: 0, right: 0, bottom: 0, left: 0 },
-  justifyContent: 'start',
-  alignItems: 'start',
-  alignContent: 'stretch',
-  justifyItems: 'start',
-  wrap: false,
-  ...o,
-});
-const m0 = { top: 0, right: 0, bottom: 0, left: 0 };
-const child = (id: string, w: number, h: number, o: Partial<FlexChild> = {}): FlexChild => ({
-  id,
-  box: { x: 0, y: 0, width: w, height: h },
-  hFill: false,
-  vFill: false,
-  margin: m0,
-  ...o,
-});
+const props = (o: Partial<ContainerProps> = {}) =>
+  containerPropsOf({ justifyContent: 'start', ...o });
 const byId = (r: { children: Array<{ id: string }> }) =>
   Object.fromEntries(r.children.map((c) => [c.id, c])) as unknown as Record<
     string,
@@ -135,10 +116,9 @@ describe('solveFlexCljs (the editor with the SVG renderer)', () => {
 });
 
 describe('cljsFlexContentBounds', () => {
-  const pad = { top: 0, right: 0, bottom: 0, left: 0 };
   type Input = Parameters<typeof cljsFlexContentBounds>[0];
   const laid = (input: Input) =>
-    new Map(solveFlexCljs({ ...input, storedPadding: pad }).children.map((c) => [c.id, c]));
+    new Map(solveFlexCljs({ ...input, storedPadding: m0 }).children.map((c) => [c.id, c]));
   const union = (...bs: Array<{ x: number; y: number; width: number; height: number }>) => {
     const x = Math.min(...bs.map((q) => q.x));
     const y = Math.min(...bs.map((q) => q.y));
@@ -162,13 +142,12 @@ describe('cljsFlexContentBounds', () => {
     ]);
     // Penpot: b (next line) is shifted back by a's width + min (−120), so
     // the content follows a's width: from −120 to a's min (30)
-    expect(cljsFlexContentBounds(input, boxes, pad)!.width).toBeCloseTo(150, 6);
-    expect(cljsFlexContentBounds(input, boxes, pad, true)!.width).toBeCloseTo(85, 6);
+    expect(cljsFlexContentBounds(input, boxes, m0)!.width).toBeCloseTo(150, 6);
+    expect(cljsFlexContentBounds(input, boxes, m0, true)!.width).toBeCloseTo(85, 6);
   });
 
   // The lines are the layout's own, not read from where the children sit.
   it('a child that starts before the previous one ends stays on its line', () => {
-    const pad0 = pad;
     const kids = ['a', 'b', 'c'].map((id) => child(id, 180, 30, { hFill: true, minW: 150 }));
     const input = {
       box: { x: 0, y: 0, width: 560, height: 30 },
@@ -181,16 +160,16 @@ describe('cljsFlexContentBounds', () => {
     const mirrored = new Map(
       [380, 190, 0].map((x, i) => [kids[i]!.id, { x, y: 0, width: 180, height: 30 }]),
     );
-    expect(cljsFlexContentBounds(input, mirrored, pad0, true)).toEqual(
-      cljsFlexContentBounds(input, mirrored, pad0),
+    expect(cljsFlexContentBounds(input, mirrored, m0, true)).toEqual(
+      cljsFlexContentBounds(input, mirrored, m0),
     );
     // a negative margin pulls b over a: still one line
     const b = child('b', 30, 30, { margin: { ...m0, left: -50 } });
     const over = { ...input, children: [child('a', 100, 30, { hFill: true, minW: 60 }), b] };
     const boxes = laid(over);
     expect(boxes.get('b')!.x).toBeLessThan(boxes.get('a')!.x + boxes.get('a')!.width);
-    expect(cljsFlexContentBounds(over, boxes, pad0, true)).toEqual(
-      cljsFlexContentBounds(over, boxes, pad0),
+    expect(cljsFlexContentBounds(over, boxes, m0, true)).toEqual(
+      cljsFlexContentBounds(over, boxes, m0),
     );
   });
 
@@ -211,15 +190,15 @@ describe('cljsFlexContentBounds', () => {
       // one line (20 + 30 ≤ 100): the same as Penpot's
       const one = make([a, b]);
       const oneBoxes = laid(one);
-      expect(cljsFlexContentBounds(one, oneBoxes, pad, true)).toEqual(
-        cljsFlexContentBounds(one, oneBoxes, pad),
+      expect(cljsFlexContentBounds(one, oneBoxes, m0, true)).toEqual(
+        cljsFlexContentBounds(one, oneBoxes, m0),
       );
       // c (60) wraps: line 1 as Penpot's, line 2 starts with no shift
       const two = make([a, b, child('c', 60, 60)]);
       const twoBoxes = laid(two);
-      const line1 = cljsFlexContentBounds(make([a, b]), twoBoxes, pad)!;
-      const line2 = cljsFlexContentBounds(make([child('c', 60, 60)]), twoBoxes, pad)!;
-      const got = cljsFlexContentBounds(two, twoBoxes, pad, true)!;
+      const line1 = cljsFlexContentBounds(make([a, b]), twoBoxes, m0)!;
+      const line2 = cljsFlexContentBounds(make([child('c', 60, 60)]), twoBoxes, m0)!;
+      const got = cljsFlexContentBounds(two, twoBoxes, m0, true)!;
       const want = union(line1, line2);
       for (const k of ['x', 'y', 'width', 'height'] as const)
         expect(got[k]).toBeCloseTo(want[k], 6);
@@ -310,100 +289,5 @@ describe('props per renderer', () => {
     expect(containerProps(s, 'svg').justifyContent).toBe('start');
     expect(containerProps(s).alignItems).toBe('start');
     expect(containerProps(s, 'svg').alignItems).toBe('stretch');
-  });
-});
-
-describe('reflow, CLJS propagation', () => {
-  it('new content in a fill flex board lays its grid parent out again (the content is its min there)', async () => {
-    const { frame, makeFile, objectsOf, rect, seed } = await import('../testing/fixtures.ts');
-    const { reflowBoards } = await import('./engine.ts');
-    const { PlanBuilder } = await import('../components/builder.ts');
-    const f = makeFile();
-    const g = frame({
-      name: 'G',
-      x: 0,
-      y: 0,
-      width: 240,
-      height: 120,
-      layout: 'grid',
-      layoutGridDir: 'row',
-      layoutGap: { rowGap: 0, columnGap: 10 },
-      layoutPadding: { p1: 0, p2: 0, p3: 0, p4: 0 },
-      layoutGridColumns: [
-        { type: 'flex', value: 1 },
-        { type: 'fixed', value: 150 },
-      ],
-      layoutGridRows: [{ type: 'fixed', value: 90 }],
-      layoutJustifyContent: 'start',
-      layoutAlignContent: 'start',
-      layoutJustifyItems: 'start',
-      layoutAlignItems: 'start',
-    });
-    const fb = frame({
-      name: 'F',
-      x: 0,
-      y: 0,
-      width: 60,
-      height: 40,
-      parentId: g.id,
-      frameId: g.id,
-      layout: 'flex',
-      layoutFlexDir: 'row',
-      layoutGap: { rowGap: 0, columnGap: 6 },
-      layoutPadding: { p1: 5, p2: 5, p3: 5, p4: 5 },
-      layoutJustifyContent: 'start',
-      layoutAlignItems: 'start',
-      layoutItemHSizing: 'fill',
-      layoutItemVSizing: 'fill',
-    });
-    const kid = (name: string, parent: string, w: number, h: number) =>
-      rect({ name, x: 3, y: 3, width: w, height: h, parentId: parent, frameId: parent } as never);
-    const f1 = kid('f1', fb.id, 40, 20);
-    const f2 = kid('f2', fb.id, 30, 30);
-    const c = kid('c', g.id, 30, 30);
-    const cell = (column: number, shape: string) => ({
-      id: `${shape}-cell`,
-      row: 1,
-      column,
-      rowSpan: 1,
-      columnSpan: 1,
-      position: 'manual',
-      alignSelf: 'auto',
-      justifySelf: 'auto',
-      shapes: [shape],
-    });
-    (g as unknown as Record<string, unknown>)['layoutGridCells'] = {
-      a: cell(1, fb.id),
-      b: cell(2, c.id),
-    };
-    seed(f, f.pageId, [g, c, fb, f2, f1]);
-    const run = async (roots: string[]) => {
-      const res = await reflowBoards(f, f.pageId, roots as never, { renderer: 'svg' });
-      const b = new PlanBuilder(f);
-      b.emit(...res.changes);
-      Object.assign(f, b.scratch);
-      return objectsOf(f, f.pageId);
-    };
-    // content 5 + 40 + 6 + 30 + 5 = 86 over a free space of 80
-    let o = await run([g.id]);
-    expect(o[fb.id]!['width']).toBeCloseTo(86, 3);
-    expect(o[c.id]!['x']).toBeCloseTo(96, 3);
-    // f1 grows (its board F is dirty, as after an edit): the track and c follow F's content
-    const s1 = o[f1.id]!;
-    const x = Number(s1['x']);
-    const y = Number(s1['y']);
-    Object.assign(s1, {
-      width: 70,
-      selrect: { x, y, width: 70, height: 20, x1: x, y1: y, x2: x + 70, y2: y + 20 },
-      points: [
-        { x, y },
-        { x: x + 70, y },
-        { x: x + 70, y: y + 20 },
-        { x, y: y + 20 },
-      ],
-    });
-    o = await run([f1.id]);
-    expect(o[fb.id]!['width']).toBeCloseTo(116, 3);
-    expect(o[c.id]!['x']).toBeCloseTo(126, 3);
   });
 });

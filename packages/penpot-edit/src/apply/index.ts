@@ -53,23 +53,6 @@ import {
 
 export { UnsupportedChangeError, type ApplyReport } from './context.ts';
 
-/** Change types beyond our `Change` union that the applier also understands (lagged editor changes). */
-export const EXTRA_CHANGE_TYPES = [
-  'fix-obj',
-  'purge-component',
-  'add-media',
-  'mod-media',
-  'del-media',
-  'set-plugin-data',
-  'set-guide',
-  'set-flow',
-  'set-default-grid',
-  'set-comment-thread-position',
-  'move-token-set',
-  'move-token-set-group',
-  'rename-token-set-group',
-] as const;
-
 /**
  * Apply `changes` to `file` in order, mutating it. Throws
  * `UnsupportedChangeError` for a change type we cannot reproduce (the

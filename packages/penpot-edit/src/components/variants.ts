@@ -17,6 +17,7 @@
 import { randomUUID } from 'node:crypto';
 import type { VariantProperty } from '@penpot-tools/penpot-model';
 import { makeSelrect, rectToPoints } from '@penpot-tools/penpot-geom';
+import { deepEqual } from '../apply/util.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { composePlans, PlanBuilder } from './builder.ts';
 import { modComponent, planCreateComponent, renameVariantSetInto, wrapperBoard } from './create.ts';
@@ -27,6 +28,7 @@ import { VARIANT_STROKE } from './variant-chrome.ts';
 import {
   childIds,
   ComponentError,
+  componentFullName,
   componentContainer,
   componentsOf,
   getComponent,
@@ -142,11 +144,7 @@ export function variantSetProperties(
 /** `Nav item: State=Active|Inactive, Layout=Row|Stacked` (a blank value prints as `""`). */
 export function describeVariantSet(file: ReplicaFile, variantId: Uuid): string {
   const comps = variantComponents(file, variantId);
-  const name = comps[0]
-    ? comps[0].path
-      ? `${comps[0].path} / ${comps[0].name}`
-      : comps[0].name
-    : '';
+  const name = comps[0] ? componentFullName(comps[0]) : '';
   const props = variantSetProperties(file, variantId)
     .map((p) => `${p.name}=${p.values.map((v) => (v === '' ? '""' : v)).join('|')}`)
     .join(', ');
@@ -1270,7 +1268,7 @@ export function planDefineVariantSet(
       // an existing variant: a property the new ones brought, with an empty value
       const c = liveComponent(b, shape.componentId as Uuid);
       const was = c.variantProperties ?? [];
-      if (deepEqualProps(was, props)) return;
+      if (deepEqual(was, props)) return;
       setComponentProps(b, c, props, pageId);
       const gained = props.length > was.length && was.every((p, k) => p.value === props[k]?.value);
       b.warn(
@@ -1314,10 +1312,4 @@ export function planDefineVariantSet(
 /** `Kind=Primary, Size=""`: every property, blanks shown. */
 function formulaWithBlanks(props: readonly VariantProperty[]): string {
   return props.map((p) => `${p.name}=${p.value === '' ? '""' : p.value}`).join(', ');
-}
-
-function deepEqualProps(a: readonly VariantProperty[], b: readonly VariantProperty[]): boolean {
-  return (
-    a.length === b.length && a.every((p, i) => p.name === b[i]!.name && p.value === b[i]!.value)
-  );
 }

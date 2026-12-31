@@ -15,6 +15,7 @@ import {
   type Objects,
   type ShapeRecord,
 } from '../apply/util.ts';
+import { mergePathItem } from '../components/model.ts';
 import type { PenpotClient } from '../client/client.ts';
 import { captureEntityPrecondition } from '../preconditions.ts';
 import { applyChanges } from '../apply/index.ts';
@@ -394,10 +395,7 @@ export function planPages(
             fail(
               `id: required for scope ${kind} (the ${kind}'s id, name or "path / name"; ${lists} lists them)`,
             );
-          const full = (e: Rec) => {
-            const path = String(e['path'] ?? '').trim();
-            return path ? `${path} / ${String(e['name'])}` : String(e['name']);
-          };
+          const full = (e: Rec) => mergePathItem(String(e['path'] ?? '').trim(), String(e['name']));
           const ref = String(op.id).trim();
           const byId = entries.find((e) => e['id'] === ref);
           const named = byId ? [byId] : entries.filter((e) => full(e) === ref || e['name'] === ref);

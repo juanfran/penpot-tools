@@ -34,7 +34,7 @@ the whole top-level board when that stays in budget) on the subtrees a
 write touched or re-laid out,
 keeps what the write introduced or changed, and returns a few aggregated
 `layout:` / `contrast:` lines; `executeWrite` adds them to every write and
-dry run (`layoutCheck: false` turns it off). Above `POST_WRITE_BUDGET`
+dry run. Above `POST_WRITE_BUDGET`
 (4000) layers in those subtrees only the layout checks run (4000 layers:
 ~130 ms, `fit-cost.test.ts`).
 
