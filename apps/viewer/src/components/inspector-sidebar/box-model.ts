@@ -113,8 +113,9 @@ export function extractBoxModel(
 
   const padding = expandSides(get('padding'));
   // "1px solid #000": the width comes first
-  const borderWidth = parsePx(get('border'));
-  const border: BoxModel['border'] = [borderWidth, borderWidth, borderWidth, borderWidth];
+  const all = get('border');
+  const side = (name: string) => parsePx(get(`border-${name}`) ?? all);
+  const border: BoxModel['border'] = [side('top'), side('right'), side('bottom'), side('left')];
 
   return { width: nodeWidth, height: nodeHeight, padding, border };
 }
