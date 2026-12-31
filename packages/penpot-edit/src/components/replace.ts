@@ -95,7 +95,7 @@ export function planReplaceWithCopy(
   if (!main) throw new ComponentError(`component "${comp.name}" has no main instance shape`);
   const mainShapes = subtreePreorder(cc.objects, comp.mainInstanceId).map((id) => cc.objects[id]!);
 
-  const targets = pickTargets(b, opts, mainShapes);
+  const targets = pickTargets(b, opts, mainShapes, sizeOf(main));
   const tally = new Tally();
   const sizes = new Tally();
   const copyIds: Uuid[] = [];
@@ -183,19 +183,31 @@ function pickTargets(
   b: PlanBuilder,
   opts: ReplaceWithCopyOptions,
   mainShapes: ShapeRecord[],
+  own: Size,
 ): Uuid[] {
   const objects = b.objects(opts.pageId);
   const refused = new Map<string, string[]>();
   const pass = (s: ShapeRecord, why: string) =>
     refused.set(why, [...(refused.get(why) ?? []), `"${String(s.name)}" ${s.id}`]);
   const fit = new Set<Uuid>();
-  for (const id of new Set(opts.ids)) {
+  const matched = new Set(opts.ids);
+  for (const id of matched) {
     const s = objects[id];
     if (!s || id === ROOT_ID) throw new ComponentError(`shape ${id} not found on this page`);
     const why = refusal(objects, s, mainShapes);
     if (why) pass(s, why);
     else fit.add(id);
   }
+  if (opts.skip)
+    // the drawings replaced before, matched by the component's name: their board stays
+    for (const id of [...fit])
+      if (penpotChildrenIds(objects, id).some((k) => matched.has(k) && inCopy(objects[k]!))) {
+        pass(
+          objects[id]!,
+          'holds component copies the selector matches too: give its id if it is a drawing',
+        );
+        fit.delete(id);
+      }
   // outer ones first: a drawing goes whole, a board of drawings stays
   const depth = (id: Uuid) => parentsOf(objects, id).length;
   for (const id of [...fit].sort((x, y) => depth(x) - depth(y))) {
@@ -203,7 +215,7 @@ function pickTargets(
     const s = objects[id]!;
     const inside = penpotChildrenIds(objects, id).filter((k) => fit.has(k));
     if (!inside.length) continue;
-    const role = opts.skip ? roleOf(objects, inside) : 'drawing';
+    const role = opts.skip ? roleOf(objects, s, inside, own) : 'drawing';
     if (role === 'container') {
       pass(s, 'holds several of the layers matched: those are replaced');
       fit.delete(id);
@@ -231,15 +243,29 @@ function pickTargets(
 
 /**
  * What a matched layer is, from the matches inside it: a board of drawings
- * (two or more with layers of their own), one drawing whose parts have
- * similar names ("btn bg", "btn label"), or not clear.
+ * (two or more with layers of their own, each closer than it to the
+ * component's size: not the header and footer of a card), one drawing whose
+ * parts have similar names ("btn bg", "btn label"), or not clear.
  */
-function roleOf(objects: Objects, inside: readonly Uuid[]): 'container' | 'drawing' | undefined {
+function roleOf(
+  objects: Objects,
+  s: ShapeRecord,
+  inside: readonly Uuid[],
+  own: Size,
+): 'container' | 'drawing' | undefined {
   const outer = inside.filter(
     (k) => !parentsOf(objects, k).some((p) => inside.includes(p.id as Uuid)),
   );
   const holds = (k: Uuid) => childIds(objects[k]).length > 0;
-  if (outer.length > 1 && outer.every(holds)) return 'container';
+  const off = (x: ShapeRecord) => {
+    const size = sizeOf(x);
+    return (
+      Math.abs(Math.log((size.width || 1) / (own.width || 1))) +
+      Math.abs(Math.log((size.height || 1) / (own.height || 1)))
+    );
+  };
+  if (outer.length > 1 && outer.every((k) => holds(k) && off(objects[k]!) < off(s)))
+    return 'container';
   const types = new Set(inside.map((k) => objects[k]!.type));
   return !inside.some(holds) && types.size === inside.length ? 'drawing' : undefined;
 }
@@ -379,7 +405,12 @@ function fills(s: ShapeRecord, key: string): boolean {
   return s[horizontal ? 'layoutItemHSizing' : 'layoutItemVSizing'] === 'fill';
 }
 
-function sizeOf(s: ShapeRecord): { width: number; height: number } {
+interface Size {
+  width: number;
+  height: number;
+}
+
+function sizeOf(s: ShapeRecord): Size {
   const sr = (s.selrect ?? {}) as unknown as Rec;
   return {
     width: Number(sr['width'] ?? s.width ?? 0),
@@ -449,19 +480,37 @@ function carryToCopies(
         walk(c.s, next, each);
       }
     };
+    let moved = 0;
     walk(old(pageOf)[r.from]!, r.to, (main, c, to) => {
+      const was = selrectXY(c.s);
+      const now = selrectXY(b.shape(c.pageId, to)!);
+      const parent = b.shape(c.pageId, c.s.parentId as Uuid);
+      if (
+        !(parent && hasLayout(parent)) &&
+        Math.max(Math.abs(was.x - now.x), Math.abs(was.y - now.y)) > 1
+      )
+        moved++;
       if (!!c.s['hidden'] !== !!main['hidden'])
         b.setAttrs(c.pageId, to, { hidden: c.s['hidden'] === true });
     });
     for (const [from, slot] of r.texts)
       walk(old(pageOf)[from]!, slot, (main, c, to) => {
         const s = b.shape(c.pageId, to)!;
-        if (words(c.s) === words(main) || words(c.s) === words(s)) return;
-        b.setAttrs(c.pageId, to, {
-          content: replaceTextKeepingStyle(s['content'], words(c.s)),
-          ...(s['positionData'] ? { positionData: null } : {}),
-        });
+        if (words(c.s) === words(main)) return;
+        const write = (text: string) =>
+          b.setAttrs(c.pageId, to, {
+            content: replaceTextKeepingStyle(s['content'], text),
+            ...(s['positionData'] ? { positionData: null } : {}),
+          });
+        // the words it already has are no override: the copy it comes from is about to get others
+        if (words(c.s) === words(s)) write(`${words(c.s)} `);
+        write(words(c.s));
       });
+    if (moved)
+      tally.add(
+        `in ${moved === 1 ? '1 copy' : `${moved} copies`} of this main (resized, or the drawing moved in it) the new copy is at the main's offset, not where the drawing was: move it there`,
+        r.name,
+      );
     // its own colours, sizes… in the drawing, and words with no place in the component
     const placed = new Set(r.texts.map(([from]) => from));
     let lost = 0;

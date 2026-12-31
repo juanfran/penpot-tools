@@ -243,6 +243,53 @@ describe('planReplaceWithCopy', () => {
     }
   });
 
+  it('in a main: words given back in a copy of a copy stay; a drawing moved in one is said', () => {
+    const k = kit();
+    const card = frame({ name: 'Card', x: 0, y: 300, width: 200, height: 100 });
+    const a = drawing(20, 330, 'Buy', { parentId: card.id });
+    seed(k.f, k.pageId, [card, ...a]);
+    const c = planCreateComponent(k.f, { pageId: k.pageId, shapeIds: [card.id] });
+    let f = apply(k.f, c);
+    const section = frame({ name: 'Section', x: 0, y: 600, width: 300, height: 200 });
+    seed(f, k.pageId, [section]);
+    const inner = planInstantiate(f, null, c.componentId, {
+      pageId: k.pageId,
+      x: 10,
+      y: 610,
+      parentId: section.id,
+    } as never);
+    f = apply(f, inner);
+    const label = (root: Uuid) => {
+      const o = objectsOf(f, k.pageId) as Rec;
+      const find = (id: Uuid): Rec | undefined =>
+        o[id].type === 'text'
+          ? o[id]
+          : (o[id].shapes ?? []).map((x: Uuid) => find(x)).find(Boolean);
+      return find(root)!;
+    };
+    f = apply(f, planOverride(f, label(inner.copyId)['id'], { text: 'Rent' }));
+    const s = planCreateComponent(f, { pageId: k.pageId, shapeIds: [section.id] });
+    f = apply(f, s);
+    const outer = planInstantiate(f, null, s.componentId, { pageId: k.pageId, x: 600, y: 600 });
+    f = apply(f, outer);
+    f = apply(f, planOverride(f, label(outer.copyId)['id'], { text: 'Buy' }));
+    const drawn = kids(f, k.pageId, inner.copyId)[0]!;
+    f = apply(f, planOverride(f, drawn['id'], { x: Number(drawn['x']) + 30 }));
+    const p = planReplaceWithCopy(f, [], {
+      pageId: k.pageId,
+      ids: [a[0]!.id],
+      componentId: k.componentId,
+    });
+    f = structuredClone(f);
+    applyChanges(f, withComponentSync(f, p.changes).changes);
+    expect([card.id, inner.copyId, outer.copyId].map((id) => words(label(id))[0])).toEqual([
+      'Buy',
+      'Rent',
+      'Buy',
+    ]);
+    expect(p.warnings.join('\n')).toMatch(/the new copy is at the main's offset/);
+  });
+
   it('refuses mains, copies and what is inside one; a selector passes over them', () => {
     const k = kit();
     const a = drawing(20, 30, 'Buy');
@@ -318,6 +365,41 @@ describe('planReplaceWithCopy', () => {
         skip,
       });
     expect(() => run(true)).toThrow(/which are the drawings\? Add type, childOf or within/);
+  });
+
+  it('the same selector again, or a card with its parts: never the board, nor the parts', () => {
+    const k = kit();
+    const board = frame({ name: 'Buttons', x: 0, y: 0, width: 400, height: 400 });
+    const a = drawing(0, 0, 'One', { parentId: board.id });
+    const b = drawing(0, 60, 'Two', { parentId: board.id });
+    seed(k.f, k.pageId, [board, ...a, ...b]);
+    const run = (f: ReplicaFile, ids: Uuid[]) =>
+      planReplaceWithCopy(f, [], {
+        pageId: k.pageId,
+        ids,
+        componentId: k.componentId,
+        skip: true,
+      });
+    const ids = [board.id, a[0]!.id, b[0]!.id];
+    const once = apply(k.f, run(k.f, [a[0]!.id]));
+    expect(run(once, ids).copyIds).toEqual([b[0]!.id]);
+    const both = apply(once, run(once, ids));
+    expect(() => run(both, ids)).toThrow(/holds component copies the selector matches too/);
+
+    const f = kit();
+    const card = frame({ name: 'Card', x: 0, y: 0, width: 130, height: 50 });
+    const parts = ['header', 'footer'].map((_, i) =>
+      drawing(0, i * 25, 'x', { parentId: card.id, width: 30 }),
+    );
+    seed(f.f, f.pageId, [card, ...parts.flat()]);
+    expect(() =>
+      planReplaceWithCopy(f.f, [], {
+        pageId: f.pageId,
+        ids: [card.id, ...parts.map((p) => p[0]!.id)],
+        componentId: f.componentId,
+        skip: true,
+      }),
+    ).toThrow(/which are the drawings/);
   });
 
   it('names what it cannot carry: outline, gradient, icon, opacity, links inside', () => {
