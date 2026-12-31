@@ -32,10 +32,13 @@ pnpm lint         # oxlint
 pnpm format       # oxfmt --check
 pnpm check        # oxlint --fix-dangerously && oxfmt
 pnpm typecheck    # tsc --noEmit across all packages
+pnpm check:changed      # what a change needs: format, lint, types and unit tests of what it touches (--fix formats it first)
 pnpm knip         # detect unused code in converter
 pnpm viewer-dev   # start the viewer app (http://localhost:3000)
 pnpm penpot-to-html ...   # shortcut to the converter CLI (see its README)
 ```
+
+`check:changed` compares with the merge base with `main`, uncommitted and untracked files included, and prints one line per check. A failing one shows what failed and the path of its full log, so there is no need to run it again. A changed `pnpm-lock.yaml` touches every package; `test:conformance`, `test:screenshots` and `knip` stay apart.
 
 ## Releases
 
