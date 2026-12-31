@@ -9,6 +9,8 @@ import { compareReplicas } from '../conformance/compare.ts';
 import { simulate } from '../simulate.ts';
 import { frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import { kids } from './test-helpers.ts';
+import { appliedChecked as apply } from '../testing/apply-plan.ts';
 import {
   planCombineAsVariants,
   planCreateComponent,
@@ -18,19 +20,6 @@ import {
 } from './index.ts';
 
 type Rec = Record<string, any>;
-
-/** Apply a plan, then its inverse; the file must be back where it was. */
-function apply(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const sim = simulate(file, plan.changes);
-  expect(sim.hazards).toEqual([]);
-  expect(sim.structure).toEqual([]);
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  const back = structuredClone(post);
-  applyChanges(back, plan.inverse);
-  expect(compareReplicas(back, file)).toEqual([]);
-  return post;
-}
 
 function label(o: Rec): Shape {
   const t: Rec = { ...rect({ name: 'Label', width: 80, height: 20, ...o }), type: 'text' };
@@ -57,7 +46,6 @@ function label(o: Rec): Shape {
   return t as unknown as Shape;
 }
 
-const kids = (o: Rec, id: string): Rec[] => (o[id]['shapes'] as string[]).map((k) => o[k]);
 const leafText = (s: Rec) => s['content'].children[0].children[0].children[0].text;
 
 /**

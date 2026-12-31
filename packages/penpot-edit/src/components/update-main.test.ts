@@ -12,6 +12,7 @@ import {
   withTokens,
 } from '../testing/index.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
+import { applied as step } from '../testing/apply-plan.ts';
 import {
   planCreateComponent,
   planInstantiate,
@@ -26,12 +27,6 @@ import { invertChanges } from '../inverse.ts';
 
 type Rec = Record<string, any>;
 const objectsOf = (f: ReplicaFile, p: Uuid) => rawObjects(f, p) as Record<string, Rec>;
-const step = (f: ReplicaFile, p: { changes: Change[] }) => {
-  const o = structuredClone(f);
-  applyChanges(o, p.changes);
-  return o;
-};
-
 function kit() {
   let f: ReplicaFile = makeFile();
   const p = f.data.pages[0]!;
@@ -104,7 +99,6 @@ describe('update-main', () => {
     app = step(app, planOverride(app, kidOf(app, c1.copyId)['id'] as Uuid, { fills: red }));
     expect(() => planUpdateMain(app, c1.copyId)).toThrow(/in library/);
     const p = planUpdateLibraryMain(app, lib, c1.copyId);
-    expect(p.libraryId).toBe(lib.id);
     // the library: its main's layer takes the copy's fill; nothing in the consumer
     const lib2 = step(lib, p.library);
     expect(objectsOf(lib2, k.p)[k.bgId]!['fills'][0].fillColor).toBe('#ff0000');
@@ -144,21 +138,13 @@ describe('update-main', () => {
   it("a library main keeps the library's token values: only the copy's real overrides go up", () => {
     const k = kit();
     const lib = k.f;
-    withTokens(
-      lib,
-      { light: { bg: ['color', '#eeeeee'], ink: ['color', '#222222'] } },
-      { activeSets: ['light'] },
-    );
-    // the main's two layers bound to tokens (Bg fill, a stroke on the board)
+    withTokens(lib, { light: { bg: ['color', '#eeeeee'] } }, { activeSets: ['light'] });
+    // the main's Bg fill bound to a token
     const mo = objectsOf(lib, k.p);
     mo[k.bgId]!['appliedTokens'] = { fill: 'bg' };
     mo[k.bgId]!['fills'] = [{ fillColor: '#eeeeee', fillOpacity: 1 }];
     let app: ReplicaFile = makeFile();
-    withTokens(
-      app,
-      { dark: { bg: ['color', '#111111'], ink: ['color', '#dddddd'] } },
-      { activeSets: ['dark'] },
-    );
+    withTokens(app, { dark: { bg: ['color', '#111111'] } }, { activeSets: ['dark'] });
     const ap = app.data.pages[0]!;
     const c1 = planInstantiate(app, lib, k.comp, { pageId: ap, x: 0, y: 0 });
     app = step(app, c1);

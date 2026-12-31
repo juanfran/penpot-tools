@@ -29,7 +29,7 @@ planOverride(file, copyShapeId, attrs, { catalog? }) // attrs: any shape attr + 
 planResetOverrides(file, libraries, copyHeadId)
 planDetach(file, libraries, copyHeadId)
 planUpdateMain(file, copyHeadId) → plan & { componentId, mainId }  // copy → main, same file (sync.ts)
-planUpdateLibraryMain(consumer, library, copyHeadId) → { library, consumer, libraryId }  // copy → a library's main: two plans
+planUpdateLibraryMain(consumer, library, copyHeadId) → { library, consumer, unswapped }  // copy → a library's main: two plans
 planSwap(file, libraries, copyHeadId, newComponentId, { libraryFileId?, keepTouched?, recolored? }) // keepTouched: switch rules; recolored: the caller recolours the new copy (paint not carried)
 
 // variants (variants.ts)

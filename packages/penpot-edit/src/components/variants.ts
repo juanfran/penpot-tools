@@ -15,6 +15,7 @@
  * `rename-variant`, `variants-switch`). Confirmed in the editor (README).
  */
 import { randomUUID } from 'node:crypto';
+import type { VariantProperty } from '@penpot-tools/penpot-model';
 import { makeSelrect, rectToPoints } from '@penpot-tools/penpot-geom';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { composePlans, PlanBuilder } from './builder.ts';
@@ -30,6 +31,7 @@ import {
   componentsOf,
   getComponent,
   getParentIds,
+  frameIdFor,
   hasLayout,
   isFrame,
   isInstanceHead,
@@ -53,10 +55,7 @@ import {
   type ShapeRecord,
 } from './model.ts';
 
-export interface VariantProperty {
-  name: string;
-  value: string;
-}
+export type { VariantProperty };
 
 // ---------------------------------------------------------------------------
 // Property text rules (Penpot `types/variant.cljc`)
@@ -312,20 +311,19 @@ function removePrefix(name: string, prefix: string): string {
   return name;
 }
 
+/** The properties a first main gets from the path `cpath` of its name. */
+function firstProperties(cpath: string[]): VariantProperty[] {
+  return Array.from({ length: Math.max(1, cpath.length - 1) }, (_, i) => ({
+    name: `${PROPERTY_PREFIX}${i + 1}`,
+    value: cpath.length > 1 ? sanitizeValue(cpath[i + 1] ?? '') : `${VALUE_PREFIX}${i + 1}`,
+  }));
+}
+
 /** Penpot `path-to-properties`. */
-function pathToProperties(
-  path: string,
-  properties: VariantProperty[],
-  minProps = 0,
-): VariantProperty[] {
+function pathToProperties(path: string, properties: VariantProperty[]): VariantProperty[] {
   const cpath = splitPath(path).map(sanitizeValue);
-  const total = Math.max(cpath.length, minProps);
   const assigned = properties.map((p, i) => ({ ...p, value: cpath[i] ?? '' }));
-  const full = [...cpath, ...Array<string>(Math.max(0, total - cpath.length)).fill('')].slice(
-    0,
-    total,
-  );
-  return addNewProps(assigned, full.slice(properties.length));
+  return addNewProps(assigned, cpath.slice(properties.length));
 }
 
 // ---------------------------------------------------------------------------
@@ -363,9 +361,8 @@ function setComponentProps(
   c: ComponentRecord,
   props: VariantProperty[],
   pageId: Uuid,
-  extra: Partial<ComponentRecord> = {},
 ): void {
-  b.emit(modComponent(c, { ...extra, variantProperties: props }));
+  b.emit(modComponent(c, { variantProperties: props }));
   b.setAttrs(pageId, c.mainInstanceId, { variantName: propertiesToName(props) });
 }
 
@@ -506,7 +503,6 @@ export function planCombineAsVariants(
   );
   if (prefix.length) cpath = [joinPath(prefix), ...cpath.slice(prefix.length)];
   const name = cpath[0]!;
-  const numProps = Math.max(1, cpath.length - 1);
   const variantId = opts.variantId ?? (randomUUID() as Uuid);
 
   const container = containerBoard(
@@ -514,9 +510,7 @@ export function planCombineAsVariants(
     name,
     { x: rect.x - 30, y: rect.y - 30, width: rect.width + 60, height: rect.height + 60 },
     commonParent,
-    commonParent === ROOT_ID || isFrame(objects[commonParent])
-      ? commonParent
-      : (objects[commonParent]!.frameId as Uuid),
+    frameIdFor(objects, commonParent),
     false,
   );
   b.emit({
@@ -539,16 +533,13 @@ export function planCombineAsVariants(
 
   const [cp, cn] = splitGroupName(name);
   // first main: properties from its path
-  const firstProps: VariantProperty[] = Array.from({ length: numProps }, (_, i) => ({
-    name: `${PROPERTY_PREFIX}${i + 1}`,
-    value: cpath.length > 1 ? sanitizeValue(cpath[i + 1] ?? '') : `${VALUE_PREFIX}${i + 1}`,
-  }));
+  const firstProps = firstProperties(cpath);
   const assigned = new Map<Uuid, VariantProperty[]>([[first.comp.id, firstProps]]);
   const order: Uuid[] = [first.comp.id];
   // the others, one at a time like the editor's relocations
   for (const m of mains.slice(1)) {
     const names = assigned.get(order[0]!)!.map((p) => ({ name: p.name, value: '' }));
-    let props = pathToProperties(removePrefix(String(m.shape.name), name), names, names.length);
+    let props = pathToProperties(removePrefix(String(m.shape.name), name), names);
     if (props.length > names.length) {
       for (const cid of order) {
         const cur = assigned.get(cid)!;
@@ -671,7 +662,7 @@ function warnOverlaps(
  */
 export function planCreateVariantSet(
   file: ReplicaFile,
-  opts: { pageId: Uuid; mainId: Uuid; variantId?: Uuid; duplicate?: boolean },
+  opts: { pageId: Uuid; mainId: Uuid; duplicate?: boolean },
 ): WritePlan & { variantId: Uuid; variants: CreatedVariant[]; summary: string } {
   const [{ shape: main, comp }] = mainsOf(file, opts.pageId, [opts.mainId]);
   const b = new PlanBuilder(file);
@@ -681,9 +672,8 @@ export function planCreateVariantSet(
   const parent = objects[parentId];
   const cpath = splitPath(String(main!.name));
   const name = cpath[0]!;
-  const numProps = Math.max(1, cpath.length - 1);
   const delta = hasLayout(parent) ? { x: 0, y: 0 } : { x: -30, y: -30 };
-  const variantId = opts.variantId ?? (randomUUID() as Uuid);
+  const variantId = randomUUID() as Uuid;
   const w = Number(main!.width);
   const h = Number(main!.height);
   const duplicate = opts.duplicate !== false;
@@ -693,7 +683,7 @@ export function planCreateVariantSet(
     width: w + 60,
     height: h + 60,
   };
-  const frameId = parentId === ROOT_ID || isFrame(parent) ? parentId : (parent!.frameId as Uuid);
+  const frameId = frameIdFor(objects, parentId);
   const container = containerBoard(variantId, name, box, parentId, frameId, true);
   const siblings = childIds(parent);
   b.emit({
@@ -707,10 +697,7 @@ export function planCreateVariantSet(
   });
   if (isFrame(main)) b.setAttrs(pageId, main!.id as Uuid, { hideInViewer: true });
   b.emit({ type: 'mov-objects', pageId, parentId: variantId, shapes: [main!.id], index: 0 });
-  const props: VariantProperty[] = Array.from({ length: numProps }, (_, i) => ({
-    name: `${PROPERTY_PREFIX}${i + 1}`,
-    value: cpath.length > 1 ? sanitizeValue(cpath[i + 1] ?? '') : `${VALUE_PREFIX}${i + 1}`,
-  }));
+  const props = firstProperties(cpath);
   cpath
     .slice(1)
     .forEach((given, i) =>
@@ -756,12 +743,7 @@ export function describeCreatedVariant(v: CreatedVariant): string {
 // Add a variant (duplicate one)
 // ---------------------------------------------------------------------------
 
-function addVariantInto(
-  b: PlanBuilder,
-  comp: ComponentRecord,
-  pageId: Uuid,
-  newComponentId?: Uuid,
-): Uuid {
+function addVariantInto(b: PlanBuilder, comp: ComponentRecord, pageId: Uuid): Uuid {
   if (!comp.variantId) throw new ComponentError(`"${comp.name}" is not a variant`);
   const variantId = comp.variantId;
   const objects = b.objects(pageId);
@@ -795,7 +777,7 @@ function addVariantInto(
   }
 
   // Penpot `duplicate-component`: clone the main tree with new ids.
-  const newCompId = newComponentId ?? (randomUUID() as Uuid);
+  const newCompId = randomUUID() as Uuid;
   const order = subtreePreorder(objects, main.id as Uuid);
   const ids = new Map(order.map((id) => [id, randomUUID() as Uuid]));
   const newRootId = ids.get(main.id as Uuid)!;

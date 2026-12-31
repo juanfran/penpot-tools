@@ -4,7 +4,7 @@
  * the behaviour of Penpot's `types/component.cljc`, `types/container.cljc`,
  * `types/file.cljc` and `path_names.cljc` (spec only, no code taken).
  */
-import { noteStoredShapeAttrs } from '@penpot-tools/penpot-model';
+import { noteStoredShapeAttrs, type VariantProperty } from '@penpot-tools/penpot-model';
 import {
   childIds,
   getChildrenIds,
@@ -28,7 +28,7 @@ export interface ComponentRecord {
   mainInstancePage: Uuid;
   annotation?: string;
   variantId?: Uuid;
-  variantProperties?: Array<{ name: string; value: string }>;
+  variantProperties?: VariantProperty[];
   deleted?: boolean;
   objects?: Objects;
   modifiedAt?: string;

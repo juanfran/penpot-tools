@@ -12,15 +12,10 @@ import { planEdit } from '../ops/index.ts';
 import { simulate } from '../simulate.ts';
 import { frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import { applied as apply } from '../testing/apply-plan.ts';
 import { planCreateComponent, planInstantiate, planOverride } from './index.ts';
 
 type Rec = Record<string, any>;
-
-function apply(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  return post;
-}
 
 function bell(): Shape[] {
   const outer = frame({

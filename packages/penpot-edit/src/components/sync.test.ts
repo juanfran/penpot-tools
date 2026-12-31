@@ -16,6 +16,7 @@ import { withLayout } from '../layout/index.ts';
 import { simulate } from '../simulate.ts';
 import { FakePenpotClient, frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import { applied as step } from '../testing/apply-plan.ts';
 import {
   planCombineAsVariants,
   planCreateComponent,
@@ -64,12 +65,6 @@ function text(o: Rec): Shape {
   };
   for (const k of ['r1', 'r2', 'r3', 'r4', 'proportion', 'proportionLock', 'text']) delete t[k];
   return t as unknown as Shape;
-}
-
-function step(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  return post;
 }
 
 /** Sync `changes`, apply, check the inverse restores everything (copies included). */

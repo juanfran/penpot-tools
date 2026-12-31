@@ -6,7 +6,7 @@
  * the result into a {@link WritePlan}: inverse, preconditions, diff.
  */
 import { liveObjects, shareFile } from '../clone-file.ts';
-import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
+import type { Change, ObjOperation, VariantProperty } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
 import { sameValue } from '../apply/util.ts';
 import { isPenpot221File } from '../client/save-command.ts';
@@ -219,7 +219,7 @@ function variantSetWarnings(post: ReplicaFile, changes: readonly Change[]): stri
     const members = Object.values(comps).filter((c) => c['variantId'] === vid && !c['deleted']);
     const seen = new Map<string, Rec>();
     for (const m of members) {
-      const props = (m['variantProperties'] ?? []) as Array<{ name: string; value: string }>;
+      const props = (m['variantProperties'] ?? []) as VariantProperty[];
       const key = JSON.stringify(props.map((p) => p.value));
       const other = seen.get(key);
       if (other) {

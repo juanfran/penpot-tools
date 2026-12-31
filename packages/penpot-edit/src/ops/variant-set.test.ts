@@ -8,15 +8,10 @@ import {
   variantComponents,
 } from '../components/index.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import { applied as step } from '../testing/apply-plan.ts';
 import { PlanError } from './context.ts';
 import { planEdit } from './plan.ts';
 import { frame, makeFile, obj, roundTrip, ROOT_ID, seed } from './test-helpers.ts';
-
-function step(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  return post;
-}
 
 /** A variant set (two variants) next to a plain board and a component main. */
 function scene() {

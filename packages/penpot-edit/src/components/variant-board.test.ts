@@ -8,20 +8,10 @@ import { compareReplicas } from '../conformance/compare.ts';
 import { simulate } from '../simulate.ts';
 import { frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import { appliedChecked as apply } from '../testing/apply-plan.ts';
 import { planCombineAsVariants, planCreateComponent, planDefineVariantSet } from './index.ts';
 
 type Rec = Record<string, any>;
-
-function apply(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const sim = simulate(file, plan.changes);
-  expect(sim.hazards).toEqual([]);
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  const back = structuredClone(post);
-  applyChanges(back, plan.inverse);
-  expect(compareReplicas(back, file)).toEqual([]);
-  return post;
-}
 
 /** A flex row board "Buttons" holding two plain mains, Primary (left) and Ghost. */
 function kit() {

@@ -11,6 +11,8 @@ import { simulate } from '../simulate.ts';
 import { planTokens } from '../tokens/index.ts';
 import { frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import { kids, strokes } from './test-helpers.ts';
+import { appliedChecked as apply } from '../testing/apply-plan.ts';
 import {
   planCombineAsVariants,
   planCreateComponent,
@@ -22,29 +24,8 @@ import {
 
 type Rec = Record<string, any>;
 
-const strokes = (c: string) => [
-  {
-    strokeColor: c,
-    strokeOpacity: 1,
-    strokeWidth: 2,
-    strokeStyle: 'solid',
-    strokeAlignment: 'center',
-  },
-];
 const INK = '#0F1A20';
 const ACCENT = '#126F69';
-
-function apply(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const sim = simulate(file, plan.changes);
-  expect(sim.hazards).toEqual([]);
-  expect(sim.structure).toEqual([]);
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  const back = structuredClone(post);
-  applyChanges(back, plan.inverse);
-  expect(compareReplicas(back, file)).toEqual([]);
-  return post;
-}
 
 /**
  * An icon as an agent built it in a real design run: `Icon / <name>` (24×24) > board `<name>`
@@ -88,7 +69,6 @@ function component(file: ReplicaFile, pageId: Uuid, id: Uuid) {
   return { file: apply(file, p), componentId: p.componentId };
 }
 
-const kids = (o: Rec, id: Uuid): Rec[] => (o[id]['shapes'] as Uuid[]).map((k) => o[k]);
 const box = (s: Rec) => ({
   x: Math.round(s['selrect'].x * 100) / 100,
   y: Math.round(s['selrect'].y * 100) / 100,

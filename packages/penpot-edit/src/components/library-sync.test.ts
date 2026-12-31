@@ -16,18 +16,13 @@ import {
   uuid,
 } from '../testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import { applied as step } from '../testing/apply-plan.ts';
 import { planCreateComponent, planInstantiate, planLibrarySync, planOverride } from './index.ts';
 import { withTokens } from '../tokens/testing.ts';
 import { touchComponents } from './sync.ts';
 
 type Rec = Record<string, any>;
 const objectsOf = (f: ReplicaFile, pageId: Uuid) => rawObjects(f, pageId) as Record<string, Rec>;
-
-function step(file: ReplicaFile, plan: { changes: Change[] }): ReplicaFile {
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  return post;
-}
 
 function text(o: Rec, leaf: Rec): Shape {
   const t: Rec = {

@@ -82,5 +82,3 @@ export function textChangeValue(
   }
   return untouchedContent;
 }
-
-export { deepEqual };

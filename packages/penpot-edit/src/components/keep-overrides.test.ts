@@ -10,6 +10,8 @@ import { compareReplicas } from '../conformance/compare.ts';
 import { simulate } from '../simulate.ts';
 import { frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import { strokes } from './test-helpers.ts';
+import { appliedChecked as apply } from '../testing/apply-plan.ts';
 import {
   planCombineAsVariants,
   planCreateComponent,
@@ -21,16 +23,7 @@ import {
 
 type Rec = Record<string, any>;
 
-const BLACK = [
-  {
-    strokeColor: '#000000',
-    strokeOpacity: 1,
-    strokeWidth: 2,
-    strokeStyle: 'solid',
-    strokeAlignment: 'center',
-  },
-];
-const stroke = (c: string) => [{ ...BLACK[0], strokeColor: c }];
+const BLACK = strokes('#000000');
 
 function text(o: Rec): Shape {
   const t: Rec = {
@@ -67,20 +60,6 @@ function text(o: Rec): Shape {
   return t as unknown as Shape;
 }
 
-/** Apply a plan, then its inverse; the file must be back where it was. */
-function apply(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const sim = simulate(file, plan.changes);
-  expect(sim.hazards).toEqual([]);
-  expect(sim.structure).toEqual([]);
-  expect(sim.report.skipped).toEqual([]);
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  const back = structuredClone(post);
-  applyChanges(back, plan.inverse);
-  expect(compareReplicas(back, file)).toEqual([]);
-  return post;
-}
-
 const leafText = (s: Rec) => s['content'].children[0].children[0].children[0].text;
 
 /** An icon component: a 24×24 board with one stroked "Glyph". */
@@ -113,7 +92,7 @@ describe('swap keeping overrides (a nested icon in a card)', () => {
     const pageId = (file as Rec)['pageId'] as Uuid;
     const wind = icon('Icon / Wind', 500);
     const thermo = icon('Icon / Thermometer', 600);
-    const red = icon('Icon / Red', 700, { strokes: stroke('#FF0000') });
+    const red = icon('Icon / Red', 700, { strokes: strokes('#FF0000') });
     const stat = frame({ name: 'Stat', x: 0, y: 0, width: 200, height: 80 });
     const value = text({ name: 'Value', x: 40, y: 8, width: 100, height: 20, parentId: stat.id });
     (value as Rec)['frameId'] = stat.id;
@@ -155,7 +134,7 @@ describe('swap keeping overrides (a nested icon in a card)', () => {
     let file = apply(
       k.file,
       planOverride(k.file, k.ids['glyph']!, {
-        strokes: stroke('#3366FF'),
+        strokes: strokes('#3366FF'),
         appliedTokens: { strokeColor: 'color.accent' },
       }),
     );
@@ -166,7 +145,7 @@ describe('swap keeping overrides (a nested icon in a card)', () => {
     expect(head).toMatchObject({ name: 'Icon / Thermometer', componentId: k.ids['thermo'] });
     expect(head['touched']).toContain(`swap-slot-${k.ids['mainIcon']}`);
     const glyph = o[(head['shapes'] as Uuid[])[0]!]!;
-    expect(glyph['strokes']).toEqual(stroke('#3366FF'));
+    expect(glyph['strokes']).toEqual(strokes('#3366FF'));
     expect(glyph['appliedTokens']).toEqual({ strokeColor: 'color.accent' });
     expect(glyph['touched']).toContain('stroke-group');
     expect(plan.warnings.filter((w) => /not kept/.test(w))).toEqual([]);
@@ -193,7 +172,7 @@ describe('swap keeping overrides (a nested icon in a card)', () => {
     const file = apply(
       k.file,
       planOverride(k.file, k.ids['glyph']!, {
-        strokes: stroke('#3366FF'),
+        strokes: strokes('#3366FF'),
         appliedTokens: { strokeColor: 'color.accent' },
       }),
     );
@@ -201,7 +180,7 @@ describe('swap keeping overrides (a nested icon in a card)', () => {
     const post = apply(file, plan);
     const o = objectsOf(post, k.pageId);
     const glyph = o[(o[k.ids['icon']!]!['shapes'] as Uuid[])[0]!]!;
-    expect(glyph['strokes']).toEqual(stroke('#FF0000'));
+    expect(glyph['strokes']).toEqual(strokes('#FF0000'));
     expect(plan.warnings).toContainEqual(
       expect.stringMatching(
         /overrides on "Glyph" in "Stat \/ Icon \/ Wind" not kept in "Icon \/ Red": strokes \(the two components differ in it\)/,
@@ -213,7 +192,7 @@ describe('swap keeping overrides (a nested icon in a card)', () => {
     const k = statKit();
     const file = apply(
       k.file,
-      planOverride(k.file, k.ids['glyph']!, { strokes: stroke('#3366FF') }),
+      planOverride(k.file, k.ids['glyph']!, { strokes: strokes('#3366FF') }),
     );
     const post = apply(file, planSwap(file, [], k.ids['icon']!, k.ids['thermo']!));
     const o = objectsOf(post, k.pageId);

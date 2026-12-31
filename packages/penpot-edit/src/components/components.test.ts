@@ -7,6 +7,7 @@ import { simulate } from '../simulate.ts';
 import { FakePenpotClient } from '../testing/fake-client.ts';
 import { frame, makeFile, objectsOf, rect, ROOT_ID, seed, uuid } from '../testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import { appliedChecked as apply } from '../testing/apply-plan.ts';
 import {
   componentsOf,
   composePlans,
@@ -76,20 +77,6 @@ function text(o: Rec): Shape {
   };
   for (const k of ['r1', 'r2', 'r3', 'r4', 'proportion', 'proportionLock', 'text']) delete t[k];
   return t as unknown as Shape;
-}
-
-/** Apply a plan, then its inverse; the file must be back where it was. */
-function apply(file: ReplicaFile, plan: WritePlan): ReplicaFile {
-  const sim = simulate(file, plan.changes);
-  expect(sim.hazards).toEqual([]);
-  expect(sim.structure).toEqual([]);
-  expect(sim.report.skipped).toEqual([]);
-  const post = structuredClone(file);
-  applyChanges(post, plan.changes);
-  const back = structuredClone(post);
-  applyChanges(back, plan.inverse);
-  expect(compareReplicas(back, file)).toEqual([]);
-  return post;
 }
 
 interface Kit {
