@@ -502,7 +502,10 @@ export class GeometryEdit {
     const ctx = this.ctx;
     const rootId = [id, ...ctx.ancestors(id)].find((a) => {
       const s = ctx.shape(a);
-      return !!s && s.componentRoot === true;
+      return (
+        !!s &&
+        (s.componentRoot === true || (!!s.componentId && !ctx.shape(s.parentId as Uuid)?.shapeRef))
+      );
     });
     if (!rootId) return false;
     return samePlace(ctx.need(id), this.current(id), ctx.need(rootId), this.current(rootId));

@@ -243,3 +243,54 @@ describe('flips the main makes, 2.21', () => {
     expect(k.at(post, k.boxId)).toMatchObject({ flipX: true, selrect: { x: 650 } });
   });
 });
+
+describe.each(formats)('a nested copy inside a main, %s', (_name, as) => {
+  /** Library: Icon (20×20, dot at its left). File: the main Card with a copy of Icon at 100,40. */
+  function nested() {
+    const { lib, comp } = kit(as);
+    let file = as(makeFile());
+    const pageId = file.data.pages[0]!;
+    const card = frame({ name: 'Card', x: 0, y: 0, width: 200, height: 100 });
+    seed(file, pageId, [card]);
+    const i = planInstantiate(file, lib, comp['Icon']!, {
+      pageId,
+      parentId: card.id,
+      x: 100,
+      y: 40,
+    });
+    file = apply(file, i);
+    file = apply(file, planCreateComponent(file, { pageId, shapeIds: [card.id] }));
+    const [dot] = objectsOf(file, pageId)[i.copyId]!['shapes'] as [Uuid];
+    const main = objectsOf(lib, lib.data.pages[0]!);
+    const icon = lib.data.components![comp['Icon']!]!['mainInstanceId'] as Uuid;
+    const [mainDot] = main[icon]!['shapes'] as [Uuid];
+    const edit = (f: ReplicaFile, op: Rec) =>
+      apply(f, planEdit(f, { pageId: f.data.pages[0]!, ops: [op] as never }) as WritePlan);
+    const at = (f: ReplicaFile, id: Uuid) => objectsOf(f, pageId)[id] as Rec;
+    const sync = (f: ReplicaFile, op: Rec) => apply(f, planLibrarySync(f, [edit(lib, op)]));
+    return { file, card: card.id, icon: i.copyId, dot, mainDot, edit, at, sync };
+  }
+  const paint = (id: Uuid) => ({
+    op: 'set',
+    ids: id,
+    props: { fills: [{ fillColor: '#ff0000', fillOpacity: 1 }] },
+  });
+
+  it.each([
+    ['flipped', { op: 'flip', axis: 'horizontal' }],
+    ['turned', { op: 'rotate', by: 90 }],
+  ])('keeps its place in a main %s whole when its library changes a colour', (_n, op) => {
+    const k = nested();
+    const before = k.edit(k.file, { ...op, ids: k.card });
+    const after = k.sync(before, paint(k.mainDot));
+    expect(k.at(after, k.dot)['fills'][0].fillColor).toBe('#ff0000');
+    for (const id of [k.icon, k.dot]) close(geometry(k.at(after, id)), geometry(k.at(before, id)));
+  });
+
+  it('moved inside its main, still follows its library', () => {
+    const k = nested();
+    const moved = k.edit(k.file, { op: 'move', ids: k.icon, dx: 20, dy: 10 });
+    const after = k.sync(moved, { op: 'resize', ids: k.mainDot, width: 13, height: 5 });
+    expect(k.at(after, k.dot)['selrect'].width).toBe(13);
+  });
+});

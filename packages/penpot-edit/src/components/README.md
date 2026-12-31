@@ -165,7 +165,7 @@ geometry group covers both; in 2.21 a layer may override only one: its own flip
 goes on top of the main's geometry, and the main's flip mirrors in place a
 geometry of its own.
 
-A switch or keep-touched swap carries no flip override (warned; 2.21 does).
+A switch or keep-touched swap carries no flip override (2.21 does; warned there, not on 2.19 / 2.20).
 
 ## Component sync (main → copies)
 
