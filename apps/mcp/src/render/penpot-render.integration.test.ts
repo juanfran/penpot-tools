@@ -4,22 +4,14 @@
  *
  *   PENPOT_CONFORMANCE=1 npx vitest run src/render/penpot-render.integration.test.ts
  *
- * Instance and token: `PENPOT_BASE_URL` / `PENPOT_TOKEN`, else the viewer's
- * state file (~/.config/penpot-tools/state.json). The throwaway file goes to
- * `PENPOT_TEST_PROJECT_ID` (default: the penpot-tools test Drafts
- * project) and is deleted afterwards.
+ * Instance, token and project: `penpot-edit/src/testing/conformance-env.ts`.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { conformanceEnv } from '../../../../packages/penpot-edit/src/testing/conformance-env.ts';
 import { canRenderWithPenpot } from './capabilities.ts';
 import { createFixtureFile, deleteFixtureFile, type FixtureFile } from './conformance-fixture.ts';
-import {
-  closePenpotRenderer,
-  isPenpotRenderError,
-  prewarmPenpotRenderer,
-  renderWithPenpot,
-  type PenpotRenderer,
-} from './penpot-render.ts';
+import { closePenpotRenderer, prewarmPenpotRenderer, renderWithPenpot } from './penpot-render.ts';
+import { isPenpotRenderError, type PenpotRenderer } from './plan.ts';
 import { decodePng, pixelAt, type DecodedPng } from './png.ts';
 
 const CONF = conformanceEnv();
@@ -176,7 +168,7 @@ describe.skipIf(!ENABLED)('renderWithPenpot against a live Penpot', () => {
     }, 120_000);
   }
 
-  it('renders at 2x and shrinks to maxSize', async () => {
+  it('renders at 2x and shrinks to maxWidth', async () => {
     const f = fx!;
     const x2 = await renderWithPenpot({
       ...creds,
@@ -197,11 +189,11 @@ describe.skipIf(!ENABLED)('renderWithPenpot against a live Penpot', () => {
       fileId: f.fileId,
       pageId: f.pageId,
       objectId: f.boardId,
-      maxSize: 200,
+      maxWidth: 200,
     });
     expect([small.width, small.height]).toEqual([200, 150]);
     expect(small.scale).toBeCloseTo(0.5);
-    expect(small.fitNote).toMatch(/maxSize/);
+    expect(small.fitNote).toMatch(/maxWidth/);
   }, 120_000);
 
   it('fails with a typed error for a missing shape or a bad token', async () => {

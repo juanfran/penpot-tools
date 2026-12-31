@@ -33,7 +33,7 @@ vi.mock('./render/penpot-render.ts', () => ({
       renderer: 'wasm',
       objectIds: [],
       warnings: [],
-      timings: { totalMs: 1234, warm: true, phases: {} },
+      timings: { totalMs: 1234, warm: true },
       ...renders.extra,
     };
   },

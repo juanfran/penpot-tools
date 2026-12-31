@@ -43,8 +43,8 @@ import {
 } from '@penpot-tools/penpot-edit';
 import { imageUrlFor } from '../penpot-api.ts';
 import { canRenderWithPenpot } from '../render/capabilities.ts';
+import { isPenpotRenderError } from '../render/plan.ts';
 import {
-  isPenpotRenderError,
   RENDER_BUDGET_MS,
   renderEachWithPenpot,
   type RenderEachItem,

@@ -40,6 +40,23 @@ async function shot(page: Page, html: string): Promise<DecodedPng> {
   return decodePng(await page.screenshot({ clip: { x: 0, y: 0, width: 90, height: 40 } }));
 }
 
+/** The exported file as an <img>: same pixels as the page's render. */
+async function expectSamePixels(
+  page: Page,
+  before: DecodedPng,
+  svg: string,
+  points: ReadonlyArray<readonly [x: number, y: number]>,
+) {
+  const src = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+  const after = await shot(page, `<img src="${src}" width="90" height="40" style="display:block">`);
+  for (const [x, y] of points) {
+    const want = pixelAt(before, x, y);
+    expect(want.slice(0, 3), `page pixel at ${x},${y}`).not.toEqual([255, 255, 255]);
+    const got = pixelAt(after, x, y);
+    for (let c = 0; c < 3; c++) expect(Math.abs(got[c]! - want[c]!)).toBeLessThanOrEqual(8);
+  }
+}
+
 describe('SVG_EXPORT_SOURCE', () => {
   it('keeps paint servers referenced from inline styles, drops unused defs, draws the same', async () => {
     const browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS });
@@ -56,22 +73,11 @@ describe('SVG_EXPORT_SOURCE', () => {
       expect(out.svg).not.toContain('only-in-pattern');
       expect(out.svg).not.toContain('class=');
 
-      // the file as an <img>: same pixels as the page's render
-      const src = `data:image/svg+xml;base64,${Buffer.from(out.svg).toString('base64')}`;
-      const after = await shot(
-        page,
-        `<img src="${src}" width="90" height="40" style="display:block">`,
-      );
-      for (const [x, y] of [
+      await expectSamePixels(page, before, out.svg, [
         [10, 20], // gradient fill via style
         [36, 20], // gradient stroke via style
         [75, 20], // gradient fill via attribute
-      ] as const) {
-        const want = pixelAt(before, x, y);
-        expect(want.slice(0, 3), `page pixel at ${x},${y}`).not.toEqual([255, 255, 255]);
-        const got = pixelAt(after, x, y);
-        for (let c = 0; c < 3; c++) expect(Math.abs(got[c]! - want[c]!)).toBeLessThanOrEqual(8);
-      }
+      ]);
     } finally {
       await browser.close();
     }
@@ -101,20 +107,10 @@ describe('SVG_EXPORT_SOURCE', () => {
       expect(out.svg).not.toMatch(/junk|other|frame-container/);
       expect(out.svg).not.toContain('unused-mask');
       expect(out.svg).toContain('id="kept-grad"');
-      const src = `data:image/svg+xml;base64,${Buffer.from(out.svg).toString('base64')}`;
-      const after = await shot(
-        page,
-        `<img src="${src}" width="90" height="40" style="display:block">`,
-      );
-      for (const [x, y] of [
+      await expectSamePixels(page, before, out.svg, [
         [20, 20], // colour from the <style> class rule
         [70, 20], // the gradient that sat in the mask
-      ] as const) {
-        const want = pixelAt(before, x, y);
-        expect(want.slice(0, 3), `page pixel at ${x},${y}`).not.toEqual([255, 255, 255]);
-        const got = pixelAt(after, x, y);
-        for (let c = 0; c < 3; c++) expect(Math.abs(got[c]! - want[c]!)).toBeLessThanOrEqual(8);
-      }
+      ]);
     } finally {
       await browser.close();
     }

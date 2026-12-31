@@ -12,12 +12,8 @@ import { writeRenderer, type ReplicaFile } from '@penpot-tools/penpot-edit';
 import { approximateCaveats, imageIdsOf, inlineImages, shapesUnder } from './approx-images.ts';
 import { imageUrlFor } from './penpot-api.ts';
 import { canRenderWithPenpot } from './render/capabilities.ts';
-import {
-  isPenpotRenderError,
-  prewarmPenpotRenderer,
-  renderWithPenpot,
-} from './render/penpot-render.ts';
-import type { PlanShape, RenderRegion } from './render/plan.ts';
+import { prewarmPenpotRenderer, renderWithPenpot } from './render/penpot-render.ts';
+import { isPenpotRenderError, type PlanShape, type RenderRegion } from './render/plan.ts';
 import type { EngineContext } from './runtime.ts';
 import {
   DEFAULT_SCREENSHOT_MAX_HEIGHT,

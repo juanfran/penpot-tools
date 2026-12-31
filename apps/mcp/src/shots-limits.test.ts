@@ -29,7 +29,7 @@ vi.mock('./render/penpot-render.ts', () => ({
       renderer: 'wasm',
       objectIds: [],
       warnings: [],
-      timings: { totalMs: 1, warm: true, phases: {} },
+      timings: { totalMs: 1, warm: true },
     };
   },
 }));
@@ -47,7 +47,6 @@ describe('screenshot caps', () => {
     clearShotCache();
     await takeShot({ ctx, fileId: 'f', pageId: 'p', ids: ['a'], maxWidth: 800 });
     expect(seen.opts.at(-1)).toMatchObject({ maxWidth: 800, maxHeight: 2000 });
-    expect(seen.opts.at(-1)!['maxSize']).toBeUndefined();
     await takeShot({ ctx, fileId: 'f', pageId: 'p', ids: ['a'], maxHeight: 300 });
     expect(seen.opts.at(-1)).toMatchObject({ maxWidth: 1600, maxHeight: 300 });
   });

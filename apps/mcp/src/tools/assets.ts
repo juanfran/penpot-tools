@@ -41,7 +41,7 @@ interface AssetEntry {
   references: AssetReference[];
 }
 
-export function collectPageAssets(page: Page): AssetEntry[] {
+function collectPageAssets(page: Page): AssetEntry[] {
   const byId = new Map<string, AssetEntry>();
 
   const record = (

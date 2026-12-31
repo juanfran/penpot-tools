@@ -20,7 +20,7 @@
 import { createHash } from 'node:crypto';
 import type { BrowserContext, Page, Route } from 'playwright';
 import { sharedChromium, type Browser, type SharedChromium } from '@penpot-tools/chromium';
-import { DiskCache } from './disk-cache.ts';
+import { DiskCache, type DiskEntry } from './disk-cache.ts';
 import {
   cachePolicyFor,
   classifyRequest,
@@ -59,10 +59,7 @@ const HIDE_DEV_HUD_SOURCE = `(() => {
   else document.addEventListener('DOMContentLoaded', add, { once: true });
 })();`;
 
-interface CachedResponse {
-  status: number;
-  headers: Record<string, string>;
-  body: Buffer;
+interface CachedResponse extends DiskEntry {
   validator: string;
 }
 
@@ -165,24 +162,25 @@ export class RenderContext {
         if (hit && cachePolicy === 'revalidate') {
           const head = await route.fetch({ method: 'HEAD', headers, maxRedirects: 0 });
           if (head.ok() && validatorOf(head.headers()) === hit.validator) {
-            await route.fulfill({ status: hit.status, headers: hit.headers, body: hit.body });
+            await route.fulfill({ headers: hit.headers, body: hit.body });
             return;
           }
           this.cache.delete(url);
         } else if (hit) {
-          await route.fulfill({ status: hit.status, headers: hit.headers, body: hit.body });
+          await route.fulfill({ headers: hit.headers, body: hit.body });
           return;
         }
       }
       // never what the token gives access to
-      const onDisk = cachePolicy === 'immutable' && policy !== 'auth' && !this.isAssetUrl(url);
+      const onDisk = cachePolicy === 'immutable' && policy !== 'auth';
       const kept = onDisk ? await pageFiles.get(url) : undefined;
       if (kept) {
-        this.cache.set(url, { status: 200, ...kept, validator: validatorOf(kept.headers) });
-        await route.fulfill({ status: 200, ...kept });
+        this.cache.set(url, { ...kept, validator: validatorOf(kept.headers) });
+        await route.fulfill({ ...kept });
         return;
       }
-      if (cachePolicy === 'none' && !this.isAssetUrl(url)) {
+      const isAsset = new URL(url).pathname.startsWith(`${this.loc.basePath}assets/`);
+      if (cachePolicy === 'none' && !isAsset) {
         await route.continue(policy === 'auth' ? { headers } : undefined);
         return;
       }
@@ -209,7 +207,6 @@ export class RenderContext {
       delete resHeaders['set-cookie'];
       if (cachePolicy !== 'none' && response.status() === 200) {
         this.cache.set(url, {
-          status: 200,
           headers: resHeaders,
           body,
           validator: validatorOf(response.headers()),
@@ -219,14 +216,6 @@ export class RenderContext {
       await route.fulfill({ status: response.status(), headers: resHeaders, body });
     } catch {
       await route.abort('failed').catch(() => undefined);
-    }
-  }
-
-  private isAssetUrl(url: string): boolean {
-    try {
-      return new URL(url).pathname.startsWith(`${this.loc.basePath}assets/`);
-    } catch {
-      return false;
     }
   }
 

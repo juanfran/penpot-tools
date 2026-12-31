@@ -298,7 +298,7 @@ ${fontsCss ? `<style data-penpot-fonts>${fontsCss}</style>` : ''}
  *   not grow the box, so a board exports at its own size.
  * - Outer box-shadows grow the box, as they do in a Penpot export.
  *
- * Plain JS in a string on purpose: the MCP runs through tsx, whose esbuild
+ * Plain JS in a string on purpose: the CLI and the scripts run through tsx, whose esbuild
  * transform wraps named functions in `__name(...)`, a helper that does not
  * exist in the page. Same approach as html-to-penpot's `WALKER_SOURCE`.
  */

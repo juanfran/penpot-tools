@@ -275,9 +275,6 @@ async function main() {
     markup = await reread();
 
     // reorder (move the bike row first) + add a row + prune the market row
-    const rowRe = (n: string) =>
-      new RegExp(`<div[^>]*data-name="Row ${n}"[\\s\\S]*?<!--end-->`, '');
-    void rowRe;
     const startOf = (name: string) =>
       markup.lastIndexOf('<div', markup.indexOf(`data-name="${name}"`));
     const blockOf = (name: string) => {
@@ -340,7 +337,7 @@ async function main() {
     check(!!copyId, 'duplicate created a board');
 
     // 5. tokens ---------------------------------------------------------------
-    const tk = expectOk(
+    expectOk(
       await call('tokens', 'tokens', {
         ops: [
           {
@@ -360,25 +357,30 @@ async function main() {
     );
     const f5 = await fresh();
     check(f5.tokens?.sets.some((s) => s.name === 'Fernly') === true, 'token set stored');
-    const all = await objects();
-    const inBoard = (o: Record<string, unknown>) => {
-      let p = o;
-      for (let i = 0; i < 50 && p; i++) {
-        if (p['id'] === boardId) return true;
-        p = all.find((x) => x['id'] === p['parentId'])!;
-      }
-      return false;
+    const inOriginal = async (name: string) => {
+      const objs = await objects();
+      const ok = (o: Record<string, unknown>) => {
+        let p: Record<string, unknown> | undefined = o;
+        for (let i = 0; i < 50 && p; i++) {
+          if (p['id'] === boardId) return true;
+          if (p['parentId'] === p['id']) return false;
+          p = objs.find((x) => x['id'] === p!['parentId']);
+        }
+        return false;
+      };
+      const s = objs.find((o) => o['name'] === name && ok(o));
+      if (!s) throw new Error(`no layer "${name}" in the original board`);
+      return s;
     };
-    const avatar = all.find((o) => o['name'] === 'Avatar' && inBoard(o));
+    const avatar = await inOriginal('Avatar');
     check(
-      JSON.stringify(avatar?.['appliedTokens']).includes('color.brand') &&
-        JSON.stringify(avatar?.['fills']).includes('#2f5d3a'),
+      JSON.stringify(avatar['appliedTokens']).includes('color.brand') &&
+        JSON.stringify(avatar['fills']).includes('#2f5d3a'),
       'token applied with its value',
     );
-    void tk;
 
     // 6. components -----------------------------------------------------------
-    const cmp = expectOk(
+    expectOk(
       await call('components', 'components', {
         ops: [
           {
@@ -395,7 +397,6 @@ async function main() {
     );
     const f6 = await fresh();
     check(Object.keys(f6.data.components ?? {}).length === 1, 'one component');
-    void cmp;
 
     // 7. library colour -----------------------------------------------------
     expectOk(
@@ -410,21 +411,6 @@ async function main() {
         ],
       }),
     );
-    const inOriginal = async (name: string) => {
-      const objs = await objects();
-      const ok = (o: Record<string, unknown>) => {
-        let p: Record<string, unknown> | undefined = o;
-        for (let i = 0; i < 50 && p; i++) {
-          if (p['id'] === boardId) return true;
-          if (p['parentId'] === p['id']) return false;
-          p = objs.find((x) => x['id'] === p!['parentId']);
-        }
-        return false;
-      };
-      const s = objs.find((o) => o['name'] === name && ok(o));
-      if (!s) throw new Error(`no layer "${name}" in the original board`);
-      return s;
-    };
     const delta = await inOriginal('Balance delta');
     check(JSON.stringify(delta['content']).includes('#4f8a5b'), 'library colour applied to text');
 
