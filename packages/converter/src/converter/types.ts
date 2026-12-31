@@ -24,8 +24,6 @@ export interface ParentTransform {
 export interface ConverterContext {
   /** Returns a URL or data-URI for a Penpot image asset by its ID */
   resolveImageUrl(id: Uuid): string;
-  /** Optional prefix for image URLs */
-  baseUrl?: string;
   /** @internal When true, shape renderers skip absolute positioning (parent is flex/grid) */
   _parentIsLayout?: boolean;
   /** @internal When true alongside _parentIsLayout, the child must emit its own explicit width instead of w-full (auto h-sizing) */
@@ -39,12 +37,8 @@ export interface ConverterContext {
    * is its layout box (a straight path grows into its margins: `utils/path-box.ts`).
    */
   _layoutFlowItem?: boolean;
-  /** @internal Page background color applied to the root frame */
-  _pageBackground?: string;
   /** @internal When true, the shape uses relative positioning instead of absolute */
   _forceRelative?: boolean;
-  /** @internal When true, shapes with fixedScroll use `fixed` positioning instead of `absolute` */
-  _isChildOfRoot?: boolean;
   /** @internal Page-absolute X offset of the nearest positioned ancestor (for relative positioning) */
   _offsetX?: number;
   /** @internal Page-absolute Y offset of the nearest positioned ancestor (for relative positioning) */

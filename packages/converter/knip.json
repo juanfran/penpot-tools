@@ -2,7 +2,12 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": ["scripts/**/*.mts"],
   "project": ["src/**/*.ts", "scripts/**/*.mts"],
-  "ignore": ["src/**/*.test.ts", "src/intengration/utils.ts", "src/intengration/mount.ts"],
+  "ignore": [
+    "src/**/*.test.ts",
+    "src/converter/test-shapes.ts",
+    "src/intengration/utils.ts",
+    "src/intengration/mount.ts"
+  ],
   "ignoreDependencies": ["@vitest/browser"],
   "ignoreExportsUsedInFile": true,
   "vitest": false

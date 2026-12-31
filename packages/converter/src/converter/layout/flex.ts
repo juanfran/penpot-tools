@@ -11,7 +11,7 @@ const FLEX_DIR_VALUE: Record<FlexDirection, 'row' | 'column'> = {
   'column-reverse': 'column',
 };
 
-const ALIGN_ITEMS_VALUE: Partial<Record<FlexAlign, Parameters<typeof decl.alignItems>[0]>> = {
+const FLEX_ALIGN_VALUE = {
   start: 'flex-start',
   center: 'center',
   end: 'flex-end',
@@ -19,18 +19,13 @@ const ALIGN_ITEMS_VALUE: Partial<Record<FlexAlign, Parameters<typeof decl.alignI
   'space-between': 'space-between',
   'space-around': 'space-around',
   'space-evenly': 'space-evenly',
-};
+} as const satisfies Record<FlexAlign, string>;
 
-const JUSTIFY_CONTENT_VALUE: Partial<Record<FlexAlign, Parameters<typeof decl.justifyContent>[0]>> =
-  {
-    start: 'flex-start',
-    center: 'center',
-    end: 'flex-end',
-    stretch: 'stretch',
-    'space-between': 'space-between',
-    'space-around': 'space-around',
-    'space-evenly': 'space-evenly',
-  };
+/** The board's main axis is horizontal (`row` is Penpot's default direction). */
+export function isRowFlex(board: FrameShape): boolean {
+  const dir = board.layoutFlexDir;
+  return dir === 'row' || dir === 'row-reverse' || dir === undefined;
+}
 
 /**
  * Whether the flex frame wraps. By default only the stored
@@ -54,16 +49,11 @@ export function frameWillWrap(
 }
 
 function childrenIndicateWrap(shape: FrameShape, children: Shape[]): boolean {
-  const dir = shape.layoutFlexDir;
-  const isRow = dir === 'row' || dir === 'row-reverse' || dir === undefined;
-  const isCol = dir === 'column' || dir === 'column-reverse';
-  if (!isRow && !isCol) return false;
+  const isRow = isRowFlex(shape);
 
   // `layoutItemAbsolute` children are pulled out of the flex flow; their
   // stored x/y is independent of the layout and would skew the heuristic.
-  const flowChildren = children.filter(
-    (c) => !(c as unknown as { layoutItemAbsolute?: boolean }).layoutItemAbsolute,
-  );
+  const flowChildren = children.filter((c) => !c.layoutItemAbsolute);
   if (flowChildren.length < 2) return false;
 
   const dims = flowChildren.map((c) => ({
@@ -89,11 +79,11 @@ export function flexContainerStyle(
   if (shape.layoutFlexDir) {
     parts.push(decl.flexDirection(FLEX_DIR_VALUE[shape.layoutFlexDir]));
   }
-  const alignValue = shape.layoutAlignItems ? ALIGN_ITEMS_VALUE[shape.layoutAlignItems] : undefined;
+  const alignValue = shape.layoutAlignItems ? FLEX_ALIGN_VALUE[shape.layoutAlignItems] : undefined;
   if (alignValue) parts.push(decl.alignItems(alignValue));
 
   const justifyValue = shape.layoutJustifyContent
-    ? JUSTIFY_CONTENT_VALUE[shape.layoutJustifyContent]
+    ? FLEX_ALIGN_VALUE[shape.layoutJustifyContent]
     : undefined;
   if (justifyValue) parts.push(decl.justifyContent(justifyValue));
 

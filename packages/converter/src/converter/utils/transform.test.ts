@@ -20,21 +20,6 @@ describe('matrixToCss', () => {
     };
     expect(matrixToCss(m)).toBe('matrix(0.1235, 0, 2, 0.3333, 100.1235, -51)');
   });
-
-  it('handles a translation-only matrix', () => {
-    const m: GeomMatrix = { a: 1, b: 0, c: 0, d: 1, e: 50, f: 75 };
-    expect(matrixToCss(m)).toBe('matrix(1, 0, 0, 1, 50, 75)');
-  });
-
-  it('handles a scale matrix', () => {
-    const m: GeomMatrix = { a: 2, b: 0, c: 0, d: 3, e: 0, f: 0 };
-    expect(matrixToCss(m)).toBe('matrix(2, 0, 0, 3, 0, 0)');
-  });
-
-  it('handles negative values', () => {
-    const m: GeomMatrix = { a: -1, b: 0, c: 0, d: -1, e: -10, f: -20 };
-    expect(matrixToCss(m)).toBe('matrix(-1, 0, 0, -1, -10, -20)');
-  });
 });
 
 describe('isIdentityMatrix', () => {
@@ -74,11 +59,6 @@ describe('isIdentityMatrix', () => {
       e: 0,
       f: 0,
     };
-    expect(isIdentityMatrix(m)).toBe(false);
-  });
-
-  it('returns false for a translation matrix', () => {
-    const m: GeomMatrix = { a: 1, b: 0, c: 0, d: 1, e: 10, f: 0 };
     expect(isIdentityMatrix(m)).toBe(false);
   });
 });

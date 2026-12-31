@@ -12,7 +12,6 @@ packages/converter/src/
   converter/
     index.ts                # convertPage(), convertShape(), convertPageShapes()
     decl.ts                 # `decl.<prop>(value)` — single source of truth for every CSS declaration the converter emits
-    render.ts               # renderShape() — adds data-penpot-* attrs
     page.ts                 # renderPage()
     types.ts                # ConverterContext, ConvertResult, FontInfo
     tokens.ts               # extractTokens(), tokensToCss(), tokenToCssVarName()
@@ -20,7 +19,7 @@ packages/converter/src/
 
     shape-code.ts           # shapeToCode()/pageToCode(): code export (CSS classes / Tailwind) for the MCP get_html + viewer
     code-export.ts          # applyExportPasses()/dedupeIcons(): design-system passes of the code export (see "Code export")
-    shapes/                 # dispatch.ts + frame/rect/circle/group/text/image/path/bool/svg-raw; vector-svg.ts (compact icons)
+    shapes/                 # dispatch.ts (renderShape(), data-name / data-penpot-* attrs) + frame/rect/circle/group/text/image/path/bool/svg-raw; vector-svg.ts (compact icons)
     visual/                 # base/fills/strokes/shadows/radius/blur/blend/position
     layout/                 # flex/grid/layout-item
 
@@ -47,7 +46,7 @@ packages/converter/src/
 
 All styling is emitted as inline `style=` attributes.
 
-- `decl.<prop>(value)` (in `decl.ts`) returns a single `prop: value;` string. **Every** CSS declaration the converter emits goes through this registry — visual / layout / shape modules build their composite output by calling it instead of writing template literals. Adding a new property means extending `decl` and using it from the relevant module; consumers (MCP, html-to-penpot's tailwind mapper, future codegen) introspect `decl` / `SUPPORTED_PROPS` to know what CSS the converter ever produces.
+- `decl.<prop>(value)` (in `decl.ts`) returns a single `prop: value;` string. **Every** CSS declaration the converter emits goes through this registry — visual / layout / shape modules build their composite output by calling it instead of writing template literals. Adding a new property means extending `decl` and using it from the relevant module.
 - `mergeStyles(...parts)` joins CSS declaration strings. It splits each part by `;`, merges multiple `box-shadow` values into one comma-separated declaration, and merges multiple `transform` values with spaces.
 - `px(value)` formats a number as `"120px"`.
 
@@ -60,9 +59,7 @@ All styling is emitted as inline `style=` attributes.
 | `_parentIsLayoutAutoW/H`  | Child emits explicit `width/height: Npx` instead of 100% (auto sizing, absolute items)                                                                                                                                    |
 | `_forceRelative`          | Emit `position: relative` (grid children, export root)                                                                                                                                                                    |
 | `_isCanvasTopLevel`       | Direct child of root frame; use `translate()` for position                                                                                                                                                                |
-| `_isChildOfRoot`          | Enables `position: fixed` for `fixedScroll` shapes                                                                                                                                                                        |
 | `_offsetX/_offsetY`       | Parent's page-absolute position for computing relative top/left                                                                                                                                                           |
-| `_pageBackground`         | Background color for root frame                                                                                                                                                                                           |
 | `_fontCollector`          | Map populated by text renderers                                                                                                                                                                                           |
 | `tokens`                  | `Map<tokenName, cssColor>` for design token → CSS var substitution                                                                                                                                                        |
 | `format`                  | When `false`, skip `oxfmt` formatting (required in the browser)                                                                                                                                                           |
@@ -136,8 +133,7 @@ Always `border-radius: 50%;` regardless of whether width equals height.
 
 1. Add an entry in `decl.ts` with a typed value parameter. Use `Length` / `Box4` for length-shaped domains; raw `string` for values whose shape is too open to enumerate (gradients, transforms, font-family).
 2. Use `decl.<newProp>(...)` from the relevant visual / layout / shape module instead of writing a template literal.
-3. Cover the new entry in `decl.test.ts`.
-4. `SUPPORTED_PROPS` updates automatically.
+3. Cover the entry in `decl.test.ts` when it formats its value (px, rounding, `Box4`); one that prints it as given is covered by its module's tests.
 
 ## Code export (`shape-code.ts`, `ctx.compact`)
 

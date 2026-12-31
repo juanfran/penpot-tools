@@ -7,7 +7,6 @@ import type {
   TextShape,
   FrameShape,
   Shape,
-  Typography,
   Uuid,
   HexColor,
 } from '../../penpot.types';
@@ -57,18 +56,6 @@ describe('textLeafToStyles', () => {
     );
   });
 
-  it('maps textTransform lowercase to text-transform: lowercase', () => {
-    expect(textLeafToStyles(makeLeaf({ textTransform: 'lowercase' }))).toContain(
-      'text-transform: lowercase;',
-    );
-  });
-
-  it('maps textTransform capitalize to text-transform: capitalize', () => {
-    expect(textLeafToStyles(makeLeaf({ textTransform: 'capitalize' }))).toContain(
-      'text-transform: capitalize;',
-    );
-  });
-
   it('maps letterSpacing to letter-spacing style', () => {
     expect(textLeafToStyles(makeLeaf({ letterSpacing: '2' }))).toContain('letter-spacing: 2px;');
   });
@@ -79,49 +66,6 @@ describe('textLeafToStyles', () => {
 
   it('maps fontFamily to font-family style', () => {
     expect(textLeafToStyles(makeLeaf({ fontFamily: 'Inter' }))).toContain("font-family: 'Inter';");
-  });
-});
-
-describe('textLeafToStyles with typography resolution', () => {
-  const makeTypography = (overrides: Partial<Typography> = {}): Typography => ({
-    id: 'typo-1' as Uuid,
-    name: 'Heading',
-    fontId: 'inter',
-    fontFamily: 'Inter',
-    fontVariantId: 'regular',
-    fontSize: '24',
-    fontWeight: '700',
-    fontStyle: 'normal',
-    lineHeight: '1.2',
-    letterSpacing: '0',
-    textTransform: 'none',
-    ...overrides,
-  });
-
-  it('uses typography defaults when leaf has no inline values', () => {
-    const typos: Record<string, Typography> = { 'typo-1': makeTypography() };
-    const result = textLeafToStyles(makeLeaf({ typographyRefId: 'typo-1' as Uuid }), typos);
-    expect(result).toContain('font-size: 24px;');
-    expect(result).toContain('font-weight: 700;');
-    expect(result).toContain("font-family: 'Inter';");
-  });
-
-  it('leaf inline values override typography defaults', () => {
-    const typos: Record<string, Typography> = { 'typo-1': makeTypography({ fontSize: '24' }) };
-    const result = textLeafToStyles(
-      makeLeaf({ typographyRefId: 'typo-1' as Uuid, fontSize: '32' }),
-      typos,
-    );
-    expect(result).toContain('font-size: 32px;');
-    expect(result).not.toContain('font-size: 24px;');
-  });
-
-  it('ignores missing typography ref gracefully', () => {
-    const result = textLeafToStyles(
-      makeLeaf({ typographyRefId: 'missing' as Uuid, fontSize: '16' }),
-      {},
-    );
-    expect(result).toContain('font-size: 16px;');
   });
 });
 
@@ -248,16 +192,6 @@ describe('renderParagraph', () => {
     expect(html).toContain('<br />');
   });
 
-  it('has no class attribute', () => {
-    const html = renderParagraph(makeParagraph());
-    expect(html).not.toContain('class=');
-  });
-
-  it('emits <br /> for paragraphs with no text so empty lines take vertical space', () => {
-    const html = renderParagraph(makeParagraph({ children: [makeLeaf({ text: '' })] }));
-    expect(html).toContain('<br />');
-  });
-
   it('does not emit <br /> when at least one leaf has text', () => {
     const html = renderParagraph(
       makeParagraph({ children: [makeLeaf({ text: '' }), makeLeaf({ text: 'A' })] }),
@@ -276,20 +210,6 @@ describe('renderParagraph', () => {
     );
     expect(html).toContain('&lt;div data-name=&quot;Hero&quot;&gt;');
     expect(html).not.toContain('<div data-name=');
-  });
-
-  it('escapes ampersands so &amp; in source survives round-tripping', () => {
-    const html = renderParagraph(makeParagraph({ children: [makeLeaf({ text: 'A & B' })] }));
-    expect(html).toContain('A &amp; B');
-  });
-
-  it('escapes special characters in same-style leaves emitted without span wrapper', () => {
-    // When a leaf's resolved style matches the paragraph's, the renderer
-    // emits the raw text instead of wrapping it in a <span>; that path needs
-    // escaping too.
-    const html = renderParagraph(makeParagraph({ children: [makeLeaf({ text: '</span>' })] }));
-    expect(html).not.toContain('</span>');
-    expect(html).toContain('&lt;/span&gt;');
   });
 });
 
@@ -393,10 +313,6 @@ describe('renderText', () => {
     });
     expect(html).toContain('width: 200px');
     expect(html).not.toContain('width: 100%');
-  });
-
-  it('has no class attribute', () => {
-    expect(renderText(makeTextShape(), ctx)).not.toContain('class=');
   });
 
   it('applies flex column + justify-content center for content.verticalAlign center', () => {

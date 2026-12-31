@@ -593,6 +593,9 @@ export interface ShapeCommon {
   // Applied design tokens
   appliedTokens?: DimensionsTokenAttrs;
 
+  /** Presentation attributes of an imported SVG. */
+  svgAttrs?: { fillRule?: string; clipRule?: string };
+
   // Plugin data
   pluginData?: PluginsData;
 

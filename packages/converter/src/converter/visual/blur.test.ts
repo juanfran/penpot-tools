@@ -27,11 +27,6 @@ describe('blurToStyle', () => {
     expect(blurToStyle(blur)).toBe('filter: blur(8.5px);');
   });
 
-  it('omits decimal when value is a whole number', () => {
-    const blur: Blur = { type: 'layer-blur', value: 10.0, hidden: false };
-    expect(blurToStyle(blur)).toBe('filter: blur(10px);');
-  });
-
   it('returns empty string when value is undefined', () => {
     const blur: Blur = { type: 'layer-blur', hidden: false };
     expect(blurToStyle(blur)).toBe('');

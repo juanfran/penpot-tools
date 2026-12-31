@@ -2,12 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  _resetSemanticsCacheForTesting,
-  readSemanticsFromDisk,
-  type SemanticRule,
-  writeSemanticsToDisk,
-} from './semantics-store';
+import { readSemanticsFromDisk, type SemanticRule, writeSemanticsToDisk } from './semantics-store';
 
 const FILE_A = '11111111-1111-1111-1111-111111111111';
 const FILE_B = '22222222-2222-2222-2222-222222222222';
@@ -27,7 +22,6 @@ let dir: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'penpot-semantics-test-'));
   process.env['PENPOT_SEMANTICS_DIR'] = dir;
-  _resetSemanticsCacheForTesting();
 });
 
 afterEach(async () => {
@@ -45,28 +39,15 @@ describe('semantics-store', () => {
     await writeSemanticsToDisk(FILE_A, rules);
 
     const raw = await readFile(join(dir, `${FILE_A}.json`), 'utf8');
-    const parsed = JSON.parse(raw);
-    expect(parsed.rules).toEqual(rules);
-    expect(typeof parsed.updatedAt).toBe('string');
+    expect(JSON.parse(raw).rules).toEqual(rules);
   });
 
-  it('round-trips rules across cache resets (writes survive a fresh read)', async () => {
+  it('round-trips rules', async () => {
     const rules = [
       rule({ type: 'name-contains', value: 'button', tag: 'button' }),
       rule({ type: 'name-equals', value: 'link', tag: 'a' }),
     ];
     await writeSemanticsToDisk(FILE_A, rules);
-
-    _resetSemanticsCacheForTesting();
-    expect(await readSemanticsFromDisk(FILE_A)).toEqual(rules);
-  });
-
-  it('serves the cached value on the second read without touching disk', async () => {
-    const rules = [rule({ type: 'shape-id', value: 'x', tag: 'section' })];
-    await writeSemanticsToDisk(FILE_A, rules);
-
-    // Delete the file behind the cache; the next read should still hit memory.
-    await rm(join(dir, `${FILE_A}.json`));
     expect(await readSemanticsFromDisk(FILE_A)).toEqual(rules);
   });
 
@@ -77,9 +58,9 @@ describe('semantics-store', () => {
       JSON.stringify({
         rules: [
           validRule,
-          { type: 'unknown-type', value: 'x', tag: 'div', enabled: true }, // bad type
-          { type: 'shape-id', value: 'y', tag: 'not-a-tag', enabled: true }, // bad tag
-          { type: 'shape-id', tag: 'button', enabled: true }, // missing value
+          { id: 'x', type: 'unknown-type', value: 'x', tag: 'div', enabled: true }, // bad type
+          { id: 'x', type: 'shape-id', value: 'y', tag: 'not-a-tag', enabled: true }, // bad tag
+          { id: 'x', type: 'shape-id', tag: 'button', enabled: true }, // missing value
         ],
       }),
     );

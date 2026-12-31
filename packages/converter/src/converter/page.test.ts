@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { renderPage } from './page';
-import type { Page, FrameShape, Uuid, HexColor } from '../penpot.types';
+import type { Page, FrameShape, Uuid } from '../penpot.types';
 import type { ConverterContext } from './types';
 
 const ctx: ConverterContext = {
@@ -65,26 +65,14 @@ const makePageWithChild = (overrides: Partial<Page> = {}): Page => {
 };
 
 describe('renderPage', () => {
-  it('does not render the root frame element itself', () => {
-    const html = renderPage(makePage(), ctx);
-    expect(html).not.toContain('data-id="root"');
-  });
-
   it('renders children of the root frame', () => {
     const html = renderPage(makePageWithChild(), ctx);
     expect(html).toContain('data-id="child"');
+    expect(html).not.toContain('data-id="root"');
   });
 
   it('returns empty string when root frame has no children', () => {
     const html = renderPage(makePage(), ctx);
     expect(html).toBe('');
-  });
-
-  it('applies page background color from options to children', () => {
-    const page = makePageWithChild({
-      options: { background: '#f0f0f0' as HexColor },
-    });
-    const html = renderPage(page, ctx);
-    expect(html).toContain('data-id="child"');
   });
 });

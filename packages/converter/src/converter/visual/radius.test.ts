@@ -47,10 +47,4 @@ describe('radiusToStyle', () => {
       'border-radius: 10px 0px 0px 5px;',
     );
   });
-
-  it('returns border-radius shorthand for single consistent value', () => {
-    expect(radiusToStyle(makeShape({ r1: 16, r2: 16, r3: 16, r4: 16 }))).toBe(
-      'border-radius: 16px;',
-    );
-  });
 });

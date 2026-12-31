@@ -17,7 +17,7 @@
  *     didn't dedupe — see `utils/style.ts`).
  *   - Tailwind preflight cascading `line-height: 1.5` into every text leaf
  *     (see `text-content.ts:lineHeightOf`).
- *   - `data-name` lost on read-back (see `converter/render.ts`).
+ *   - `data-name` lost on read-back (see `converter/shapes/dispatch.ts`).
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Shape, Uuid } from '@penpot-tools/converter/types';

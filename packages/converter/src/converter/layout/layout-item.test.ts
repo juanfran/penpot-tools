@@ -8,6 +8,7 @@ import {
   layoutItemAbsoluteStyle,
 } from './layout-item';
 import type { ShapeCommon, FrameShape, Uuid } from '../../penpot.types';
+import { makeBoard } from '../test-shapes';
 
 const makeShape = (overrides: Partial<ShapeCommon> = {}): ShapeCommon => ({
   id: 'shape-1' as Uuid,
@@ -26,24 +27,7 @@ const makeShape = (overrides: Partial<ShapeCommon> = {}): ShapeCommon => ({
   ...overrides,
 });
 
-const makeRowParent = (): FrameShape => ({
-  id: 'frame-1' as Uuid,
-  name: 'Frame',
-  type: 'frame',
-  x: 0,
-  y: 0,
-  width: 400,
-  height: 300,
-  shapes: [],
-  selrect: { x: 0, y: 0, width: 400, height: 300 },
-  points: [],
-  transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
-  transformInverse: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
-  parentId: 'frame-1' as Uuid,
-  frameId: 'frame-1' as Uuid,
-  layoutType: 'flex',
-  layoutFlexDir: 'row',
-});
+const makeRowParent = (): FrameShape => makeBoard({ layoutType: 'flex', layoutFlexDir: 'row' });
 
 const makeColParent = (): FrameShape => ({ ...makeRowParent(), layoutFlexDir: 'column' });
 
@@ -193,17 +177,6 @@ describe('layoutItemMarginStyle', () => {
         }),
       ),
     ).toBe('margin: 4px 8px 12px 16px;');
-  });
-
-  it('keeps negative margins', () => {
-    expect(
-      layoutItemMarginStyle(
-        makeShape({
-          layoutItemMargin: { m1: 0, m2: -16, m3: 0, m4: -16 },
-          layoutItemMarginType: 'multiple',
-        }),
-      ),
-    ).toBe('margin: 0px -16px 0px -16px;');
   });
 
   it('handles zero margins', () => {

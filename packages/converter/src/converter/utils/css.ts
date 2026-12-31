@@ -25,19 +25,18 @@ export function num(value: number, decimals = 4): string {
 }
 
 /**
- * Every decimal in `text` with more than `decimals` fraction digits,
- * rounded ({@link num}): `rgba(0, 0, 0, 0.20000000298023224)` →
+ * Every decimal in `text` with more than 4 fraction digits, rounded
+ * ({@link num}): `rgba(0, 0, 0, 0.20000000298023224)` →
  * `rgba(0, 0, 0, 0.2)`. For values only (CSS, token values), never for
  * free text a designer typed.
  */
-export function trimFloatNoise(text: string, decimals = 4): string {
-  const re = new RegExp(`-?\\d*\\.\\d{${decimals + 1},}(?:e-?\\d+)?`, 'gi');
-  return text.replace(re, (m) => num(Number(m), decimals));
+export function trimFloatNoise(text: string): string {
+  return text.replace(/-?\d*\.\d{5,}(?:e-?\d+)?/gi, (m) => num(Number(m)));
 }
 
 /** {@link num} for a value that may arrive as a numeric string; anything else is kept. */
-export function numText(value: number | string, decimals = 4): string {
-  if (typeof value === 'number') return num(value, decimals);
+export function numText(value: number | string): string {
+  if (typeof value === 'number') return num(value);
   const n = Number(value);
-  return value.trim() === '' || !Number.isFinite(n) ? value : num(n, decimals);
+  return value.trim() === '' || !Number.isFinite(n) ? value : num(n);
 }
