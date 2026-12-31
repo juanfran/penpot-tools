@@ -31,7 +31,6 @@ import {
   planCombineAsVariants,
   planCreateComponent,
   planCreateVariantSet,
-  planCreateVariantSetFromShapes,
   loadLinkedLibraries,
   planDeleteComponent,
   planDetach,
@@ -54,6 +53,7 @@ import { PenpotOracle } from './oracle.ts';
 import { componentKnownDiffs } from './known.ts';
 import { compareComponents, compareTrees, IdMap } from './twins.ts';
 import { sweepStale, trackFiles } from './cleanup.ts';
+import { planVariantSet } from '../../testing/variant-set.ts';
 
 const CONF = conformanceEnv();
 const enabled = CONF.enabled;
@@ -838,7 +838,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     const c = rect({ id: id(), name: 'C', x: 300, y: 2000, width: 100, height: 40 });
     await seed(F, page, [a, b, c]);
     const plan = (await ours(F, (f) =>
-      planCreateVariantSetFromShapes(f, {
+      planVariantSet(f, {
         pageId: page,
         name: 'Controls / Chip',
         properties: ['Type', 'State'],

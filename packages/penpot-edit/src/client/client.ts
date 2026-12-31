@@ -58,7 +58,7 @@ import {
   parsePenpotFlags,
   resolveEditorRenderer,
   flagOn,
-  type ResolvedRenderer,
+  type EditorRenderer,
 } from './editor-renderer.ts';
 
 export const CLIENT_VERSION = '0.1.0';
@@ -275,7 +275,7 @@ export class PenpotClient implements PenpotWriteClient {
   /** Team id ('' = none, or the team does not decide) → the editor renderer, with when it was resolved. */
   private readonly rendererCache = new Map<
     string,
-    { at: number; ttl: number; p: Promise<ResolvedRenderer> }
+    { at: number; ttl: number; p: Promise<EditorRenderer> }
   >();
   /** `get-profile` sent beside the first `/js/config.js`, for the read that follows it. */
   private profileAhead: Promise<EditorProfile | undefined> | undefined;
@@ -619,7 +619,7 @@ export class PenpotClient implements PenpotWriteClient {
    * default for what it lacks and is cached for {@link RENDERER_RETRY_MS}
    * only, so it is retried soon without one per write.
    */
-  async editorRenderer(teamId?: Uuid): Promise<ResolvedRenderer> {
+  async editorRenderer(teamId?: Uuid): Promise<EditorRenderer> {
     // with the default flags the profile decides: ask for both at once
     if (!this.flagsProbe) this.profileAhead = this.editorProfile();
     const flags = await this.instanceFlags();

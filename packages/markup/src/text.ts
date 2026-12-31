@@ -377,15 +377,11 @@ function paragraphAlign(decls: DeclMap): TextParagraphModel['align'] | undefined
 /** Content of a new text from its paragraphs. */
 export function buildNewTextContent(
   paras: TextParaM[],
-  opts: {
-    verticalAlign?: 'top' | 'center' | 'bottom';
-    growType: 'auto-width' | 'auto-height' | 'fixed';
-  },
+  opts: { verticalAlign?: 'top' | 'center' | 'bottom' },
   ctx: TextMapContext,
 ): { content: Rec; fillToken?: string } {
   let fillToken: string | undefined;
   const model: TextModel = {
-    growType: opts.growType,
     ...(opts.verticalAlign ? { verticalAlign: opts.verticalAlign } : {}),
     paragraphs: paras.map((p) => {
       const leaves = collapseParagraph(p.leaves).filter(
@@ -491,7 +487,7 @@ export function editTextContent(
   const root = structuredClone(content) as Node;
   const slots = paragraphsOf(root);
   if (slots.length === 0) {
-    const built = buildNewTextContent(newPars, { growType: 'fixed' }, ctx);
+    const built = buildNewTextContent(newPars, {}, ctx);
     return { content: built.content, fillToken: built.fillToken ?? null };
   }
   let fillToken: string | null | undefined;

@@ -304,7 +304,7 @@ export interface PenpotWriteClient {
    * the team (`client/editor-renderer.ts`). Optional: without it writes lay
    * out with the WASM rules.
    */
-  editorRenderer?(teamId?: Uuid): Promise<{ renderer: 'wasm' | 'svg'; reason: string }>;
+  editorRenderer?(teamId?: Uuid): Promise<'wasm' | 'svg'>;
 }
 
 export type { Change, FileData, Page, Shape, Uuid };

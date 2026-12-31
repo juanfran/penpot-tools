@@ -26,7 +26,6 @@ import { checkUntokenized } from './untokenized.ts';
 import { checkIntegrity, INTEGRITY_NOT_CHECKED } from './integrity.ts';
 import {
   LINT_CHECKS,
-  LINT_CHECK_ALIASES,
   LINT_DEFAULT_CHECKS,
   type LintCheck,
   type LintIssue,
@@ -37,7 +36,6 @@ import {
 export {
   LINT_DEFAULT_CHECKS,
   LINT_CHECKS,
-  LINT_CHECK_ALIASES,
   type LintCheck,
   type LintIssue,
   type LintOptions,
@@ -52,9 +50,7 @@ function run(
   measured: Map<string, MeasuredSize>,
 ): LintResult {
   const ctx = new LintContext(file, opts.pageId, opts.rootIds);
-  const checks = new Set<LintCheck>(
-    opts.checks?.length ? opts.checks.map((c) => LINT_CHECK_ALIASES[c] ?? c) : LINT_DEFAULT_CHECKS,
-  );
+  const checks = new Set<LintCheck>(opts.checks?.length ? opts.checks : LINT_DEFAULT_CHECKS);
   for (const c of checks)
     if (!LINT_CHECKS.includes(c))
       throw new Error(`lint: unknown check "${c}" (checks: ${LINT_CHECKS.join(', ')})`);

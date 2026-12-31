@@ -602,10 +602,7 @@ describe('executeWrite runs the layout pass', () => {
       seed(f, f.pageId, [board, b, a]);
       const client = new FakePenpotClient([f]);
       if (renderer)
-        (client as unknown as Record<string, unknown>)['editorRenderer'] = async () => ({
-          renderer,
-          reason: 'test',
-        });
+        (client as unknown as Record<string, unknown>)['editorRenderer'] = async () => renderer;
       const saved = process.env['PENPOT_EDITOR_RENDERER'];
       if (env) process.env['PENPOT_EDITOR_RENDERER'] = env;
       try {

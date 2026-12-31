@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { takeCallNotices, withCallNotices } from './call-notices.ts';
 import { fontCatalog, markupTextOptions, type EngineContext } from './runtime.ts';
 
-const ctx = (editorRenderer?: () => Promise<{ renderer: 'wasm' | 'svg'; reason: string }>) =>
+const ctx = (editorRenderer?: () => Promise<'wasm' | 'svg'>) =>
   ({
     baseUrl: 'http://penpot.test',
     token: 't',
@@ -18,7 +18,7 @@ describe('markupTextOptions', () => {
     const teams: unknown[] = [];
     const svg = ctx(async (...a: unknown[]) => {
       teams.push(a[0]);
-      return { renderer: 'svg', reason: 'profile' };
+      return 'svg';
     });
     expect(await markupTextOptions(svg, 'team-1')).toEqual({
       baseUrl: 'http://penpot.test',

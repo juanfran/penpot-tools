@@ -50,7 +50,6 @@ export {
   planRemoveVariantProperty,
   planRenameVariantSet,
   planSwitchVariant,
-  planCreateVariantSetFromShapes,
   planDefineVariantSet,
   variantComponents,
   propertiesToName,
@@ -68,7 +67,6 @@ export {
   type CombineOptions,
   type CombineResult,
   type SwitchVariantOptions,
-  type VariantSetFromShapesOptions,
   type DefineVariantSetOptions,
   type VariantProperty,
 } from './variants.ts';

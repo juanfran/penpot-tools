@@ -19,8 +19,8 @@ import type { VariantProperty } from '@penpot-tools/penpot-model';
 import { makeSelrect, rectToPoints } from '@penpot-tools/penpot-geom';
 import { deepEqual } from '../apply/util.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
-import { composePlans, PlanBuilder } from './builder.ts';
-import { modComponent, planCreateComponent, renameVariantSetInto, wrapperBoard } from './create.ts';
+import { PlanBuilder } from './builder.ts';
+import { modComponent, renameVariantSetInto, wrapperBoard } from './create.ts';
 import { boundsOf, movedShape } from './geometry.ts';
 import { swapInto } from './swap.ts';
 import { withCopyTokens } from '../tokens/resync.ts';
@@ -431,7 +431,6 @@ export interface CombineOptions {
   pageId: Uuid;
   /** Main instance roots of plain (non-variant) components; their order is the variants' order. */
   mainIds: Uuid[];
-  variantId?: Uuid;
   /**
    * Name for the set (`path / name`). Without it Penpot's rule applies: the
    * common path prefix of the mains' names, or `Component` when they share
@@ -499,7 +498,7 @@ export function planCombineAsVariants(
   );
   if (prefix.length) cpath = [joinPath(prefix), ...cpath.slice(prefix.length)];
   const name = cpath[0]!;
-  const variantId = opts.variantId ?? (randomUUID() as Uuid);
+  const variantId = randomUUID() as Uuid;
 
   const container = containerBoard(
     variantId,
@@ -1080,69 +1079,6 @@ export function planSwitchVariant(
 }
 
 export { isVariantContainer };
-
-// ---------------------------------------------------------------------------
-// A set from scratch
-// ---------------------------------------------------------------------------
-
-export interface VariantSetFromShapesOptions {
-  pageId: Uuid;
-  /** Set name, `path / name` style (e.g. `Controls / Button`). */
-  name: string;
-  /**
-   * One entry per variant: the shapes that make it (one board, or several
-   * shapes to wrap) and its property values in order (`['Primary', 'Default']`).
-   */
-  variants: Array<{ shapeIds: Uuid[]; values: string[] }>;
-  /** Property names, in order. Default `Property 1…n`. */
-  properties?: string[];
-}
-
-/**
- * Build a variant set from plain shapes in one atomic plan: a component per
- * variant, combined into a set named `name`, then the properties and values
- * set as given.
- */
-export function planCreateVariantSetFromShapes(
-  file: ReplicaFile,
-  opts: VariantSetFromShapesOptions,
-): WritePlan & { variantId: Uuid } {
-  if (opts.variants.length < 2)
-    throw new ComponentError('a variant set needs at least two variants');
-  const n = Math.max(1, ...opts.variants.map((v) => v.values.length));
-  const base = normalizePathName(opts.name);
-  if (!base) throw new ComponentError(`invalid set name "${opts.name}"`);
-  const combos = new Set(opts.variants.map((v) => JSON.stringify(v.values.map(sanitizeValue))));
-  if (combos.size !== opts.variants.length)
-    throw new ComponentError('two variants have the same property values');
-  const mains: Uuid[] = [];
-  const comps: Uuid[] = [];
-  const variantId = randomUUID() as Uuid;
-  const steps: Array<(f: ReplicaFile) => WritePlan> = opts.variants.map(
-    (v, i) => (f: ReplicaFile) => {
-      // Unique placeholder names make combine take `base` as the set name.
-      const p = planCreateComponent(f, {
-        pageId: opts.pageId,
-        shapeIds: v.shapeIds,
-        name: `${base} / ${i + 1}`,
-      });
-      mains.push(p.mainId);
-      comps.push(p.componentId);
-      return p;
-    },
-  );
-  steps.push((f) => planCombineAsVariants(f, { pageId: opts.pageId, mainIds: mains, variantId }));
-  for (let k = 1; k < n; k++) steps.push((f) => planAddVariantProperty(f, variantId));
-  opts.variants.forEach((v, i) => {
-    for (let pos = 0; pos < n; pos++) {
-      steps.push((f) => planSetVariantPropertyValue(f, comps[i]!, pos, v.values[pos] ?? ''));
-    }
-  });
-  (opts.properties ?? []).slice(0, n).forEach((name, pos) => {
-    steps.push((f) => planRenameVariantProperty(f, variantId, pos, name));
-  });
-  return { ...composePlans(file, steps), variantId };
-}
 
 // ---------------------------------------------------------------------------
 // A board as the set (markup `data-variants`)

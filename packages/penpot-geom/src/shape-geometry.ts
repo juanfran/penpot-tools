@@ -39,14 +39,7 @@ import type { Matrix, Point, Points, Rect, Selrect } from './types.ts';
  *   (`adjust-shape-flips`), which keeps transform = R(rotation)·diag(fx, fy).
  */
 
-export interface Box {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface GeometryInput extends Box {
+export interface GeometryInput extends Rect {
   /** Degrees, clockwise on screen (Penpot's convention). */
   rotation?: number;
   flipX?: boolean;
@@ -167,7 +160,7 @@ function invertOrIdentity(m: Matrix): Matrix {
   return cleanMatrix(invert(m) ?? identity(), 1e-15);
 }
 
-export interface DecomposedGeometry extends Box {
+export interface DecomposedGeometry extends Rect {
   rotation: number;
   flipX: boolean;
   flipY: boolean;
@@ -284,7 +277,7 @@ export function geometryFromPoints(
 }
 
 /** Place a local box through an affine matrix (e.g. an SVG element with `transform`). */
-export function geometryFromMatrix(box: Box, m: Matrix): ShapeGeometry {
+export function geometryFromMatrix(box: Rect, m: Matrix): ShapeGeometry {
   return geometryFromPoints(applyToPoints(m, rectToPoints(box)));
 }
 

@@ -35,12 +35,6 @@ export interface RendererFacts {
   teamFeatures?: readonly string[] | undefined;
 }
 
-export interface ResolvedRenderer {
-  renderer: EditorRenderer;
-  /** One line: why. */
-  reason: string;
-}
-
 /** Flags Penpot enables by default that decide the renderer (`flags.cljc` `default`). */
 const DEFAULT_ON = new Set(['render-switch', 'feature-render-wasm']);
 
@@ -54,20 +48,11 @@ export function flagOn(flags: string | undefined, flag: string): boolean {
   return on;
 }
 
-export function resolveEditorRenderer(f: RendererFacts): ResolvedRenderer {
-  if (flagOn(f.flags, 'render-switch')) {
-    return f.profileRenderer === 'wasm'
-      ? { renderer: 'wasm', reason: 'the profile chose the WebGL (wasm) renderer' }
-      : {
-          renderer: 'svg',
-          reason: `the profile's renderer setting is ${typeof f.profileRenderer === 'string' ? f.profileRenderer : 'unset (svg)'}`,
-        };
-  }
-  if (flagOn(f.flags, 'feature-render-wasm'))
-    return { renderer: 'wasm', reason: 'the instance enables render-wasm/v1 for everyone' };
-  if (f.teamFeatures?.includes('render-wasm/v1'))
-    return { renderer: 'wasm', reason: 'the team has render-wasm/v1' };
-  return { renderer: 'svg', reason: 'render-wasm/v1 is off for the team' };
+export function resolveEditorRenderer(f: RendererFacts): EditorRenderer {
+  const wasm = flagOn(f.flags, 'render-switch')
+    ? f.profileRenderer === 'wasm'
+    : flagOn(f.flags, 'feature-render-wasm') || f.teamFeatures?.includes('render-wasm/v1');
+  return wasm ? 'wasm' : 'svg';
 }
 
 /** `var penpotFlags = "…";` of a Penpot `config.js`. */

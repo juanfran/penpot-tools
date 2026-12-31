@@ -54,7 +54,6 @@ export interface TextParagraphModel {
 export interface TextModel {
   paragraphs: TextParagraphModel[];
   verticalAlign?: VerticalAlign;
-  growType?: GrowType;
   /** Defaults for every paragraph and leaf. */
   style?: TextStyle;
 }

@@ -1,6 +1,8 @@
 import {
   buildTextContent,
   normalizeParagraphs,
+  parseFontStyle,
+  parseFontWeight,
   resolveFont,
   splitFamilyList,
   type FontCatalog,
@@ -58,12 +60,6 @@ function familyOf(cssFamily: string): string {
       .replace(/^["']|["']$/g, '') ?? '';
   if (!first || first === PREFLIGHT_FAMILY_HEAD) return DEFAULT_FAMILY;
   return cssFamily;
-}
-
-function weightOf(w: string): number {
-  const n = Number(w);
-  if (Number.isFinite(n)) return n;
-  return w === 'bold' ? 700 : 400;
 }
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -155,9 +151,8 @@ function leafStyle(
   const ls = run.letterSpacing === 'normal' ? 0 : px(run.letterSpacing);
   const style: TextStyle = {
     fontFamily: familyOf(run.fontFamily),
-    fontWeight: weightOf(run.fontWeight),
-    fontStyle:
-      run.fontStyle === 'italic' || run.fontStyle.startsWith('oblique') ? 'italic' : 'normal',
+    fontWeight: parseFontWeight(run.fontWeight),
+    fontStyle: parseFontStyle(run.fontStyle),
     fontSize: px(run.fontSize) || 14,
     letterSpacing: Math.round(ls * 100) / 100,
     textDecoration: decorationOf(run.textDecoration, warn),

@@ -1,17 +1,6 @@
 import type { Uuid } from '../types.ts';
 
-export type LintCheck =
-  | 'untokenized-value'
-  | 'text-overflow'
-  | 'unintended-overlap'
-  | 'contrast'
-  | 'unnamed-layer'
-  | 'outside-parent'
-  | 'stale-token-value'
-  | 'collapsed-layer'
-  | 'integrity';
-
-export const LINT_CHECKS: readonly LintCheck[] = [
+export const LINT_CHECKS = [
   'untokenized-value',
   'text-overflow',
   'unintended-overlap',
@@ -21,17 +10,14 @@ export const LINT_CHECKS: readonly LintCheck[] = [
   'stale-token-value',
   'collapsed-layer',
   'integrity',
-];
+] as const;
+
+export type LintCheck = (typeof LINT_CHECKS)[number];
 
 /** What `lintDesign` runs without `checks`: every check but `integrity` (opt-in). */
 export const LINT_DEFAULT_CHECKS: readonly LintCheck[] = LINT_CHECKS.filter(
   (c) => c !== 'integrity',
 );
-
-/** Former check names, still accepted: `collapsed-board` became `collapsed-layer` (any layer). */
-export const LINT_CHECK_ALIASES: Readonly<Record<string, LintCheck>> = {
-  'collapsed-board': 'collapsed-layer',
-};
 
 export interface LintIssue {
   check: LintCheck;

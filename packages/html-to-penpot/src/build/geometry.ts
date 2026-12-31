@@ -6,8 +6,8 @@ import {
   isIdentity,
   multiply,
   translate,
-  type Box,
   type Matrix,
+  type Rect,
   type ShapeGeometry,
 } from '@penpot-tools/penpot-geom';
 import type { MeasuredNode, MeasuredRect } from '../types';
@@ -77,7 +77,7 @@ export function nodeMatrices(
  * penpot-geom (`geometryFromMatrix`), which yields rotation, flips and (for
  * skew/scale) the transform Penpot keeps.
  */
-export function shapeGeometry(box: Box, m: Matrix | null): ShapeGeometry {
+export function shapeGeometry(box: Rect, m: Matrix | null): ShapeGeometry {
   if (!m || isIdentity(m, 1e-9)) {
     return computeShapeGeometry({
       x: snap(box.x),

@@ -1385,7 +1385,7 @@ describe('stale-token-value', () => {
 });
 
 describe('broken geometry', () => {
-  it('collapsed-layer: a board under 1px with visible layers is an error (old name accepted)', () => {
+  it('collapsed-layer: a board under 1px with visible layers is an error', () => {
     const card = frame({ name: 'Card', x: 0, y: 0, width: 300, height: 0.01 });
     const t = text({
       name: 'Title',
@@ -1398,7 +1398,7 @@ describe('broken geometry', () => {
     });
     const empty = frame({ name: 'Spacer', x: 400, y: 0, width: 300, height: 0.01, fills: [] });
     const hairline = frame({ name: 'Hairline', x: 800, y: 0, width: 300, height: 0.5 });
-    const issues = lint([card, t, empty, hairline], 'collapsed-board' as LintCheck);
+    const issues = lint([card, t, empty, hairline], 'collapsed-layer');
     expect(issues.map((i) => [i.check, i.severity, i.name, i.message])).toEqual([
       ['collapsed-layer', 'error', 'Card', 'collapsed to 300×0.01 (height) around 1 visible layer'],
     ]);

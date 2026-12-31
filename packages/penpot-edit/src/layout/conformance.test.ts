@@ -1633,7 +1633,7 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
     store = new ReplicaStore(client);
     const teamId = await resolveTeamId(CONF);
     const want = oracleRenderer();
-    renderer = want === 'profile' ? (await client.editorRenderer(teamId as Uuid)).renderer : want;
+    renderer = want === 'profile' ? await client.editorRenderer(teamId as Uuid) : want;
     report.push(`renderer ${renderer} (oracle ${want})`);
     measure = (inputs, o) =>
       measureTexts(inputs as never, {

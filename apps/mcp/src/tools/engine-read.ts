@@ -10,7 +10,6 @@ import {
   findShapes,
   LINT_CHECKS,
   lintDesign,
-  type LintCheck,
   type LintIssue,
   type ReplicaFile,
   type Selector,
@@ -357,7 +356,7 @@ export function registerEngineReadTools(server: McpServer): void {
           .array(z.string())
           .optional()
           .describe('Subtrees (default: the selection, else the page).'),
-        checks: z.array(z.enum(LINT_CHECKS as [LintCheck, ...LintCheck[]])).optional(),
+        checks: z.array(z.enum(LINT_CHECKS)).optional(),
         includeInfo: z.boolean().optional().describe('List info issues (default: counted only).'),
         maxPerCheck: z
           .number()
@@ -402,11 +401,11 @@ export function registerEngineReadTools(server: McpServer): void {
       const res = lintDesign(file, {
         pageId: pageId as Uuid,
         ...(rootIds ? { rootIds: rootIds as Uuid[] } : {}),
-        ...(args.checks ? { checks: args.checks as LintCheck[] } : {}),
+        ...(args.checks ? { checks: args.checks } : {}),
       });
       // integrity is about the file: every other page too, unless the call narrowed it
       let allPages = false;
-      if (args.checks?.includes('integrity' as LintCheck)) {
+      if (args.checks?.includes('integrity')) {
         const narrowed = !!(rootIds || args.pageId);
         allPages = !narrowed && file.data.pages.length > 1;
         if (narrowed)
@@ -419,7 +418,7 @@ export function registerEngineReadTools(server: McpServer): void {
             if (other === pageId) continue;
             const more = lintDesign(file, {
               pageId: other as Uuid,
-              checks: ['integrity' as LintCheck],
+              checks: ['integrity'],
             });
             const label = `page "${pageName(file, other as string)}"`;
             res.issues.push(...more.issues.map((i) => ({ ...i, path: `${label}: ${i.path}` })));

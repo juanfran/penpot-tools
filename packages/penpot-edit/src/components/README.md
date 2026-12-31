@@ -33,9 +33,8 @@ planUpdateLibraryMain(consumer, library, copyHeadId) → { library, consumer, un
 planSwap(file, libraries, copyHeadId, newComponentId, { libraryFileId?, keepTouched?, recolored? }) // keepTouched: switch rules; recolored: the caller recolours the new copy (paint not carried)
 
 // variants (variants.ts)
-planCombineAsVariants(file, { pageId, mainIds, variantId?, name?, properties? }) → plan & { variantId, properties, summary }
+planCombineAsVariants(file, { pageId, mainIds, name?, properties? }) → plan & { variantId, properties, summary }
 planCreateVariantSet(file, { pageId, mainId, duplicate? })          → plan & { variantId, variants, summary }
-planCreateVariantSetFromShapes(file, { pageId, name, properties?, variants: [{ shapeIds, values }] })
 planDefineVariantSet(file, { pageId, boardId, name?, variants: [{ mainId, properties }] }) → plan & { variantId, summary, variants }  // the board as the set, in place (markup data-variants); an existing set takes new variants
 planAddVariant(file, componentId)                                   → plan & { componentId, variants, summary }
 planAddVariantProperty(file, variantId, { name?, value? })

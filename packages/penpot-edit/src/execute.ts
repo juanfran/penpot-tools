@@ -168,7 +168,7 @@ export async function writeRenderer(
   if (forced) return forced;
   if (!client.editorRenderer) return 'wasm';
   try {
-    return (await client.editorRenderer(teamId)).renderer;
+    return await client.editorRenderer(teamId);
   } catch {
     return 'wasm';
   }

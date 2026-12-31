@@ -3,7 +3,6 @@ import {
   applyChanges,
   planTokens,
   planCreateComponent,
-  planCreateVariantSetFromShapes,
   planInstantiate,
   planOverride,
   simulate,
@@ -12,7 +11,7 @@ import {
   type Uuid,
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
-import { makeFile, seed } from '@penpot-tools/penpot-edit/testing';
+import { planVariantSet, makeFile, seed } from '@penpot-tools/penpot-edit/testing';
 import { planMarkupImport } from '../import.ts';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
@@ -169,7 +168,7 @@ function kit() {
   });
   file = applyPlan(file, nested);
   ids['cardComp'] = create(ids['card']!);
-  const set = planCreateVariantSetFromShapes(file, {
+  const set = planVariantSet(file, {
     pageId,
     name: 'Chip',
     properties: ['State'],
@@ -601,7 +600,7 @@ describe('data-variant on patch: several properties at once', () => {
     const gs = variant('GS', 200, '#eeeeee', '#ff0000');
     const gl = variant('GL', 300, '#dddddd', '#000000');
     seed(file, pageId, [host, ...ps, ...pl, ...gs, ...gl]);
-    const set = planCreateVariantSetFromShapes(file, {
+    const set = planVariantSet(file, {
       pageId,
       name: 'Btn',
       properties: ['Kind', 'Size'],

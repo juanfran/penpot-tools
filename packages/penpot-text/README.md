@@ -16,7 +16,6 @@ import {
 } from '@penpot-tools/penpot-text';
 
 const { content, warnings } = buildTextContent({
-  growType: 'auto-height',
   style: { fontFamily: 'Inter', fontSize: 24, lineHeight: 1.3, color: '#1d1d1f' },
   paragraphs: [
     {
@@ -50,7 +49,7 @@ const [m] = await measureTexts([{ content, growType: 'auto-height', width: 360, 
 - `contentToText(content): string`, `normalizeParagraphs(paragraphs)`, `parseCssColor(css)`,
   `PENPOT_TEXT_DEFAULTS`.
 
-`TextModel = { paragraphs: { align?, direction?, style?, leaves: { text, style? }[] }[], verticalAlign?, growType?, style? }`.
+`TextModel = { paragraphs: { align?, direction?, style?, leaves: { text, style? }[] }[], verticalAlign?, style? }`.
 `TextStyle = { fontFamily?, fontWeight?, fontStyle?, fontSize?, lineHeight?, letterSpacing?, textDecoration?, textTransform?, color?, fills? }`.
 Styles cascade model → paragraph → leaf. A `\n` inside a leaf starts a new
 paragraph (that is what `<br>` is in Penpot).

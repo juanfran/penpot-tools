@@ -17,7 +17,6 @@ import {
   planCombineAsVariants,
   planCreateComponent,
   planCreateVariantSet,
-  planCreateVariantSetFromShapes,
   planDeleteComponent,
   planDetach,
   planInstantiate,
@@ -36,6 +35,7 @@ import {
   sanitizePropertiesSet,
   variantComponents,
 } from './index.ts';
+import { planVariantSet } from '../testing/variant-set.ts';
 
 type Rec = Record<string, any>;
 
@@ -953,7 +953,7 @@ describe('a variant set from scratch', () => {
     const b2 = frame({ name: 'B', x: 150, y: 0, width: 100, height: 40 });
     const c = rect({ name: 'C', x: 300, y: 0, width: 100, height: 40 });
     seed(file, file.pageId, [a, b2, c]);
-    const plan = planCreateVariantSetFromShapes(file, {
+    const plan = planVariantSet(file, {
       pageId: file.pageId,
       name: 'Controls / Button',
       properties: ['Type', 'State'],

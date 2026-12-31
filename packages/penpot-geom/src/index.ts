@@ -41,3 +41,4 @@ export type {
   TargetBox,
 } from './svg/to-specs.ts';
 export { parseCssColor } from './svg/color.ts';
+export { decodeEntities } from './svg/xml.ts';
