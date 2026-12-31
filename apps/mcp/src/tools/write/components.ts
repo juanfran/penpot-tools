@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import {
   ComponentError,
+  componentFullName,
   composePlans,
   describeCreatedVariant,
   didYouMean,
@@ -197,7 +198,9 @@ export function registerComponentsTool(server: McpServer): void {
           }
           lines.push(
             `op #${i} ${op.op}:` +
-              (out.componentId ? ` component ${out.componentId}` : '') +
+              (out.componentId
+                ? ` component ${fullName([cur, ...libraries], out.componentId)}${out.componentId}`
+                : '') +
               (out.variantId ? ` variant set ${out.variantId}` : '') +
               (out.ids.length ? ` shapes ${out.ids.join(', ')}` : '') +
               (out.summary ? ` · ${out.summary}` : ''),
@@ -272,6 +275,15 @@ function noopLabel(file: ReplicaFile, pageId: Uuid, op: Op, out: OpOut, outs: Op
 /** The libraries `file` uses (replicas), or none when they cannot be listed. */
 export function libsOf(ctx: EngineContext, file: ReplicaFile): Promise<ReplicaFile[]> {
   return linkedLibraries(ctx, file.id).catch(() => []);
+}
+
+/** `"Card / Small" `: the whole name of a component one of `files` has. */
+function fullName(files: readonly ReplicaFile[], id: string): string {
+  for (const f of files) {
+    const c = getComponent(f, id as Uuid);
+    if (c) return `"${componentFullName(c)}" `;
+  }
+  return '';
 }
 
 /** `op` with the `$N` inside its selector replaced by the layers of op N. */
