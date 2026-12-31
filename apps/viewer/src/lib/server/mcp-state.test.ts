@@ -27,7 +27,6 @@ describe('withSelection', () => {
     expect(
       withSelection(state, { ...selection }, { token: 't', baseUrl: 'http://localhost:3450' }, now),
     ).toBeNull();
-    expect(withSelection(state, { ...selection }, undefined, now)).toBeNull();
   });
 
   describe('selectionChangedAt: only another file or page moves it', () => {

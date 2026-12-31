@@ -7,22 +7,10 @@ const DB_VERSION = 1;
 
 let db: DatabaseSync | null = null;
 
-export interface FileAccess {
-  fileId: string;
-  teamId?: string;
-  lastAccessedAt: string;
-}
-
-export function getViewerDbPath(): string {
-  return (
-    process.env['PENPOT_TOOLS_VIEWER_DB'] ?? join(homedir(), '.config', 'penpot-tools', 'viewer.db')
-  );
-}
-
 function getDb(): DatabaseSync {
   if (db) return db;
 
-  const path = getViewerDbPath();
+  const path = join(homedir(), '.config', 'penpot-tools', 'viewer.db');
   mkdirSync(dirname(path), { recursive: true });
   db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys = ON');
@@ -54,21 +42,16 @@ function runMigrations(database: DatabaseSync): void {
   }
 }
 
-export function markFileAccessed(fileId: string, teamId?: string): FileAccess {
-  const lastAccessedAt = new Date().toISOString();
+export function markFileAccessed(fileId: string): void {
   getDb()
     .prepare(
       `
-      INSERT INTO file_accesses (file_id, team_id, last_accessed_at)
-      VALUES (?, ?, ?)
-      ON CONFLICT(file_id) DO UPDATE SET
-        team_id = excluded.team_id,
-        last_accessed_at = excluded.last_accessed_at
+      INSERT INTO file_accesses (file_id, last_accessed_at)
+      VALUES (?, ?)
+      ON CONFLICT(file_id) DO UPDATE SET last_accessed_at = excluded.last_accessed_at
       `,
     )
-    .run(fileId, teamId ?? null, lastAccessedAt);
-
-  return { fileId, teamId, lastAccessedAt };
+    .run(fileId, new Date().toISOString());
 }
 
 export function getFileAccesses(fileIds: string[]): Record<string, string> {

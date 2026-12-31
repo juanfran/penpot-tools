@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
+import type { PenpotSelection } from '@penpot-tools/local-state';
 import { act, cleanup, render } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { useWorkspaceSelection, type ViewerSelection } from './use-page-selection';
+import { useWorkspaceSelection } from './use-page-selection';
 
 /** The workspace route's hook, as the route uses it, under StrictMode (effects run twice on mount). */
 function mount(pageId: string) {
-  const sent: ViewerSelection[] = [];
-  const send = (s: ViewerSelection) => void sent.push(s);
+  const sent: PenpotSelection[] = [];
+  const send = (s: PenpotSelection) => void sent.push(s);
   let select: (id: string | undefined) => void = () => {};
   function Workspace({ pageId: p }: { pageId: string }) {
     const [selected, set] = useWorkspaceSelection({ fileId: 'f', pageId: p, teamId: 't' }, send);

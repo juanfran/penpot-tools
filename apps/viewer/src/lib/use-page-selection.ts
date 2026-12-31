@@ -1,3 +1,4 @@
+import type { PenpotSelection } from '@penpot-tools/local-state';
 import { useCallback, useEffect, useState } from 'react';
 
 /**
@@ -20,13 +21,6 @@ export function usePageSelection(
   return [chosen.place === place ? chosen.shapeId : undefined, select];
 }
 
-export interface ViewerSelection {
-  fileId: string;
-  pageId: string;
-  shapeId?: string;
-  teamId?: string;
-}
-
 /**
  * Records what the viewer shows for the MCP (`state.json`) whenever it
  * changes: exactly what the UI shows, so a page load with nothing selected
@@ -34,8 +28,8 @@ export interface ViewerSelection {
  * selection, which the server finds unchanged.
  */
 export function useRecordSelection(
-  selection: ViewerSelection,
-  send: (selection: ViewerSelection) => unknown,
+  selection: PenpotSelection,
+  send: (selection: PenpotSelection) => unknown,
 ): void {
   const { fileId, pageId, shapeId, teamId } = selection;
   useEffect(() => {
@@ -54,7 +48,7 @@ export function useRecordSelection(
  */
 export function useWorkspaceSelection(
   place: { fileId: string; pageId: string; teamId?: string },
-  send: (selection: ViewerSelection) => unknown,
+  send: (selection: PenpotSelection) => unknown,
 ): [string | undefined, (shapeId: string | undefined) => void] {
   const [shapeId, select] = usePageSelection(place.fileId, place.pageId);
   useRecordSelection({ ...place, ...(shapeId ? { shapeId } : {}) }, send);
