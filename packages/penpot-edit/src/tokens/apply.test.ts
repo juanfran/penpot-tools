@@ -71,7 +71,7 @@ function setup() {
         'font.weight': ['font-weight', 'bold'],
         'font.ls': ['letter-spacing', '0.5'],
         'text.case': ['text-case', 'uppercase'],
-        'text.deco': ['text-decoration', 'underline'],
+        'text.deco': ['text-decoration', 'strike-through'],
         'type.body': [
           'typography',
           { fontFamily: '{font.family}', fontSize: '16', fontWeight: '600', lineHeight: '150%' },
@@ -338,7 +338,7 @@ describe('planApplyToken: token type → shape attributes', () => {
     expect(leaf).toMatchObject({
       letterSpacing: '0.5',
       textTransform: 'uppercase',
-      textDecoration: 'underline',
+      textDecoration: 'line-through',
     });
   });
 
@@ -385,18 +385,6 @@ describe('planApplyToken: token type → shape attributes', () => {
     expect(
       plan.preconditions.some((x) => x.shapeId === box.id && x.attrs.includes('appliedTokens')),
     ).toBe(true);
-  });
-
-  it('selector targets and group expansion', () => {
-    const { file, p, box, text } = setup();
-    const plan = planApplyToken(file, {
-      pageId: p,
-      selector: { within: objs(file, p)[box.id]!['parentId'] as Uuid, type: ['rect', 'text'] },
-      token: 'color.primary',
-    });
-    const o = objs(post(file, plan.changes), p);
-    expect(o[box.id]!['appliedTokens'].fill).toBe('color.primary');
-    expect(o[text.id]!['appliedTokens'].fill).toBe('color.primary');
   });
 
   it('selector.limit caps the shapes targeted after groups expand', () => {

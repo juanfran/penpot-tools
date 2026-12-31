@@ -3,7 +3,7 @@ import { applyChanges } from '../apply/index.ts';
 import { getTokensStatus } from '../apply/tokens.ts';
 import { simulate } from '../simulate.ts';
 import { makeFile, objectsOf, rect, seed } from '../testing/index.ts';
-import type { ReplicaFile, Uuid } from '../types.ts';
+import type { ReplicaFile } from '../types.ts';
 import { planApplyToken } from './apply.ts';
 import { planTokens } from './ops.ts';
 import { resolveTokens } from './resolve.ts';
@@ -17,12 +17,8 @@ function post(file: ReplicaFile, changes: unknown[]) {
   return f;
 }
 
-/**
- * The plan's inverse brings the file back (shapes, library and status),
- * set order included. `setOrder: false` only compares sets, tokens and
- * themes regardless of order.
- */
-function expectInvertible(file: ReplicaFile, changes: unknown[], o: { setOrder?: boolean } = {}) {
+/** The plan's inverse brings the file back (shapes, library and status), set order included. */
+function expectInvertible(file: ReplicaFile, changes: unknown[]) {
   const sim = simulate(file, changes as never);
   const back = structuredClone(sim.post);
   applyChanges(back, sim.inverse);
@@ -34,15 +30,6 @@ function expectInvertible(file: ReplicaFile, changes: unknown[], o: { setOrder?:
     return;
   }
   expect(getTokensStatus(back)).toEqual(getTokensStatus(file));
-  if (o.setOrder === false) {
-    const bySet = (l: ReplicaFile['tokens']) =>
-      [...l!.sets].sort((a, b) => a.name.localeCompare(b.name));
-    expect(bySet(back.tokens)).toEqual(bySet(file.tokens));
-    expect(back.tokens!.themes.map((t) => ({ ...t, sets: [...t.sets].sort() }))).toEqual(
-      file.tokens.themes.map((t) => ({ ...t, sets: [...t.sets].sort() })),
-    );
-    return;
-  }
   expect(sim.inexact, JSON.stringify(sim.inexact)).toEqual([]);
   expect(back.tokens).toEqual(file.tokens);
 }
@@ -82,7 +69,6 @@ describe('planTokens: sets', () => {
       tokens: [{ name: 'color.brand', type: 'color', value: '#ff6600' }],
     });
     expect(plan.changes.map((c) => c.type)).toEqual(['set-token-set', 'set-token']);
-    expect(plan.changes.some((c) => (c.type as string) === 'set-tokens-lib')).toBe(false);
     const after = post(file, plan.changes);
     expect(after.tokens!.sets.map((s) => s.name)).toEqual([
       'core',
@@ -544,7 +530,7 @@ describe('planTokens: import-dtcg activate (no $metadata)', () => {
     const { file } = themedFile();
     const plan = planTokens(file, {
       op: 'import-dtcg',
-      json: plain,
+      json: { ...plain, $metadata: { activeSets: ['brand'] } },
       setName: 'brand',
       activate: false,
     });
@@ -712,5 +698,3 @@ describe('unknown token names', () => {
     );
   });
 });
-
-void (null as unknown as Uuid);

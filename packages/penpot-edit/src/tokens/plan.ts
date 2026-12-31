@@ -34,16 +34,21 @@ export interface TokenWritePlan extends WritePlan {
   noopOps?: NoopOp[];
 }
 
-/** Change types that only edit the token library. */
-const LIB_CHANGES = new Set([
+/** Change types that edit the token library or which sets / themes are active. */
+const TOKEN_LIBRARY_CHANGES = new Set<string>([
   'set-token',
   'set-token-set',
   'set-token-theme',
   'set-tokens-status',
-  'move-token-set',
-  'set-tokens-source',
   'set-own-tokens-status',
+  'move-token-set',
+  'rename-token-set-group',
+  'set-tokens-source',
 ]);
+
+export function isTokenLibraryChange(change: Change): boolean {
+  return TOKEN_LIBRARY_CHANGES.has(change.type);
+}
 
 export class PlanBuilder {
   readonly work: ReplicaFile;
@@ -75,21 +80,17 @@ export class PlanBuilder {
     const added = this.changes.slice(from);
     const noop =
       added.length === 0 ||
-      (added.every((c) => LIB_CHANGES.has(c.type)) && same(before, libraryState(this.work)));
+      (added.every(isTokenLibraryChange) && same(before, libraryState(this.work)));
     if (!noop) return false;
     // they left the working copy as it was: nothing to undo there
     this.changes.length = from;
     this.noopOps.push({ index, label });
     return true;
   }
-  readonly newId: () => Uuid;
+  readonly newId = () => randomUUID() as Uuid;
 
-  constructor(
-    readonly original: ReplicaFile,
-    opts: { newId?: () => Uuid } = {},
-  ) {
+  constructor(readonly original: ReplicaFile) {
     this.work = shareFile(original);
-    this.newId = opts.newId ?? (() => randomUUID() as Uuid);
   }
 
   /** New tokens in sets that were inactive when created, checked once more at `finish`. */

@@ -92,7 +92,7 @@ export interface LinkedValue {
   /** `{color.action}`, `typography "Brand / H1"`, `colour "Brand / Ink"`. */
   to: string;
   /** What kind of value it is (`spacing`, `color`, …). */
-  kind?: LinkKind;
+  kind: LinkKind;
   /**
    * Linked to a token that holds the value in every theme, while theme
    * aliases (`color.accent`) hold it in the active theme only: the link will
@@ -466,17 +466,11 @@ export function summarize(
     translucent:
       "translucent, not linked (a colour token would set the paint's opacity to 100%; a token with that alpha links)",
   };
-  for (const reason of [
-    'ambiguous',
-    'theme-specific',
-    'mixed',
-    'differs',
-    'translucent',
-  ] as const) {
+  for (const [reason, label] of Object.entries(LABEL)) {
     const list = skipped.filter((s) => s.reason === reason);
     if (!list.length) continue;
     parts.push(
-      `${list.length} ${LABEL[reason]}: ${list
+      `${list.length} ${label}: ${list
         .slice(0, LIST_MAX)
         .map((s) => `"${s.name}" ${s.what} (${s.candidates.slice(0, 4).join(', ')})`)
         .join('; ')}${list.length > LIST_MAX ? `; +${list.length - LIST_MAX} more` : ''}`,

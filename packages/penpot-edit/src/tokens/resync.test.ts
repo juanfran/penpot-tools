@@ -227,7 +227,7 @@ describe('token re-sync', () => {
   });
 
   it('leaves plans that do not touch the token library alone', async () => {
-    const { f, a, store, common, client } = setup();
+    const { f, a, common, client } = setup();
     const rename = {
       type: 'mod-obj',
       pageId: f.pageId,
@@ -245,7 +245,6 @@ describe('token re-sync', () => {
         rootIds: [],
       },
     });
-    void store;
     const u = await executeUndo({ ...common, writeId: w.writeId });
     expect(u.plan.changes).toHaveLength(1);
     expect(objectsOf(client.server(f.id), f.pageId)[a.id]!['name']).toBe('See all');

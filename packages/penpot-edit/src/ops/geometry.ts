@@ -53,6 +53,7 @@ import { inComponentCopy, round2, type ShapeRecord } from '../apply/util.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
 import { scaleContent } from './scale-content.ts';
+import { hasLayout } from './tree.ts';
 import type { Anchor } from './types.ts';
 
 /**
@@ -119,10 +120,6 @@ function asStored(s: ShapeRecord): StoredGeometry {
 
 function isContainer(s: ShapeRecord): boolean {
   return s.type === 'frame' || s.type === 'group' || s.type === 'bool';
-}
-
-function hasLayout(s: ShapeRecord | undefined): boolean {
-  return s?.['layout'] === 'flex' || s?.['layout'] === 'grid';
 }
 
 /** Collects geometry patches over the current working state, then emits them at once. */

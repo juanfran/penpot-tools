@@ -17,14 +17,14 @@ Penpot's source is the spec (read, never copied): `common/types/token.cljc`,
 
 ```ts
 resolveTokens(file, { scope?: 'active' | 'all', forceSetId?, editSetId?, extra?, baseFontSize? })
-  → Map<name, { name, type, value, resolved, errors, warnings, references, id, setId, setName }>
+  → Map<name, { name, type, value, resolved, errors, references, id, setId, setName }>
 resolveTokenList(tokens, { baseFontSize? })            // same, on a plain list
 resolveValue(file, type, value, opts?)                 // one draft value
 
 planApplyToken(file, op | op[], { catalog? })          // op: { pageId?, shapeIds? | selector?, token, attributes?, expandGroups? }
 planUnapplyToken(file, op | op[])                      // op: { pageId?, shapeIds? | selector?, token?, attributes? }
 planPropagateTokens(file, { pageIds?, catalog? })      // re-write every applied token's value
-planTokens(file, op | op[], { propagate? = true, catalog?, linkedLibraries? })
+planTokens(file, op | op[], { catalog?, linkedLibraries? })
 effectiveTokensLib(file) / tokensSourceId(file) / rememberTokenSource(file, lib)  // source.ts
 withCopyTokens(file, plan, rootIds)                   // a new copy takes this file's token values
 planLibrary(file, op | op[], { catalog? })
@@ -62,8 +62,7 @@ applied in op 3 of another planner call on the result).
 
 After ops that can change resolved values (token edits, activation, deletes,
 imports) the applied tokens are propagated: their resolved values are
-written into the shapes again (Penpot `propagate-workspace-tokens`). Pass
-`propagate: false` to skip it. A plan that changes the library and re-syncs
+written into the shapes again (Penpot `propagate-workspace-tokens`). A plan that changes the library and re-syncs
 layers is `atomic`: if a layer changed since the read, nothing is written
 (never a token saying one value while some of its layers show another).
 

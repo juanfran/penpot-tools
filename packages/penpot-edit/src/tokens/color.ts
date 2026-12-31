@@ -58,8 +58,8 @@ export function parseTokenColor(input: string): TokenColor | null {
     const parts = hsv[1]!.split(/[\s,/]+/).filter(Boolean);
     if (parts.length < 3) return null;
     const h = parseFloat(parts[0]!);
-    const sat = pct(parts[1]!.endsWith('%') ? parts[1]! : `${parts[1]}`);
-    const v = pct(parts[2]!.endsWith('%') ? parts[2]! : `${parts[2]}`);
+    const sat = pct(parts[1]!);
+    const v = pct(parts[2]!);
     const sN = sat > 1 ? sat / 100 : sat;
     const vN = v > 1 ? v / 100 : v;
     if (![h, sN, vN].every(Number.isFinite)) return null;
@@ -69,7 +69,7 @@ export function parseTokenColor(input: string): TokenColor | null {
   if (/^[0-9a-f]{3,8}$/i.test(s)) return null; // tinycolor accepts it, Penpot does not
   const c = parseCssColor(s);
   if (!c) return null;
-  return { hex: c.hex.toLowerCase(), opacity: clamp01(round(c.alpha)) };
+  return { hex: c.hex, opacity: clamp01(round(c.alpha)) };
 }
 
 function clamp01(n: number): number {

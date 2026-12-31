@@ -240,10 +240,6 @@ export function camelCase(s: string): string {
   return s.replace(/[-_]+([a-z0-9])/gi, (_, c: string) => c.toUpperCase());
 }
 
-export function kebabCase(s: string): string {
-  return s.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
-}
-
 /**
  * Normalise caller attribute names (camelCase, kebab-case or an alias such as
  * `padding`) to token attributes. Unknown names are returned in `unknown`.

@@ -13,6 +13,7 @@
  * every typography token), and the library sync that rewrites shapes using
  * an asset after it is edited.
  */
+import { didYouMeanNames } from '@penpot-tools/penpot-model';
 import type { Change } from '@penpot-tools/penpot-model';
 import { penpotFontCatalog, resolveFont, type FontCatalog } from '@penpot-tools/penpot-text';
 import type { LibraryColor, Typography } from '@penpot-tools/converter/types';
@@ -24,7 +25,6 @@ import { runLabelled } from '../ops/context.ts';
 import { PlanBuilder, type TokenWritePlan } from '../tokens/plan.ts';
 import { mapTextNodes } from '../tokens/text.ts';
 import { withStrokeColor } from '../tokens/write.ts';
-import { didYouMeanNames } from '../suggest.ts';
 
 type Rec = Record<string, unknown>;
 

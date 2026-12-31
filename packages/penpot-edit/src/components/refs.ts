@@ -3,6 +3,7 @@
  * `data-override`): resolve a component reference to a component id + file
  * id, and map override names to the shape ids of a copy.
  */
+import { suggestNames } from '@penpot-tools/penpot-model';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import {
   cleanPath,
@@ -20,7 +21,6 @@ import {
   type ShapeRecord,
 } from './model.ts';
 import { formulaToProperties, propertiesToFormula, variantComponents } from './variants.ts';
-import { suggestNames } from '../suggest.ts';
 
 export interface ComponentRef {
   /** `path / name` (or just the name) of a component or of a variant set; or a component id. */

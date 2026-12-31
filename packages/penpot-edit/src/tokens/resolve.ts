@@ -8,7 +8,7 @@
  * Output values are what Penpot calls `resolved-value`: ready to be written
  * into shape attributes (numbers in px, colours as hex, composites as maps).
  */
-import type { ReplicaFile, TokenModel, TokensLibModel, Uuid } from '../types.ts';
+import type { ReplicaFile, TokensLibModel, Uuid } from '../types.ts';
 import { camelCase } from './attributes.ts';
 import { colorToString, parseTokenColor } from './color.ts';
 import { evaluate, formatQuantity, MathError, type Quantity } from './math.ts';
@@ -54,7 +54,6 @@ export interface ResolvedToken {
   /** Undefined when `errors` is not empty. */
   resolved: ResolvedValue | undefined;
   errors: string[];
-  warnings: string[];
   /** Names referenced directly by the value. */
   references: string[];
   id?: Uuid;
@@ -283,7 +282,6 @@ interface Out {
   value: ResolvedValue;
   /** Text to put in place of `{name}` inside another token's expression; null for composites. */
   subst: string | null;
-  warnings: string[];
 }
 
 class Resolver {
@@ -307,7 +305,6 @@ class Resolver {
       value: t.value,
       resolved: undefined,
       errors: [],
-      warnings: [],
       references: findReferences(t.value),
       ...(t.id ? { id: t.id } : {}),
       ...(t.setId ? { setId: t.setId } : {}),
@@ -320,7 +317,6 @@ class Resolver {
       }
       const out = this.resolveTyped(t.type, t.value);
       base.resolved = out.value;
-      base.warnings.push(...out.warnings);
       this.subst.set(name, out.subst);
     } catch (e) {
       if (e instanceof TokenResolveError || e instanceof MathError) base.errors.push(e.message);
@@ -387,7 +383,7 @@ class Resolver {
   }
 
   private quantity(raw: unknown): Quantity {
-    const s = this.expand(typeof raw === 'number' ? String(raw) : String(raw ?? ''));
+    const s = this.expand(String(raw ?? ''));
     if (s.trim() === '') throw new TokenResolveError('empty value', 'invalid-value');
     try {
       return evaluate(s, { remPx: this.remPx });
@@ -423,11 +419,9 @@ class Resolver {
   }
 
   private resolveTyped(type: string, value: unknown): Out {
-    const warnings: string[] = [];
     const scalar = (v: number, unit = ''): Out => ({
       value: v,
       subst: `${v}${unit}`,
-      warnings,
     });
     switch (type) {
       case 'color': {
@@ -437,7 +431,7 @@ class Resolver {
         const c = parseTokenColor(s);
         if (!c) throw new TokenResolveError(`invalid color "${s}"`, 'invalid-value');
         const str = colorToString(c);
-        return { value: str, subst: str, warnings };
+        return { value: str, subst: str };
       }
       case 'opacity': {
         const q = this.quantity(value);
@@ -476,14 +470,14 @@ class Resolver {
       }
       case 'font-family': {
         const fam = this.fontFamily(value);
-        return { value: fam, subst: fam.join(', '), warnings };
+        return { value: fam, subst: fam.join(', ') };
       }
       case 'font-weight': {
         const s = this.expand(String(value));
         const w = parseFontWeightToken(s);
         if (!w) throw new TokenResolveError(`invalid font weight "${s}"`, 'invalid-value');
         const out = w.style ? `${w.weight} italic` : w.weight;
-        return { value: out, subst: s, warnings };
+        return { value: out, subst: s };
       }
       case 'text-case': {
         const s = this.expand(String(value)).trim().toLowerCase();
@@ -493,7 +487,7 @@ class Resolver {
             'invalid-value',
           );
         }
-        return { value: s, subst: s, warnings };
+        return { value: s, subst: s };
       }
       case 'text-decoration': {
         const s = this.expand(String(value)).trim().toLowerCase();
@@ -503,7 +497,7 @@ class Resolver {
             'invalid-value',
           );
         }
-        return { value: s, subst: s, warnings };
+        return { value: s, subst: s };
       }
       case 'letter-spacing': {
         const q = this.quantity(value);
@@ -512,14 +506,14 @@ class Resolver {
         return scalar(this.pxOf(q, 'letter spacing'), 'px');
       }
       case 'typography':
-        return { value: this.typography(value), subst: null, warnings };
+        return { value: this.typography(value), subst: null };
       case 'shadow':
-        return { value: this.shadow(value), subst: null, warnings };
+        return { value: this.shadow(value), subst: null };
       case 'boolean':
       case 'string':
       case 'other': {
         const s = typeof value === 'string' ? this.expand(value) : JSON.stringify(value);
-        return { value: s, subst: s, warnings };
+        return { value: s, subst: s };
       }
       default: {
         if (PX_TYPES.has(type)) {
@@ -743,6 +737,3 @@ export function normalizeTokenValue(type: string, value: unknown): unknown {
   if (typeof value === 'number') return String(value);
   return value;
 }
-
-export type { TokenModel };
-export { formatQuantity };

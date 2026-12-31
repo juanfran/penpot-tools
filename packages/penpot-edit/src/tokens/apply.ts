@@ -18,6 +18,7 @@ import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { type ShapeRecord } from '../apply/util.ts';
 import { checkSelector, didYouMean, findShapes, SelectorError } from '../find/index.ts';
 import { tokenHint } from '../suggest.ts';
+import { hasLayout } from '../ops/tree.ts';
 import type { Selector } from '../find/index.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import {
@@ -32,7 +33,7 @@ import {
   type TokenAttr,
   type TokenType,
 } from './attributes.ts';
-import { PlanBuilder, PlanError, type TokenWritePlan } from './plan.ts';
+import { PlanBuilder, type TokenWritePlan } from './plan.ts';
 import { resolveTokens, type ResolvedToken } from './resolve.ts';
 import { writeTokenValue } from './write.ts';
 import { effectiveTokensLib, tokenSourceLabel, tokensSourceId } from './source.ts';
@@ -137,10 +138,6 @@ interface Target {
   id: Uuid;
 }
 
-function hasLayout(s: ShapeRecord | undefined): boolean {
-  return s?.type === 'frame' && (s['layout'] === 'flex' || s['layout'] === 'grid');
-}
-
 /**
  * The shapes `t` names, groups expanded to their leaves (unless
  * `expandGroups: false`), in layer-panel order. `selector.limit` caps what
@@ -197,7 +194,7 @@ export function resolveTargets(b: PlanBuilder, t: TokenTarget): Target[] {
 }
 
 /** Resolve `name` for application: active sets; a token only in inactive sets is forced in (with a warning). */
-export function resolveForApply(b: PlanBuilder, name: string): ResolvedToken {
+function resolveForApply(b: PlanBuilder, name: string): ResolvedToken {
   const active = resolveTokens(b.work);
   let r = active.get(name);
   if (!r) {
@@ -212,7 +209,6 @@ export function resolveForApply(b: PlanBuilder, name: string): ResolvedToken {
     );
   }
   if (r.errors.length) b.fail(`token "${name}" does not resolve: ${r.errors.join('; ')}`);
-  for (const w of r.warnings) b.warn(`token "${name}": ${w}`);
   return r;
 }
 
@@ -242,7 +238,7 @@ export function applyTokenInto(
     const s = b.shape(t.pageId, t.id);
     if (!s) continue;
     const parent = b.shape(t.pageId, s['parentId'] as Uuid);
-    const parentLayout = hasLayout(parent);
+    const parentLayout = parent?.type === 'frame' && hasLayout(parent);
     let wanted: TokenAttr[];
     if (explicit) wanted = explicit;
     else if (type === 'spacing') {
@@ -270,15 +266,7 @@ export function applyTokenInto(
       );
     }
     setAppliedTokens(b, t.pageId, t.id, type, attrs, token.name, sides?.clear ?? []);
-    writeTokenValue(
-      b,
-      t.pageId,
-      t.id,
-      type,
-      attrs,
-      token.resolved!,
-      opts.catalog ? { catalog: opts.catalog } : {},
-    );
+    writeTokenValue(b, t.pageId, t.id, type, attrs, token.resolved!, opts);
   }
 }
 
@@ -418,15 +406,7 @@ export function propagateInto(
           }
           continue;
         }
-        writeTokenValue(
-          b,
-          pageId,
-          id,
-          r.type,
-          attrs,
-          r.resolved,
-          opts.catalog ? { catalog: opts.catalog } : {},
-        );
+        writeTokenValue(b, pageId, id, r.type, attrs, r.resolved, opts);
       }
     }
   }
@@ -474,5 +454,3 @@ export function missingTokenWarning(
       : `selector:${JSON.stringify({ token: name })}`;
   return `${missingTokenLead(name)} (${cause}): ${n} layer${n === 1 ? '' : 's'} still link${n === 1 ? 's' : ''} it and keep${n === 1 ? 's' : ''} the value it gave (${shown}${n > 3 ? ` and ${n - 3} more` : ''}); unlink: tokens {ops:[{op:"unapply", token:"${name}", ${target}}]}, or ${remedy}`;
 }
-
-export { PlanError };
