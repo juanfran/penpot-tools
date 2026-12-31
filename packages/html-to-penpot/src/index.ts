@@ -21,6 +21,7 @@ import { buildTree, ROOT_ID } from './build/tree';
 import { measureTextJobs } from './build/measure-texts';
 import { mergeFittedNodes, textFitOverrides } from './build/text-fit';
 import { penpotFontsCss } from './build/fonts';
+import { contentBounds } from './build/geometry';
 import { overlapping, PLACEMENT_GAP, placeFreeSpot } from './build/placement';
 import { isFixedLength } from './layout/layout-item';
 import { parsePx } from './build/css';
@@ -41,26 +42,10 @@ export type {
   CatalogToken,
   TokenCatalog,
 } from './types';
-export {
-  DEFAULT_VIEWPORT_WIDTH,
-  measureHtml,
-  PREFLIGHT_CSS,
-  type SizeOverride,
-} from './measure/headless';
-export { prevalidateHtml } from './measure/prevalidate';
+export { measureHtml, PREFLIGHT_CSS, type SizeOverride } from './measure/headless';
 export { DEFAULTS_ATTR } from './measure/walk';
-export {
-  buildTree,
-  keepSvgBox,
-  ROOT_ID,
-  type BuildTreeInput,
-  type BuildTreeResult,
-  type TextJob,
-} from './build/tree';
-export { measureTextJobs } from './build/measure-texts';
-export { placeFreeSpot, PLACEMENT_GAP } from './build/placement';
-export { penpotFontsCss, familiesInHtml } from './build/fonts';
-export { inferGrowType, buildText } from './build/text';
+export { keepSvgBox, type BuildTreeInput, type BuildTreeResult, type TextJob } from './build/tree';
+export { penpotFontsCss } from './build/fonts';
 export { lengthSizing, textGrowForSizing, type TextSizingFacts } from './layout/layout-item';
 export { stretchAlignQuirk } from './layout/stretch-align';
 export {
@@ -68,18 +53,12 @@ export {
   type AxisTemplate,
   type PlacementItemInput,
 } from './layout/grid-placement';
-export {
-  resolveBoardFillShares,
-  penpotFillShares,
-  type FillSharesHooks,
-} from './layout/fill-shares';
+export { resolveBoardFillShares, type FillSharesHooks } from './layout/fill-shares';
 export { buildSvgShapes, type SvgBuildInput, type SvgBuildResult } from './build/svg';
 export { inactiveSvgPaintNote } from './tokens/link';
 export {
   applyTypographyToContent,
   findTypography,
-  resolveTypographies,
-  TYPOGRAPHY_FIELDS,
   type TypographyCatalog,
 } from './build/typography';
 export { gradientFillFromBackgroundImage, type GradientBox } from './visual/gradients';
@@ -88,44 +67,6 @@ export { shapesToAddChanges, regObjectsChange } from './changes/builder';
 
 type ShapeRecord = ReturnType<typeof buildTree>['shapes'][number];
 
-/** Top-left of the nodes' boxes (what `buildTree` places at `rootOffset`). */
-function contentOrigin(nodes: readonly MeasuredNode[]): { x: number; y: number } {
-  let x = Infinity;
-  let y = Infinity;
-  for (const n of nodes) {
-    if (n.rect.width === 0 && n.rect.height === 0) continue;
-    x = Math.min(x, n.rect.x);
-    y = Math.min(y, n.rect.y);
-  }
-  return Number.isFinite(x) ? { x, y } : { x: 0, y: 0 };
-}
-
-function contentSize(nodes: MeasuredNode[]): { width: number; height: number } {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const n of nodes) {
-    if (n.rect.width === 0 && n.rect.height === 0) continue;
-    minX = Math.min(minX, n.rect.x);
-    minY = Math.min(minY, n.rect.y);
-    maxX = Math.max(maxX, n.rect.x + n.rect.width);
-    maxY = Math.max(maxY, n.rect.y + n.rect.height);
-  }
-  return Number.isFinite(minX)
-    ? { width: maxX - minX, height: maxY - minY }
-    : { width: 1, height: 1 };
-}
-
-/**
- * Render `html` in the sandboxed Chromium and build the Penpot shapes it
- * describes, without emitting changes (what the markup `patch` engine diffs).
- *
- * - With `ctx.penpotBaseUrl`, layout is measured with the instance's fonts and
- *   every text gets Penpot's own size and `positionData`.
- * - Without `ctx.rootPosition`, the content goes to a free spot right of
- *   `ctx.existingObjects` (page root only), else to (0, 0).
- */
 /**
  * `var(--color.accent)`: a dot is not valid in a CSS custom property name, so
  * Chromium drops the whole declaration (not even the fallback is used). Token
@@ -376,7 +317,7 @@ function topLevelLayout(
     const width = ctx.maxWidth ?? body ?? DEFAULT_PAGE_WIDTH;
     const viewport = pageViewport(html, ctx.maxWidth);
     // a screen, not the 6000px measuring page: `100vh` is a screen's height
-    const height = ctx.maxHeight ?? screenHeightIn(html, viewport);
+    const height = screenHeightIn(html, viewport);
     const warnings =
       viewports.length > 1 && ctx.maxWidth === undefined
         ? [
@@ -386,9 +327,7 @@ function topLevelLayout(
     warnings.push(...vhWarnings(html, viewport, height, true));
     const at =
       ctx.rootPosition ??
-      (ctx.existingObjects
-        ? placeFreeSpot(ctx.existingObjects, 0, 0, { parentId })
-        : { x: 0, y: 0 });
+      (ctx.existingObjects ? placeFreeSpot(ctx.existingObjects, { parentId }) : { x: 0, y: 0 });
     const attrs = bodyAttrs(html);
     return {
       viewport,
@@ -417,7 +356,7 @@ function topLevelLayout(
     // column; a flex row or a grid cell sizes it otherwise.
     const stretch = !p?.layout || (p.layout === 'flex' && p.row === false);
     // vh: a screen of the viewport's width, not the 6000px measuring page
-    const height = ctx.maxHeight ?? screenHeight(viewportWidth(viewport));
+    const height = screenHeight(viewportWidth(viewport));
     return {
       viewport,
       height,
@@ -438,9 +377,7 @@ function placedWarnings(
   const out: string[] = [];
   for (const n of nodes) {
     if (n.parentIndex !== null || n.dataAttrs['data-penpot-placed'] === undefined) continue;
-    const id = tree.nodeToShape.get(n.index);
-    const shape = id ? tree.shapes.find((s) => s.id === id) : undefined;
-    const name = JSON.stringify(shape?.name ?? n.semanticTag);
+    const name = JSON.stringify(shapeOfNode(tree, n)?.name ?? n.semanticTag);
     out.push(
       n.dataAttrs['data-penpot-placed'] === 'fixed'
         ? `${name}: position:fixed in a ${layout ? `${layout} board` : 'board without layout'}: placed as position:absolute in the board (Penpot has no viewport to fix it to)`
@@ -450,15 +387,22 @@ function placedWarnings(
   return out;
 }
 
+/**
+ * Render `html` in the sandboxed Chromium and build the Penpot shapes it
+ * describes, without emitting changes (the markup import plans from them).
+ *
+ * - With `ctx.penpotBaseUrl`, layout is measured with the instance's fonts and
+ *   every text gets Penpot's own size and `positionData`.
+ * - Without `ctx.rootPosition`, the content goes to a free spot right of
+ *   `ctx.existingObjects` (page root only), else to (0, 0).
+ */
 export async function buildShapesFromHtml(
   rawHtml: string,
   ctx: BuildContext,
 ): Promise<BuiltShapes> {
   const html = normalizeVarNames(rawHtml);
-  const prevalidation = prevalidateHtml(html);
-  if (prevalidation.errors.length > 0) {
-    throw new Error(`htmlToChanges: ${prevalidation.errors.join(' ')}`);
-  }
+  const errors = prevalidateHtml(html);
+  if (errors.length > 0) throw new Error(`htmlToChanges: ${errors.join(' ')}`);
   const baseUrl = ctx.penpotBaseUrl?.replace(/\/+$/, '');
   // `data-typography`: laid out with the library typography's values (`build/typography.ts`).
   const typographies = resolveTypographies(
@@ -477,11 +421,9 @@ export async function buildShapesFromHtml(
     ]),
   ];
   const extraCss = [typographies.css, dataTokens.css].filter(Boolean).join('\n');
-  const fontsCss =
-    ctx.fontsCss ??
-    (baseUrl
-      ? penpotFontsCss([html, ...typoFamilies.map(familyHint)].join('\n'), baseUrl, ctx.fontCatalog)
-      : undefined);
+  const fontsCss = baseUrl
+    ? penpotFontsCss([html, ...typoFamilies.map(familyHint)].join('\n'), baseUrl, ctx.fontCatalog)
+    : undefined;
 
   const parentId = (ctx.parentId ?? ROOT_ID) as Uuid;
   const page = ctx.topLevel === 'page';
@@ -492,10 +434,9 @@ export async function buildShapesFromHtml(
     fontsCss,
     ...(extraCss ? { extraCss, extraFamilies: typoFamilies } : {}),
     autoLoadFonts: baseUrl ? false : ctx.autoLoadFonts,
-    background: ctx.background,
     maxWidth: layoutTops.viewport,
     ...(layoutTops.tops ? { tops: layoutTops.tops } : {}),
-    maxHeight: layoutTops.height ?? ctx.maxHeight,
+    maxHeight: layoutTops.height,
     ...(baseUrl ? { network: { penpotBaseUrl: baseUrl } } : {}),
     ...(ctx.cssParent
       ? {
@@ -520,29 +461,24 @@ export async function buildShapesFromHtml(
     // walker's origin can lie further out (an svg's paths drawn outside its
     // viewport), so the nodes' own top-left is added back.
     if (ctx.cssParent && measured.placed) {
-      const min = contentOrigin(list);
+      const min = contentBounds(list);
       return {
         x: ctx.cssParent.x + measured.origin.x + min.x,
         y: ctx.cssParent.y + measured.origin.y + min.y,
       };
     }
     if (ctx.rootPosition) return ctx.rootPosition;
-    const size = contentSize(list);
-    return ctx.existingObjects
-      ? placeFreeSpot(ctx.existingObjects, size.width, size.height, { parentId })
-      : { x: 0, y: 0 };
+    return ctx.existingObjects ? placeFreeSpot(ctx.existingObjects, { parentId }) : { x: 0, y: 0 };
   };
   const build = (list: MeasuredNode[]) =>
     buildTree({
       nodes: list,
-      pageId: ctx.pageId,
       rootOffset: offsetFor(list),
       // Undefined when the caller didn't name it: the builder then prefers the
       // top element's `data-name`.
       rootName: ctx.rootName,
       parentBoardId: parentId,
       ...(ctx.frameId ? { frameId: ctx.frameId } : {}),
-      ...(ctx.preserveIds ? { preserveIds: true } : {}),
       ...(page
         ? { wrap: 'never' as const, pageCoordinates: true }
         : ctx.wrap
@@ -597,7 +533,6 @@ export async function buildShapesFromHtml(
     nodeToShape: tree.nodeToShape,
     shapeToNode: tree.shapeToNode,
     warnings: [
-      ...prevalidation.warnings,
       ...walkerWarnings,
       ...tree.warnings,
       ...layoutTops.warnings,
@@ -616,7 +551,6 @@ export async function buildShapesFromHtml(
       ...textWarnings,
     ],
     measured: nodes,
-    referencedTokens: tree.referencedTokens,
     groupIds: tree.groupIds,
   };
 }
@@ -624,7 +558,7 @@ export async function buildShapesFromHtml(
 /**
  * Translate an HTML document into Penpot `update-file` changes: one
  * `add-obj` per shape (parents first; roots appended on top of their new
- * siblings unless `ctx.index` is given) and a final `reg-objects` for the
+ * siblings) and a final `reg-objects` for the
  * roots and groups so Penpot recomputes their bounds.
  *
  * The caller sends the changes (and supplies `revn`/`vern`). Media uploads
@@ -635,7 +569,6 @@ export async function htmlToChanges(html: string, ctx: BuildContext): Promise<Ch
   const groupIds = built.groupIds;
   const addChanges = shapesToAddChanges(built.shapes, ctx.pageId, {
     rootIds: built.rootIds,
-    ...(ctx.index !== undefined ? { index: ctx.index } : {}),
   });
   const regChange = regObjectsChange(ctx.pageId, [...built.rootIds, ...groupIds]);
   return {
@@ -643,9 +576,7 @@ export async function htmlToChanges(html: string, ctx: BuildContext): Promise<Ch
     rootShapeId: built.rootShapeId,
     rootIds: built.rootIds,
     rootShapeName: built.rootShapeName,
-    createdShapeIds: built.shapes.map((s) => s.id),
     shapes: built.shapes,
     warnings: built.warnings,
-    referencedTokens: built.referencedTokens,
   };
 }

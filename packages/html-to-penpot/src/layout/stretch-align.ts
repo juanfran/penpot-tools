@@ -25,7 +25,8 @@
 type Rec = Record<string, unknown>;
 type Margin = { m1?: number; m2?: number; m3?: number; m4?: number };
 
-const isRow = (s: Rec) => String(s['layoutFlexDir'] ?? 'row').startsWith('row');
+/** A flex board (Penpot attributes) lays its items out in a row. */
+export const isRowBoard = (s: Rec) => String(s['layoutFlexDir'] ?? 'row').startsWith('row');
 
 /** The item's cross-start margin, as either reading of the margin (simple / multiple) gives it. */
 function crossStartMargin(item: Rec, row: boolean): number {
@@ -39,7 +40,7 @@ function crossStartMargin(item: Rec, row: boolean): number {
 /** Why `stretch` would not lay this item out as CSS in Penpot's CLJS layout, or null. */
 export function stretchAlignQuirk(board: Rec, item: Rec): 'margin' | 'hug' | null {
   if (item['layoutItemAbsolute']) return null;
-  const row = isRow(board);
+  const row = isRowBoard(board);
   if (crossStartMargin(item, row) !== 0) return 'margin';
   const crossKey = row ? 'layoutItemVSizing' : 'layoutItemHSizing';
   const mainKey = row ? 'layoutItemHSizing' : 'layoutItemVSizing';
@@ -50,24 +51,20 @@ export function stretchAlignQuirk(board: Rec, item: Rec): 'margin' | 'hug' | nul
 
 /**
  * Flex boards with `layoutAlignItems: 'stretch'` (or none) holding an item
- * the CLJS layout would misplace or not hug → `'start'`. Mutates `shapes`;
- * returns the boards it changed.
+ * the CLJS layout would misplace or not hug → `'start'`. Mutates `shapes`.
  */
-export function resolveStretchAlign(shapes: readonly Rec[]): Rec[] {
+export function resolveStretchAlign(shapes: readonly Rec[]): void {
   const kids = new Map<unknown, Rec[]>();
   for (const s of shapes) {
     const list = kids.get(s['parentId']) ?? [];
     list.push(s);
     kids.set(s['parentId'], list);
   }
-  const changed: Rec[] = [];
   for (const b of shapes) {
     if (b['type'] !== 'frame' || b['layout'] !== 'flex') continue;
     if ((b['layoutAlignItems'] ?? 'stretch') !== 'stretch') continue;
     const items = kids.get(b['id']) ?? [];
     if (!items.some((it) => stretchAlignQuirk(b, it))) continue;
     b['layoutAlignItems'] = 'start';
-    changed.push(b);
   }
-  return changed;
 }

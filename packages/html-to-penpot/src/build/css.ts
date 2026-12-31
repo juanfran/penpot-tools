@@ -5,6 +5,40 @@
  */
 
 import type { HexColor } from '@penpot-tools/converter/types';
+import type { PickedComputedStyle } from '../types';
+
+/** Computed style of a synthesized node with no box of its own: nothing painted, no spacing, in the flow. */
+export const BARE_BOX = {
+  position: 'static',
+  zIndex: 'auto',
+  opacity: '1',
+  mixBlendMode: 'normal',
+  filter: 'none',
+  backdropFilter: 'none',
+  backgroundColor: 'rgba(0, 0, 0, 0)',
+  backgroundImage: 'none',
+  borderTopWidth: '0px',
+  borderRightWidth: '0px',
+  borderBottomWidth: '0px',
+  borderLeftWidth: '0px',
+  borderTopLeftRadius: '0px',
+  borderTopRightRadius: '0px',
+  borderBottomRightRadius: '0px',
+  borderBottomLeftRadius: '0px',
+  boxShadow: 'none',
+  outlineStyle: 'none',
+  outlineWidth: '0px',
+  paddingTop: '0px',
+  paddingRight: '0px',
+  paddingBottom: '0px',
+  paddingLeft: '0px',
+  marginTop: '0px',
+  marginRight: '0px',
+  marginBottom: '0px',
+  marginLeft: '0px',
+  overflowX: 'visible',
+  overflowY: 'visible',
+} satisfies Partial<PickedComputedStyle>;
 
 const NUM = /-?(?:\d+(?:\.\d*)?|\.\d+)/.source;
 
@@ -112,4 +146,23 @@ export function parseColor(value: string): ParsedColor | null {
     toHexComponent(b)
   ).toUpperCase() as HexColor;
   return { hex, opacity: a };
+}
+
+/** Split top-level commas (respect parens). */
+export function splitTopLevel(input: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of input) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) {
+      out.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) out.push(current.trim());
+  return out;
 }

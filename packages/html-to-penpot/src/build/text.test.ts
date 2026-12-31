@@ -143,35 +143,35 @@ describe('inferGrowType', () => {
   const box = (width: number, height: number) => ({ x: 0, y: 0, width, height });
   it('honours data-grow-type', () => {
     const n = mnode({ index: 0, parentIndex: null, dataAttrs: { 'data-grow-type': 'fixed' } });
-    expect(inferGrowType(n, box(100, 19.2), 1, 19.2, 'top')).toBe('fixed');
+    expect(inferGrowType(n, box(100, 19.2), 1, 19.2)).toBe('fixed');
   });
   it('nowrap → auto-width', () => {
     const n = mnode(
       { index: 0, parentIndex: null, textLines: 1, textWidth: 50 },
       { whiteSpace: 'nowrap' },
     );
-    expect(inferGrowType(n, box(200, 19.2), 1, 19.2, 'top')).toBe('auto-width');
+    expect(inferGrowType(n, box(200, 19.2), 1, 19.2)).toBe('auto-width');
   });
   it('nowrap in an authored width it fits (a centred button label) → auto-height', () => {
     const n = mnode(
       { index: 0, parentIndex: null, textLines: 1, textWidth: 97, authored: { width: '144px' } },
       { whiteSpace: 'nowrap', textAlign: 'center' },
     );
-    expect(inferGrowType(n, box(144, 18), 1, 18, 'top')).toBe('auto-height');
+    expect(inferGrowType(n, box(144, 18), 1, 18)).toBe('auto-height');
     // the line is wider than the authored width: it hugs (CSS overflows)
     const wide = mnode(
       { index: 0, parentIndex: null, textLines: 1, textWidth: 97, authored: { width: '40px' } },
       { whiteSpace: 'nowrap' },
     );
-    expect(inferGrowType(wide, box(40, 18), 1, 18, 'top')).toBe('auto-width');
+    expect(inferGrowType(wide, box(40, 18), 1, 18)).toBe('auto-width');
   });
   it('wrapped text → auto-height', () => {
     const n = mnode({ index: 0, parentIndex: null, textLines: 3, textWidth: 200 });
-    expect(inferGrowType(n, box(200, 57.6), 1, 19.2, 'top')).toBe('auto-height');
+    expect(inferGrowType(n, box(200, 57.6), 1, 19.2)).toBe('auto-height');
   });
   it('box hugging its single line → auto-width', () => {
     const n = mnode({ index: 0, parentIndex: null, textLines: 1, textWidth: 79.5 });
-    expect(inferGrowType(n, box(80, 19.2), 1, 19.2, 'top')).toBe('auto-width');
+    expect(inferGrowType(n, box(80, 19.2), 1, 19.2)).toBe('auto-width');
   });
   it('box wider than its single line (authored width / stretched) → auto-height', () => {
     const n = mnode({
@@ -181,11 +181,11 @@ describe('inferGrowType', () => {
       textWidth: 50,
       authored: { width: '300px' },
     });
-    expect(inferGrowType(n, box(300, 19.2), 1, 19.2, 'top')).toBe('auto-height');
+    expect(inferGrowType(n, box(300, 19.2), 1, 19.2)).toBe('auto-height');
   });
   it('box taller than its lines, or width+height+overflow → fixed', () => {
     const n = mnode({ index: 0, parentIndex: null, textLines: 1, textWidth: 50 });
-    expect(inferGrowType(n, box(80, 44), 1, 19.2, 'center')).toBe('fixed');
+    expect(inferGrowType(n, box(80, 44), 1, 19.2)).toBe('fixed');
     const clip = mnode(
       {
         index: 0,
@@ -196,7 +196,7 @@ describe('inferGrowType', () => {
       },
       { overflowX: 'hidden', overflowY: 'hidden' },
     );
-    expect(inferGrowType(clip, box(80, 19.2), 1, 19.2, 'top')).toBe('fixed');
+    expect(inferGrowType(clip, box(80, 19.2), 1, 19.2)).toBe('fixed');
     // fit-content(80px) sizes by the content: not a fixed length (as layout-item reads it)
     const fit = mnode(
       {
@@ -208,7 +208,7 @@ describe('inferGrowType', () => {
       },
       { overflowX: 'hidden', overflowY: 'hidden' },
     );
-    expect(inferGrowType(fit, box(80, 19.2), 1, 19.2, 'top')).toBe('auto-height');
+    expect(inferGrowType(fit, box(80, 19.2), 1, 19.2)).toBe('auto-height');
   });
 });
 
@@ -262,13 +262,15 @@ describe('line-height: normal → the line box Chromium used', () => {
   });
 
   it('authored line heights ignore the measured box (px, unitless and % compute to px)', () => {
-    for (const lh of ['20px', '21px', '28px']) {
+    for (const [lh, ratio] of [
+      ['20px', '1.429'],
+      ['21px', '1.5'],
+      ['28px', '2'],
+    ]) {
       const n = textNode([{ text: 'Hi', style: run({ fontSize: '14px' }) }], [17], {
         lineHeight: lh,
       });
-      expect(lineHeights(buildText(n).content)).toEqual([
-        String(Math.round((parseFloat(lh) / 14) * 1000) / 1000),
-      ]);
+      expect(lineHeights(buildText(n).content)).toEqual([ratio]);
     }
   });
 

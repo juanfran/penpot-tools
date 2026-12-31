@@ -74,19 +74,14 @@ const maxKey = (a: Axis) => (a === 'h' ? 'layoutItemMaxW' : 'layoutItemMaxH');
 const dimKey = (a: Axis) => (a === 'h' ? 'width' : 'height');
 const posKey = (a: Axis) => (a === 'h' ? 'x' : 'y');
 
-function sizeOf(s: Rec, a: Axis): number {
-  const v = s[dimKey(a)];
+/** Its own number, else the selrect's. */
+function numberAt(s: Rec, key: string): number {
+  const v = s[key];
   if (typeof v === 'number') return v;
-  const r = s['selrect'] as Record<string, number> | undefined;
-  return r?.[dimKey(a)] ?? 0;
+  return (s['selrect'] as Record<string, number> | undefined)?.[key] ?? 0;
 }
-
-function posOf(s: Rec, a: Axis): number {
-  const v = s[posKey(a)];
-  if (typeof v === 'number') return v;
-  const r = s['selrect'] as Record<string, number> | undefined;
-  return r?.[posKey(a)] ?? 0;
-}
+const sizeOf = (s: Rec, a: Axis) => numberAt(s, dimKey(a));
+const posOf = (s: Rec, a: Axis) => numberAt(s, posKey(a));
 
 function marginsOf(s: Rec, a: Axis): number {
   const m = s['layoutItemMargin'] as Partial<Record<'m1' | 'm2' | 'm3' | 'm4', number>> | undefined;
@@ -96,8 +91,6 @@ function marginsOf(s: Rec, a: Axis): number {
 
 const num = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-
-export { penpotFillShares };
 
 /**
  * Every flex board of `shapes` (the import's), its children in Penpot's

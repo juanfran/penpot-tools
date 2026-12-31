@@ -1,60 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import type { Uuid } from '@penpot-tools/converter/types';
+import { style as neutral } from '../__fixtures__/style';
 import type { MeasuredNode, PickedComputedStyle } from '../types';
 import { buildTree } from './tree';
 
-function style(overrides: Partial<PickedComputedStyle> = {}): PickedComputedStyle {
-  return {
-    display: 'block',
-    position: 'static',
-    transform: 'none',
-    opacity: '1',
-    mixBlendMode: 'normal',
-    filter: 'none',
-    backgroundColor: 'rgba(0, 0, 0, 0)',
-    backgroundImage: 'none',
-    borderTopWidth: '0px',
-    borderRightWidth: '0px',
-    borderBottomWidth: '0px',
-    borderLeftWidth: '0px',
-    borderTopColor: 'rgb(0, 0, 0)',
-    borderTopStyle: 'solid',
-    borderTopLeftRadius: '0px',
-    borderTopRightRadius: '0px',
-    borderBottomRightRadius: '0px',
-    borderBottomLeftRadius: '0px',
-    boxShadow: 'none',
-    flexDirection: 'row',
-    justifyContent: 'normal',
-    alignItems: 'normal',
+const style = (overrides: Partial<PickedComputedStyle> = {}) =>
+  neutral({
     rowGap: '0px',
     columnGap: '0px',
-    paddingTop: '0px',
-    paddingRight: '0px',
-    paddingBottom: '0px',
-    paddingLeft: '0px',
-    gridTemplateColumns: 'none',
-    gridTemplateRows: 'none',
-    gridRowStart: 'auto',
-    gridColumnStart: 'auto',
-    gridAutoFlow: 'row',
     fontFamily: 'sans-serif',
     fontSize: '14px',
-    fontWeight: '400',
-    fontStyle: 'normal',
     lineHeight: 'normal',
-    letterSpacing: 'normal',
-    color: 'rgb(0, 0, 0)',
     textAlign: 'left',
-    textTransform: 'none',
-    flexGrow: '0',
-    flexShrink: '1',
-    flexBasis: 'auto',
     width: 'auto',
     height: 'auto',
     ...overrides,
-  };
-}
+  });
 
 interface NodeInput {
   index: number;
@@ -74,8 +34,6 @@ function node(input: NodeInput): MeasuredNode {
     childIndices: input.childIndices ?? [],
     semanticTag: input.semanticTag,
     rect: { x: input.index * 10, y: 0, width: 100, height: 50 },
-    offsetWidth: 100,
-    offsetHeight: 50,
     computedStyle: style(),
     dataAttrs: input.dataAttrs ?? {},
     textContent: input.textContent,
@@ -83,8 +41,6 @@ function node(input: NodeInput): MeasuredNode {
     ...(input.nameHints ? { nameHints: input.nameHints } : {}),
   };
 }
-
-const PAGE_ID = '00000000-0000-0000-0000-000000000001' as Uuid;
 
 describe('buildTree — layer naming via data-name', () => {
   it('uses data-name on a frame (container with children)', () => {
@@ -102,7 +58,6 @@ describe('buildTree — layer naming via data-name', () => {
     ];
     const { shapes, rootShapeName } = buildTree({
       nodes,
-      pageId: PAGE_ID,
       rootOffset: { x: 0, y: 0 },
     });
     const hero = shapes.find((s) => s.type === 'frame' && s.name === 'Hero');
@@ -111,9 +66,7 @@ describe('buildTree — layer naming via data-name', () => {
   });
 
   it('uses data-name on a text leaf when no rootName is given', () => {
-    // A single text-only top now promotes to the root shape (no synthetic
-    // frame). Without a caller-supplied rootName, the wrapper's data-name
-    // becomes the layer name — same priority chain as the frame root.
+    // A lone text top is the root shape; without a rootName its data-name names it.
     const nodes = [
       node({
         index: 0,
@@ -125,7 +78,6 @@ describe('buildTree — layer naming via data-name', () => {
     ];
     const { shapes, rootShapeName } = buildTree({
       nodes,
-      pageId: PAGE_ID,
       rootOffset: { x: 0, y: 0 },
     });
     expect(shapes.length).toBe(1);
@@ -146,7 +98,6 @@ describe('buildTree — layer naming via data-name', () => {
     ];
     const { shapes, rootShapeName } = buildTree({
       nodes,
-      pageId: PAGE_ID,
       rootOffset: { x: 0, y: 0 },
       rootName: 'Board',
     });
@@ -168,7 +119,6 @@ describe('buildTree — layer naming via data-name', () => {
     ];
     const { shapes } = buildTree({
       nodes,
-      pageId: PAGE_ID,
       rootOffset: { x: 0, y: 0 },
       rootName: 'Board',
     });
@@ -188,7 +138,6 @@ describe('buildTree — layer naming via data-name', () => {
     ];
     const { shapes } = buildTree({
       nodes,
-      pageId: PAGE_ID,
       rootOffset: { x: 0, y: 0 },
       rootName: 'Board',
     });
@@ -213,7 +162,6 @@ describe('buildTree — layer naming via data-name', () => {
     ];
     const { shapes } = buildTree({
       nodes,
-      pageId: PAGE_ID,
       rootOffset: { x: 0, y: 0 },
     });
     const sectionFrame = shapes.find((s) => s.type === 'frame' && s.name === 'section');
@@ -266,7 +214,7 @@ describe('buildTree — layer naming via data-name', () => {
       node({ index: 8, parentIndex: 3, semanticTag: 'span', textContent: 'b' }),
       node({ index: 9, parentIndex: 4, semanticTag: 'span', textContent: 'c' }),
     ];
-    const { shapes } = buildTree({ nodes, pageId: PAGE_ID, rootOffset: { x: 0, y: 0 } });
+    const { shapes } = buildTree({ nodes, rootOffset: { x: 0, y: 0 } });
     const names = shapes.map((s) => s.name);
     expect(names).toEqual(
       expect.arrayContaining(['main-nav', 'Filters', 'card', 'Explicit', 'Good morning, grower']),
@@ -290,8 +238,6 @@ describe('buildTree — CSS rotation', () => {
         childIndices: [],
         semanticTag: 'div',
         rect: { x: 0, y: 0, width: 100, height: 30 },
-        offsetWidth: 100,
-        offsetHeight: 30,
         transform: {
           a: Math.cos(rad),
           b: Math.sin(rad),
@@ -308,7 +254,6 @@ describe('buildTree — CSS rotation', () => {
     ];
     const { shapes } = buildTree({
       nodes,
-      pageId: PAGE_ID,
       rootOffset: { x: 0, y: 0 },
       rootName: 'Board',
     });
@@ -335,14 +280,12 @@ describe('buildTree — CSS rotation', () => {
     const nodes = [node({ index: 0, parentIndex: null, semanticTag: 'div', textContent: 'plain' })];
     const { shapes } = buildTree({
       nodes,
-      pageId: PAGE_ID,
       rootOffset: { x: 0, y: 0 },
       rootName: 'Board',
     });
     const text = shapes.find((s) => s.type === 'text')!;
     expect(text.rotation).toBe(0);
-    // No slack any more: sizes come from penpot-text's measurer when a
-    // Penpot instance is given, else from Chromium as is.
+    // Without a Penpot instance the size is Chromium's as is.
     expect(text.width).toBe(100);
     expect(text.height).toBe(50);
   });
@@ -359,8 +302,6 @@ describe('buildTree — flex shrink rescue for thin leaves', () => {
         childIndices: [1],
         semanticTag: 'div',
         rect: { x: 0, y: 10, width: 100, height: 36 },
-        offsetWidth: 100,
-        offsetHeight: 36,
         computedStyle: style({ display: 'flex', flexDirection: 'row' }),
         dataAttrs: { 'data-name': 'Row' },
       },
@@ -370,8 +311,6 @@ describe('buildTree — flex shrink rescue for thin leaves', () => {
         childIndices: [],
         semanticTag: 'div',
         rect: { x: 50, y: 10, width: 0, height: 36 },
-        offsetWidth: 0,
-        offsetHeight: 36,
         computedStyle: style({
           backgroundColor: 'rgb(213, 205, 190)',
           width: '1px',
@@ -383,7 +322,6 @@ describe('buildTree — flex shrink rescue for thin leaves', () => {
     ];
     const { shapes } = buildTree({
       nodes,
-      pageId: PAGE_ID,
       rootOffset: { x: 0, y: 0 },
       rootName: 'Board',
     });
@@ -398,11 +336,18 @@ describe('buildTree — flex shrink rescue for thin leaves', () => {
       {
         index: 0,
         parentIndex: null,
+        childIndices: [1],
+        semanticTag: 'div',
+        rect: { x: 0, y: 0, width: 300, height: 100 },
+        computedStyle: style({ display: 'flex', flexDirection: 'row' }),
+        dataAttrs: { 'data-name': 'Row' },
+      },
+      {
+        index: 1,
+        parentIndex: 0,
         childIndices: [],
         semanticTag: 'div',
         rect: { x: 0, y: 0, width: 200, height: 100 },
-        offsetWidth: 200,
-        offsetHeight: 100,
         computedStyle: style({ backgroundColor: 'rgb(0, 0, 0)' }),
         dataAttrs: {},
         inlineStyle: 'width:1px; height:36px;',
@@ -410,7 +355,6 @@ describe('buildTree — flex shrink rescue for thin leaves', () => {
     ];
     const { shapes } = buildTree({
       nodes,
-      pageId: PAGE_ID,
       rootOffset: { x: 0, y: 0 },
       rootName: 'Board',
     });
@@ -429,8 +373,6 @@ describe('buildTree — chip pattern is split into frame + text', () => {
         childIndices: [] as number[],
         semanticTag: 'div',
         rect: { x: 0, y: 0, width: 80, height: 24 },
-        offsetWidth: 80,
-        offsetHeight: 24,
         computedStyle: style({
           backgroundColor: 'rgb(245, 241, 234)',
           paddingTop: '4px',
@@ -451,7 +393,6 @@ describe('buildTree — chip pattern is split into frame + text', () => {
     // would expect.
     const { shapes } = buildTree({
       nodes,
-      pageId: PAGE_ID,
       rootOffset: { x: 0, y: 0 },
     });
     // Promoted-top chip frame + synthesized chip text = 2 shapes (the chip

@@ -155,8 +155,8 @@ export interface LinkTreeTokensInput {
   warnFor: (n: MeasuredNode) => (w: string) => void;
 }
 
-/** Sets `appliedTokens` on the shapes; returns the distinct token names linked. */
-export function linkTreeTokens(input: LinkTreeTokensInput): string[] {
+/** Sets `appliedTokens` on the shapes. */
+export function linkTreeTokens(input: LinkTreeTokensInput): void {
   const { nodes, nodeToShape, byId } = input;
   const linker = new TokenLinker(input.catalog);
   const shapeOf = (n: MeasuredNode) => {
@@ -196,8 +196,7 @@ export function linkTreeTokens(input: LinkTreeTokensInput): string[] {
   };
 
   for (const node of nodes) {
-    const id = nodeToShape.get(node.index);
-    const shape = id ? byId.get(id) : undefined;
+    const shape = shapeOf(node);
     if (!shape) continue;
     const warn = input.warnFor(node);
     const isText = shape.type === 'text';
@@ -275,5 +274,4 @@ export function linkTreeTokens(input: LinkTreeTokensInput): string[] {
       shape['appliedTokens'] = next;
     }
   }
-  return [...linker.referenced];
 }

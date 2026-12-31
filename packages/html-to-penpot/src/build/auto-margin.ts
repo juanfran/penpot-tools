@@ -25,7 +25,7 @@
  */
 import type { MeasuredNode, PickedComputedStyle } from '../types';
 import { isFlex, layoutPadding } from '../layout/flex';
-import { parsePx } from './css';
+import { BARE_BOX, parsePx } from './css';
 
 const START_JUSTIFY = new Set(['normal', 'flex-start', 'start', 'left', '']);
 
@@ -170,46 +170,13 @@ export function planAutoMargins(input: readonly MeasuredNode[]): AutoMarginResul
       childIndices: moved.map((m) => m.index),
       semanticTag: 'div',
       rect,
-      offsetWidth: rect.width,
-      offsetHeight: rect.height,
       computedStyle: {
         ...pcs,
+        ...BARE_BOX,
         display: 'flex',
-        position: 'static',
-        transform: 'none',
-        opacity: '1',
-        mixBlendMode: 'normal',
-        filter: 'none',
-        backdropFilter: 'none',
-        backgroundColor: 'rgba(0, 0, 0, 0)',
-        backgroundImage: 'none',
-        borderTopWidth: '0px',
-        borderRightWidth: '0px',
-        borderBottomWidth: '0px',
-        borderLeftWidth: '0px',
-        borderTopLeftRadius: '0px',
-        borderTopRightRadius: '0px',
-        borderBottomRightRadius: '0px',
-        borderBottomLeftRadius: '0px',
-        boxShadow: 'none',
-        outlineStyle: 'none',
-        outlineWidth: '0px',
-        paddingTop: '0px',
-        paddingRight: '0px',
-        paddingBottom: '0px',
-        paddingLeft: '0px',
-        marginTop: '0px',
-        marginRight: '0px',
-        marginBottom: '0px',
-        marginLeft: '0px',
-        overflowX: 'visible',
-        overflowY: 'visible',
         justifyContent: 'flex-end',
         flexGrow: '1',
-        flexShrink: '1',
-        flexBasis: '0px',
         alignSelf: 'stretch',
-        zIndex: 'auto',
         ...(row
           ? { minWidth: `${Math.ceil(minMain)}px`, minHeight: '0px' }
           : { minHeight: `${Math.ceil(minMain)}px`, minWidth: '0px' }),

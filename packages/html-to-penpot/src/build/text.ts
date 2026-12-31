@@ -20,9 +20,9 @@ import type {
   TextRun,
   TextRunStyle,
 } from '../types';
-import { parseColor, parsePx } from './css';
+import { parseColor, parsePx, splitTopLevel } from './css';
 import { isFixedLength } from '../layout/layout-item';
-import { gradientFillFromBackgroundImage, splitTopLevel } from '../visual/gradients';
+import { gradientFillFromBackgroundImage } from '../visual/gradients';
 
 /** The family stack of the measurement preflight: text the author left unstyled. */
 const PREFLIGHT_FAMILY_HEAD = 'ui-sans-serif';
@@ -251,7 +251,6 @@ export function inferGrowType(
   box: MeasuredRect,
   paragraphs: number,
   lineHeightPx: number,
-  verticalAlign: VerticalAlign,
 ): GrowType {
   const explicit = node.dataAttrs['data-grow-type'] ?? node.pinnedGrowType;
   if (explicit === 'auto-width' || explicit === 'auto-height' || explicit === 'fixed')
@@ -266,13 +265,8 @@ export function inferGrowType(
   if (clips && isFixedLength(authored['width']) && isFixedLength(authored['height']))
     return 'fixed';
   const linesHeight = lines * lineHeightPx;
-  if (box.height > linesHeight + 2) {
-    // Taller than its lines. Top-aligned text in a box sized by the author
-    // only matters when something depends on the box (vertical alignment);
-    // keep the box in every case so layout stays put.
-    return 'fixed';
-  }
-  void verticalAlign;
+  // Taller than its lines: keep the box, so the layout stays put.
+  if (box.height > linesHeight + 2) return 'fixed';
   const ws = cs.whiteSpace ?? 'normal';
   // A nowrap line hugs, unless the author gave the box a width it fits in
   // (a centred label in a 144px button): that box and its text-align are
@@ -405,7 +399,7 @@ export function buildText(node: MeasuredNode, opts: BuildTextOptions = {}): Buil
   const lineHeightPx = used
     ? used.reduce((a, b) => a + b, 0) / used.length
     : lineHeight * (px(cs.fontSize) || 14);
-  const growType = inferGrowType(node, box, paragraphs, lineHeightPx, verticalAlign);
+  const growType = inferGrowType(node, box, paragraphs, lineHeightPx);
   return {
     content: built.content,
     growType,

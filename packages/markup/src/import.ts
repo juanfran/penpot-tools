@@ -114,7 +114,7 @@ export interface MarkupImportInput {
   libraries?: readonly ReplicaFile[];
   /** Extra builder options (tokens CSS, fonts CSS, …). */
   build?: Partial<
-    Omit<BuildContext, 'pageId' | 'parentId' | 'frameId' | 'rootName' | 'rootPosition' | 'index'>
+    Omit<BuildContext, 'pageId' | 'parentId' | 'frameId' | 'rootName' | 'rootPosition'>
   >;
 }
 

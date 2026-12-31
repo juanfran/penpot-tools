@@ -1,59 +1,22 @@
 import { describe, expect, it } from 'vitest';
+import { style as neutral } from '../__fixtures__/style';
 import type { MeasuredNode, PickedComputedStyle } from '../types';
 import { hasChipVisuals, splitChipPatterns } from './chip-split';
 
-function style(overrides: Partial<PickedComputedStyle> = {}): PickedComputedStyle {
-  return {
-    display: 'block',
-    position: 'static',
-    transform: 'none',
-    opacity: '1',
-    mixBlendMode: 'normal',
-    filter: 'none',
-    backgroundColor: 'rgba(0, 0, 0, 0)',
-    backgroundImage: 'none',
-    borderTopWidth: '0px',
-    borderRightWidth: '0px',
-    borderBottomWidth: '0px',
-    borderLeftWidth: '0px',
-    borderTopColor: 'rgb(0, 0, 0)',
+const style = (overrides: Partial<PickedComputedStyle> = {}) =>
+  neutral({
     borderTopStyle: 'solid',
-    borderTopLeftRadius: '0px',
-    borderTopRightRadius: '0px',
-    borderBottomRightRadius: '0px',
-    borderBottomLeftRadius: '0px',
-    boxShadow: 'none',
-    flexDirection: 'row',
-    justifyContent: 'normal',
-    alignItems: 'normal',
     rowGap: '0px',
     columnGap: '0px',
-    paddingTop: '0px',
-    paddingRight: '0px',
-    paddingBottom: '0px',
-    paddingLeft: '0px',
-    gridTemplateColumns: 'none',
-    gridTemplateRows: 'none',
-    gridRowStart: 'auto',
-    gridColumnStart: 'auto',
-    gridAutoFlow: 'row',
-    fontFamily: 'Inter',
     fontSize: '12px',
     fontWeight: '600',
-    fontStyle: 'normal',
     lineHeight: '16px',
-    letterSpacing: 'normal',
     color: 'rgb(255, 255, 255)',
     textAlign: 'left',
-    textTransform: 'none',
-    flexGrow: '0',
-    flexShrink: '1',
-    flexBasis: 'auto',
     width: 'auto',
     height: 'auto',
     ...overrides,
-  };
-}
+  });
 
 function leaf(opts: {
   index: number;
@@ -61,8 +24,6 @@ function leaf(opts: {
   text: string;
   cs?: Partial<PickedComputedStyle>;
   dataName?: string;
-  offsetWidth?: number;
-  offsetHeight?: number;
 }): MeasuredNode {
   return {
     index: opts.index,
@@ -70,8 +31,6 @@ function leaf(opts: {
     childIndices: [],
     semanticTag: 'div',
     rect: opts.rect,
-    offsetWidth: opts.offsetWidth ?? opts.rect.width,
-    offsetHeight: opts.offsetHeight ?? opts.rect.height,
     computedStyle: style(opts.cs),
     dataAttrs: opts.dataName ? { 'data-name': opts.dataName } : {},
     inlineStyle: '',
@@ -167,37 +126,6 @@ describe('splitChipPatterns', () => {
     // Child inherits the parent's data-name with a "text" suffix so the layer
     // tree stays readable in Penpot's outline.
     expect(child.dataAttrs['data-name']).toBe('Location chip text');
-  });
-
-  it('handles a rotated chip by positioning the child in the unrotated frame', () => {
-    // A 100×30 chip rotated -5° has a slightly larger AABB; tree.ts will use
-    // offsetWidth/offsetHeight + bbox-center to derive the unrotated rect.
-    // The synthesized child must use the SAME unrotated coords so it lines up
-    // inside the rotated frame.
-    const chip = leaf({
-      index: 0,
-      rect: { x: 50, y: 50, width: 102, height: 32 }, // pretend rotated AABB
-      offsetWidth: 100,
-      offsetHeight: 30,
-      text: 'EST. 1924',
-      cs: {
-        backgroundColor: 'rgb(200, 85, 61)',
-        transform: 'matrix(0.996, -0.087, 0.087, 0.996, 0, 0)', // ~-5° rotation
-        paddingTop: '6px',
-        paddingRight: '12px',
-        paddingBottom: '6px',
-        paddingLeft: '12px',
-      },
-    });
-    const out = splitChipPatterns([chip]);
-
-    const child = out[1]!;
-    // Unrotated parent spans (51, 51, 100, 30) — centered on the AABB centre
-    // (101, 66). Inner content-box: (51+12, 51+6, 100-24, 30-12).
-    expect(child.rect).toEqual({ x: 63, y: 57, width: 76, height: 18 });
-    // Rotation belongs to the parent frame; the child clears it so the read-
-    // mode converter doesn't double-rotate.
-    expect(child.computedStyle.transform).toBe('none');
   });
 
   it('does NOT split a leaf that has only padding (no bg / border / shadow)', () => {

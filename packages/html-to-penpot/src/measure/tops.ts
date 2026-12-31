@@ -220,7 +220,7 @@ export type TopsOptions =
 export const TOPS_SOURCE = String.raw`(opts) => {
   // a page import's content is in the document's own <body>
   const inner = opts.mode === 'page' ? document.body : document.getElementById('penpot-inner');
-  if (!inner) return null;
+  if (!inner) return;
   const SKIP = ['style', 'script', 'link', 'meta', 'title', 'template', 'base', 'noscript'];
   const STRONG = ['data-main', 'data-variants', 'data-component', 'data-penpot-decl', 'data-penpot-instance', 'data-viewport'];
   const PICTURES = ['svg', 'img', 'video', 'canvas', 'picture', 'iframe'];
@@ -358,7 +358,7 @@ export const TOPS_SOURCE = String.raw`(opts) => {
     }
     reflow();
     fixCollapsed(hugging, () => opts.width);
-    return { mode: 'hug' };
+    return;
   }
 
   // page: <body> is the page board, unless nothing flows in it
@@ -541,5 +541,4 @@ export const TOPS_SOURCE = String.raw`(opts) => {
   });
   reflow();
   fixCollapsed(row.filter((r) => r.hug), column);
-  return { mode: 'page', doc: !!board, single: !!single };
 }`;

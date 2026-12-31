@@ -4,7 +4,7 @@ import { WALKER_SOURCE } from './walk';
 import { LIST_MARKERS_SOURCE, listMarkerWarning } from './list-markers';
 import { packTops, TOPS_SOURCE, type TopsOptions } from './tops';
 import { FORM_CONTROLS_SOURCE } from './form-controls';
-import { autoFontsCssFor, type FetchOptions } from './font-loader';
+import { autoFontsCssFor } from './font-loader';
 import {
   blockedRequestWarnings,
   isAllowedMeasureRequest,
@@ -13,8 +13,6 @@ import {
   SANITIZE_DOM_SOURCE,
   type MeasureNetworkPolicy,
 } from './sandbox';
-
-export type { MeasureNetworkPolicy } from './sandbox';
 
 /**
  * Tailwind v3 preflight reset (as `apps/mcp/src/screenshot.ts`), except for
@@ -105,7 +103,6 @@ export interface MeasureInput {
   extraCss?: string;
   /** Font families `extraCss` uses: loaded like the page's own (`autoLoadFonts`). */
   extraFamilies?: string[];
-  background?: string;
   maxWidth?: number;
   maxHeight?: number;
   /**
@@ -115,8 +112,6 @@ export interface MeasureInput {
    * Tests can opt out with `false` to keep measurement offline.
    */
   autoLoadFonts?: boolean;
-  /** Test hook — overrides the global fetch / UA / timeout used by the loader. */
-  fontFetch?: FetchOptions;
   /**
    * What the sandboxed page may load besides `data:`/`blob:` and Google
    * Fonts (see `measure/sandbox.ts`). Every other request is aborted and
@@ -354,11 +349,10 @@ export function familyHint(family: string): string {
  * content goes in `#penpot-inner`.
  */
 function buildDocument(
-  { tokensCss, fontsCss, extraCss, background }: MeasureInput,
+  { tokensCss, fontsCss, extraCss }: MeasureInput,
   inner: string,
   page?: { htmlAttrs: string; bodyAttrs: string },
 ): string {
-  const bg = background ?? '#ffffff';
   const head = `<head>
 <meta http-equiv="Content-Security-Policy" content="${MEASURE_CSP}" />
 <meta charset="utf-8" />
@@ -370,7 +364,7 @@ ${extraCss ? `<style data-penpot-typography>${extraCss}</style>` : ''}`;
     return `<!DOCTYPE html>
 <html ${/\blang=/.test(page.htmlAttrs) ? '' : 'lang="en" '}${page.htmlAttrs}>
 ${head}
-<style>html { background: ${bg}; }</style>
+<style>html { background: #ffffff; }</style>
 </head>
 <body ${page.bodyAttrs}>${inner}</body>
 </html>`;
@@ -378,7 +372,7 @@ ${head}
 <html lang="en">
 ${head}
 <style>
-  html, body { background: ${bg}; }
+  html, body { background: #ffffff; }
   #penpot-root { position: relative; }
   #penpot-inner { position: relative; }
 </style>
@@ -391,6 +385,11 @@ ${head}
 </html>`;
 }
 
+/** The viewport width `measureHtml` lays out in. */
+export function viewportWidth(maxWidth?: number): number {
+  return Math.max(1, maxWidth ?? DEFAULT_VIEWPORT_WIDTH);
+}
+
 /**
  * Renders `html` in headless Chromium, waits for fonts and images, and returns
  * a flat list of `MeasuredNode` (one per element) in document order.
@@ -398,11 +397,6 @@ ${head}
  * Coordinates in `node.rect` are already shifted so the bounding box of all
  * visible content sits at `(0, 0)` — the same trick the screenshot tool uses.
  */
-/** The viewport width `measureHtml` lays out in. */
-export function viewportWidth(maxWidth?: number): number {
-  return Math.max(1, maxWidth ?? DEFAULT_VIEWPORT_WIDTH);
-}
-
 export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
   const fontWarnings: string[] = [];
   // Resolve webfonts BEFORE booting Chromium so the @font-face block is part
@@ -412,7 +406,7 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
   let resolvedFontsCss = input.fontsCss;
   if (!resolvedFontsCss && input.autoLoadFonts !== false) {
     const scanned = [input.html, ...(input.extraFamilies ?? []).map(familyHint)].join('\n');
-    const auto = await autoFontsCssFor(scanned, input.fontFetch);
+    const auto = await autoFontsCssFor(scanned);
     if (auto.css) {
       resolvedFontsCss = auto.css;
     } else if (auto.families.length > 0) {
@@ -604,15 +598,15 @@ async function measureIn(
 
     const result = (await page.evaluate(WALKER_SOURCE)) as {
       nodes: MeasuredNode[];
-      warnings?: string[];
+      warnings: string[];
       origin: { x: number; y: number };
-    } | null;
+    };
 
-    if (!result || result.nodes.length === 0) {
+    if (result.nodes.length === 0) {
       throw new Error('measureHtml: walker returned no nodes — empty or invalid HTML?');
     }
 
-    const origin = result.origin ?? { x: 0, y: 0 };
+    const { origin } = result;
     const pageTops = tops?.mode === 'page' ? tops : null;
     return {
       nodes: pageTops ? packTops(result.nodes, origin, pageTops.at, pageTops.gap) : result.nodes,
@@ -623,7 +617,7 @@ async function measureIn(
         ...sanitizeWarnings,
         ...blockedRequestWarnings(blocked),
         ...listMarkerWarning(markers),
-        ...(result.warnings ?? []),
+        ...result.warnings,
       ],
       blockedRequests: [...blocked],
       origin: pageTops ? { x: 0, y: 0 } : origin,
