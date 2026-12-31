@@ -1,4 +1,5 @@
-import type { FileChange, Shape, Uuid } from '@penpot-tools/converter/types';
+import type { Shape, Uuid } from '@penpot-tools/converter/types';
+import type { Change } from '@penpot-tools/penpot-model';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import type { TokenCatalog } from './tokens/link';
 import type { TypographyCatalog } from './build/typography';
@@ -550,7 +551,7 @@ export interface BuiltShapes {
 
 export interface ChangeBundle {
   /** Penpot file changes to send to update-file. */
-  changes: FileChange[];
+  changes: Change[];
   /** Top-level shape created (board/frame). */
   rootShapeId: Uuid;
   /** All top-level shapes created (one unless `wrap: 'never'`). */
