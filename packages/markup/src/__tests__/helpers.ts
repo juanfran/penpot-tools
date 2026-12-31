@@ -1,9 +1,19 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { applyChanges, planTokens } from '@penpot-tools/penpot-edit';
-import type { Change, ReplicaFile, Shape, Uuid } from '@penpot-tools/penpot-edit';
-import { frame, makeFile, rect, seed, uuid, ROOT_ID } from '@penpot-tools/penpot-edit/testing';
+import { expect } from 'vitest';
+import { applyChanges, executeWrite, planTokens, ReplicaStore } from '@penpot-tools/penpot-edit';
+import type { Change, ReplicaFile, Shape, Uuid, WritePlan } from '@penpot-tools/penpot-edit';
+import {
+  FakePenpotClient,
+  frame,
+  makeFile,
+  rect,
+  seed,
+  uuid,
+  ROOT_ID,
+} from '@penpot-tools/penpot-edit/testing';
 import { buildTextContent } from '@penpot-tools/penpot-text';
-import type { TextMeasurer } from '../patch.ts';
+import { planMarkupPatch, type MarkupPatchInput, type TextMeasurer } from '../patch.ts';
+import type { Objects, Rec } from '../shapes.ts';
 
 export { frame, rect, uuid, ROOT_ID };
 
@@ -268,6 +278,66 @@ export const charWidthText: TextMeasurer = async (inputs) =>
       warnings: [],
     };
   });
+
+/** 10px per character, the height the text already has (no font-metrics noise). */
+export const widthOnlyText: TextMeasurer = async (inputs) =>
+  (await charWidthText(inputs)).map((m, i) => ({
+    ...m,
+    height: inputs[i]!.height ?? m.height,
+    contentHeight: inputs[i]!.height ?? m.contentHeight,
+  }));
+
+/** `planMarkupPatch` of the whole page, texts keeping their size. */
+export const patchPage = (
+  file: ReplicaFile & { pageId: Uuid },
+  markup: string,
+  extra: Partial<MarkupPatchInput> = {},
+) =>
+  planMarkupPatch({
+    file,
+    pageId: file.pageId,
+    target: 'page',
+    markup,
+    measureText: sameSizeText,
+    ...extra,
+  });
+
+/** Write the plan to a fake backend; the stored file after it. */
+export async function writePlan(file: ReplicaFile, plan: WritePlan): Promise<ReplicaFile> {
+  const client = new FakePenpotClient([file]);
+  const store = new ReplicaStore(client);
+  const res = await executeWrite({
+    client,
+    store,
+    fileId: file.id,
+    plan,
+    journal: null,
+    lock: false,
+    validate: null,
+  });
+  expect(res.status, (res.warnings ?? []).join('\n')).toBe('written');
+  return store.get(file.id);
+}
+
+/** The opening tag of the element with `id` in `markup`. */
+export function tagOf(markup: string, id: string): string {
+  const m = new RegExp(`<[a-z]+ data-id="${id}"[^>]*>`).exec(markup);
+  if (!m) throw new Error(`no element ${id}`);
+  return m[0];
+}
+
+/** The copy's layer named `name` (direct or nested). */
+export function layer(objects: Objects, rootId: Uuid, name: string): Rec | undefined {
+  const stack = [rootId];
+  while (stack.length) {
+    const id = stack.pop()!;
+    const s = objects[id];
+    if (!s) continue;
+    if (id !== rootId && s['name'] === name) return s;
+    stack.push(...((s['shapes'] as Uuid[] | undefined) ?? []));
+  }
+  return undefined;
+}
 
 export function types(changes: readonly Change[]): string[] {
   return changes.map((c) => c.type);

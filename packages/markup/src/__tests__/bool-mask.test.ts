@@ -24,7 +24,7 @@ function scene() {
     width: 100,
     height: 100,
     fills: fill('#ff0000'),
-  } as never);
+  });
   const b = rect({
     name: 'B',
     ...inB,
@@ -33,8 +33,8 @@ function scene() {
     width: 100,
     height: 100,
     fills: fill('#00ff00'),
-  } as never);
-  const c = rect({ name: 'C', ...inB, x: 200, y: 10, width: 50, height: 50 } as never);
+  });
+  const c = rect({ name: 'C', ...inB, x: 200, y: 10, width: 50, height: 50 });
   const d = rect({
     name: 'D',
     ...inB,
@@ -43,7 +43,7 @@ function scene() {
     width: 100,
     height: 100,
     fills: fill('#0000ff'),
-  } as never);
+  });
   seed(f, p, [board, a, b, c, d]);
   const made = planEdit(f, {
     pageId: p,

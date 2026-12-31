@@ -10,15 +10,7 @@ import { planMarkupImport } from '../import.ts';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects, type Rec } from '../shapes.ts';
-import { cardFile, charWidthText } from './helpers.ts';
-
-/** 10px per character, the height the text already has (no font-metrics noise). */
-const widthOnly: typeof charWidthText = async (inputs) =>
-  (await charWidthText(inputs)).map((m, i) => ({
-    ...m,
-    height: inputs[i]!.height ?? m.height,
-    contentHeight: inputs[i]!.height ?? m.contentHeight,
-  }));
+import { cardFile, charWidthText, widthOnlyText } from './helpers.ts';
 
 // The Fernly header (apps/mcp/scripts/e2e-live.mts).
 const HEADER = `<div data-name="Screen" style="width:390px;display:flex;flex-direction:column;gap:20px;padding:24px 20px;font-family:Inter">
@@ -63,9 +55,9 @@ async function edit(f: ReplicaFile, root: string, from: string, to: string) {
     pageId,
     target: root as never,
     markup: markup.replace(`>${from}<`, `>${to}<`),
-    measureText: widthOnly,
+    measureText: widthOnlyText,
   });
-  const lay = await withLayout(f, plan.changes, { measureText: widthOnly as never });
+  const lay = await withLayout(f, plan.changes, { measureText: widthOnlyText as never });
   return simulate(f, lay.changes).post;
 }
 

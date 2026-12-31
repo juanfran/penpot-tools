@@ -6,10 +6,10 @@
 import { describe, expect, it } from 'vitest';
 import { applyChanges, type Uuid } from '@penpot-tools/penpot-edit';
 import { frame, makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
-import { MarkupError, planMarkupPatch } from '../patch.ts';
+import { MarkupError } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
-import { sameSizeText } from './helpers.ts';
+import { patchPage, tagOf } from './helpers.ts';
 
 type Rec = Record<string, any>;
 const SIDES = ['strokeWidthTop', 'strokeWidthRight', 'strokeWidthBottom', 'strokeWidthLeft'];
@@ -47,10 +47,6 @@ function scene(strokes: Rec[] = []) {
 
 const read = (file: ReturnType<typeof makeFile>) =>
   toEditableMarkup(file, [], { pageId: file.pageId });
-const plan = (file: ReturnType<typeof makeFile>, markup: string) =>
-  planMarkupPatch({ file, pageId: file.pageId, target: 'page', markup, measureText: sameSizeText });
-const tagOf = (markup: string, id: string) =>
-  new RegExp(`<div data-id="${id}"[^>]*>`).exec(markup)![0];
 const strokesOf = (file: ReturnType<typeof makeFile>, id: Uuid) =>
   (pageObjects(file, file.pageId)[id] as Rec)['strokes'] as Rec[];
 
@@ -72,15 +68,15 @@ describe('per-side borders round trip', () => {
           else expect(tag).not.toContain(`border-${side}:`);
         });
       }
-      expect((await plan(file, markup)).changes).toEqual([]);
+      expect((await patchPage(file, markup)).changes).toEqual([]);
       const before = strokesOf(file, tab)[0]!;
       const recoloured = markup.replace(tag, tag.replaceAll('#e3e6ee', '#7c5cff'));
-      const p = await plan(file, recoloured);
+      const p = await patchPage(file, recoloured);
       applyChanges(file, p.changes);
       const after = strokesOf(file, tab);
       expect(after).toHaveLength(1);
       expect(after[0]).toEqual({ ...before, strokeColor: '#7c5cff' });
-      expect((await plan(file, await read(file))).changes).toEqual([]);
+      expect((await patchPage(file, await read(file))).changes).toEqual([]);
     });
   }
 
@@ -88,7 +84,7 @@ describe('per-side borders round trip', () => {
     const { file, tab } = scene();
     const markup = await read(file);
     const tag = tagOf(markup, tab);
-    const p = await plan(
+    const p = await patchPage(
       file,
       markup.replace(tag, tag.replace('style="', 'style="border-bottom:3px solid #21c7a8;')),
     );
@@ -106,20 +102,18 @@ describe('per-side borders round trip', () => {
         strokeWidthLeft: 0,
       },
     ]);
-    expect((await plan(file, await read(file))).changes).toEqual([]);
+    expect((await patchPage(file, await read(file))).changes).toEqual([]);
   });
 
   it('border-*-width longhands and border-width with four values', async () => {
     const { file, tab } = scene([importedStroke([1, 1, 1, 1])]);
     const markup = await read(file);
     const tag = tagOf(markup, tab);
-    const p = await plan(
+    const p = await patchPage(
       file,
       markup.replace(
         tag,
-        tag
-          .replace('style="', 'style="')
-          .replace(/border:1px solid #e3e6ee/, 'border:1px solid #e3e6ee;border-bottom-width:4px'),
+        tag.replace(/border:1px solid #e3e6ee/, 'border:1px solid #e3e6ee;border-bottom-width:4px'),
       ),
     );
     applyChanges(file, p.changes);
@@ -130,7 +124,7 @@ describe('per-side borders round trip', () => {
     });
     const m2 = await read(file);
     const t2 = tagOf(m2, tab);
-    const p2 = await plan(
+    const p2 = await patchPage(
       file,
       m2.replace(
         t2,
@@ -157,14 +151,14 @@ describe('per-side borders round trip', () => {
     const markup = await read(file);
     const tag = tagOf(markup, tab);
     expect(tag).toContain('border:0px solid #7c5cff');
-    const p = await plan(file, markup.replace(tag, tag.replace('#7c5cff', '#ff0000')));
+    const p = await patchPage(file, markup.replace(tag, tag.replace('#7c5cff', '#ff0000')));
     applyChanges(file, p.changes);
     expect(strokesOf(file, tab)).toEqual([
       { ...importedStroke([0, 0, 0, 0]), strokeColor: '#ff0000' },
     ]);
     const m2 = await read(file);
     const t2 = tagOf(m2, tab);
-    const p2 = await plan(file, m2.replace(t2, t2.replace(/border:[^;"]*;?/, '')));
+    const p2 = await patchPage(file, m2.replace(t2, t2.replace(/border:[^;"]*;?/, '')));
     applyChanges(file, p2.changes);
     expect(strokesOf(file, tab)).toEqual([]);
   });
@@ -173,7 +167,7 @@ describe('per-side borders round trip', () => {
     const { file, tab } = scene([importedStroke([0, 0, 1, 0])]);
     const markup = await read(file);
     const tag = tagOf(markup, tab);
-    const err = await plan(
+    const err = await patchPage(
       file,
       markup.replace(
         tag,

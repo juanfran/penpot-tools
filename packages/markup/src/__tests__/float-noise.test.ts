@@ -6,10 +6,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { simulate } from '@penpot-tools/penpot-edit';
-import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects, type Rec } from '../shapes.ts';
-import { cardFile, modsOf, sameSizeText } from './helpers.ts';
+import { cardFile, modsOf, patchPage } from './helpers.ts';
 
 function noisyCard() {
   const { file, ids } = cardFile();
@@ -28,14 +27,7 @@ function noisyCard() {
 async function setup() {
   const { file, ids } = noisyCard();
   const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
-  const plan = (m: string) =>
-    planMarkupPatch({
-      file,
-      pageId: file.pageId,
-      target: 'page',
-      markup: m,
-      measureText: sameSizeText,
-    });
+  const plan = (m: string) => patchPage(file, m);
   return { file, ids, markup, plan };
 }
 

@@ -6,11 +6,10 @@
 import { describe, expect, it } from 'vitest';
 import { applyChanges, planTokens, type Uuid } from '@penpot-tools/penpot-edit';
 import { frame, makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
-import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { tokensCssOf } from '../import.ts';
 import { pageObjects } from '../shapes.ts';
-import { sameSizeText } from './helpers.ts';
+import { patchPage } from './helpers.ts';
 
 function dollarFile() {
   const file = makeFile();
@@ -69,16 +68,6 @@ function dollarFile() {
   return { file, board: board.id as Uuid, box: box.id as Uuid };
 }
 
-async function plan(file: ReturnType<typeof dollarFile>['file'], markup: string) {
-  return planMarkupPatch({
-    file,
-    pageId: file.pageId,
-    target: 'page',
-    markup,
-    measureText: sameSizeText,
-  });
-}
-
 describe('`$` in token names', () => {
   it('the markup writes the escaped var once, and sending it back changes nothing', async () => {
     const { file } = dollarFile();
@@ -88,7 +77,7 @@ describe('`$` in token names', () => {
     expect(markup).not.toMatch(/--[\w-]*[^\\\w-]\$/);
     // a token the style shows is not repeated in data-tokens
     expect(markup).not.toMatch(/data-tokens="[^"]*\$/);
-    const p = await plan(file, markup);
+    const p = await patchPage(file, markup);
     expect(p.changes).toEqual([]);
   });
 
@@ -100,7 +89,7 @@ describe('`$` in token names', () => {
       '$1<div data-name="Note" style="width:50px;height:20px;flex-shrink:0;background-color:var(--brand\\$main, #000000);border-radius:var(--radius\\$sm, 2px)"></div>',
     );
     expect(next).not.toBe(markup);
-    const p = await plan(file, next);
+    const p = await patchPage(file, next);
     applyChanges(file, p.changes);
     const objects = pageObjects(file, file.pageId) as Record<string, any>;
     const note = Object.values(objects).find((o) => o.name === 'Note')!;

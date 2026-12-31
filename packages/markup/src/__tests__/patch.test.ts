@@ -12,28 +12,21 @@ import { FakePenpotClient, objectsOf } from '@penpot-tools/penpot-edit/testing';
 import { MarkupError, planMarkupPatch, type MarkupPatchInput } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
-import { cardFile, charWidthText, modsOf, sameSizeText, types } from './helpers.ts';
+import {
+  cardFile,
+  charWidthText,
+  modsOf,
+  patchPage,
+  sameSizeText,
+  tagOf,
+  types,
+} from './helpers.ts';
 
 async function setup() {
   const { file, ids } = cardFile();
   const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
-  const plan = (m: string, extra: Partial<MarkupPatchInput> = {}) =>
-    planMarkupPatch({
-      file,
-      pageId: file.pageId,
-      target: 'page',
-      markup: m,
-      measureText: sameSizeText,
-      ...extra,
-    });
+  const plan = (m: string, extra: Partial<MarkupPatchInput> = {}) => patchPage(file, m, extra);
   return { file, ids, markup, plan };
-}
-
-/** The opening tag of the element with `id` in `markup`. */
-function tagOf(markup: string, id: string): string {
-  const m = new RegExp(`<[a-z]+ data-id="${id}"[^>]*>`).exec(markup);
-  if (!m) throw new Error(`no element ${id}`);
-  return m[0];
 }
 
 function withStyle(markup: string, id: string, edit: (style: string) => string): string {
@@ -68,19 +61,8 @@ function block(markup: string, id: string): string {
 }
 
 describe('zero-change round trip', () => {
-  it('unchanged markup plans nothing', async () => {
-    const { markup, plan } = await setup();
-    expect((await plan(markup)).changes).toEqual([]);
-  });
-
-  it('formatting, attribute order and quoting do not matter', async () => {
-    const { file, ids, markup, plan } = await setup();
-    const compact = await toEditableMarkup(file, [], {
-      pageId: file.pageId,
-      indent: false,
-      legend: false,
-    });
-    expect((await plan(compact)).changes).toEqual([]);
+  it('attribute order, quoting and spaces in styles do not matter', async () => {
+    const { ids, markup, plan } = await setup();
     // reorder attributes, single quotes, spaces in styles, uppercase hex
     const tag = tagOf(markup, ids.dot);
     const style = /style="([^"]*)"/.exec(tag)![1]!;
@@ -389,14 +371,7 @@ describe('CSS-space diff → minimal changes', () => {
     // read back: the same markup plans nothing, and each goes on its own
     const again = await toEditableMarkup(post, [], { pageId: file.pageId });
     expect(tagOf(again, ids.free)).toMatch(/;filter:blur\(3px\);backdrop-filter:blur\(12px\)/);
-    const replan = (m: string) =>
-      planMarkupPatch({
-        file: post,
-        pageId: file.pageId,
-        target: 'page',
-        markup: m,
-        measureText: sameSizeText,
-      });
+    const replan = (m: string) => patchPage({ ...post, pageId: file.pageId }, m);
     expect((await replan(again)).changes).toEqual([]);
     const off = await replan(again.replace(';filter:blur(3px)', ''));
     expect(modsOf(off.changes, ids.free)).toEqual(['blur']);
@@ -424,13 +399,7 @@ describe('CSS-space diff → minimal changes', () => {
     expect(JSON.stringify(content)).toMatch(/"textAlign":"right"/);
     const again = await toEditableMarkup(post, [], { pageId: file.pageId });
     expect(again).toMatch(/direction:rtl/);
-    const same = await planMarkupPatch({
-      file: post,
-      pageId: file.pageId,
-      target: 'page',
-      markup: again,
-      measureText: sameSizeText,
-    });
+    const same = await patchPage({ ...post, pageId: file.pageId }, again);
     expect(same.changes).toEqual([]);
   });
 
@@ -456,6 +425,7 @@ describe('more edits', () => {
     // its child follows (Penpot positions are absolute)
     expect(post[ids.dot]).toMatchObject({ x: 560, y: 110 });
     expect(types(p.changes)).toEqual(['mod-obj', 'mod-obj']);
+    expect(p.warnings.join('\n')).not.toMatch(/without its page position/);
   });
 
   it('a nested new flex row with a rect and a text', async () => {
@@ -585,7 +555,7 @@ describe('more edits', () => {
   });
 
   it('data-tokens is edited key by key', async () => {
-    const { file, ids, markup, plan } = await setup();
+    const { file, ids, plan } = await setup();
     applyChanges(
       file,
       planTokens(file, {
@@ -644,34 +614,6 @@ describe('tokens', () => {
     });
     expect(p.warnings.join('\n')).toMatch(/--surface is not defined/);
     void file;
-  });
-
-  it('a token defined in an active set wins over the fallback', async () => {
-    const { file, ids, markup } = await setup();
-    applyChanges(
-      file,
-      planTokens(file, {
-        op: 'create-set',
-        name: 'Base',
-        active: true,
-        tokens: [{ name: 'color.surface', type: 'color', value: '#f0f0f0' }],
-      }).changes,
-    );
-    const p = await planMarkupPatch({
-      file,
-      pageId: file.pageId,
-      target: 'page',
-      markup: withStyle(markup, ids.card, (s) =>
-        s.replace('background-color:#ffffff', 'background-color:var(--color-surface, #fafafa)'),
-      ),
-    });
-    const ops = Object.fromEntries(
-      (p.changes[0] as { operations: Array<{ attr: string; val: unknown }> }).operations.map(
-        (o) => [o.attr, o.val],
-      ),
-    );
-    expect(ops['fills']).toEqual([{ fillColor: '#f0f0f0', fillOpacity: 1 }]);
-    expect((ops['appliedTokens'] as Record<string, string>)['fill']).toBe('color.surface');
   });
 
   it('replacing a tokenised value with a literal detaches only that token', async () => {

@@ -1,7 +1,7 @@
 /**
  * Every converter fixture (real Penpot pages): serialize → patch unchanged
- * must plan zero changes; then one text edit and one colour edit per fixture
- * must plan exactly one mod-obj on that layer.
+ * must plan zero changes; then one text edit and one colour edit, where the
+ * fixture has such a layer, must plan exactly one mod-obj on it.
  */
 import { describe, expect, it } from 'vitest';
 import { simulate, type Change } from '@penpot-tools/penpot-edit';
@@ -47,13 +47,23 @@ describe('zero-change round trip on every converter fixture', () => {
   }
 });
 
+/** The first text layer whose paragraph holds plain text. */
+const TEXT_LAYER = /<div data-id="([^"]+)" data-type="text"[^>]*><p[^>]*>([^<]{2,})</;
+const COLOUR_LAYER =
+  /<div data-id="([^"]+)" data-type="(?:rect|frame|circle)"[^>]*style="[^"]*background-color:(#[0-9a-f]{6})[;"]/;
+
 describe('targeted edits on fixtures', () => {
+  it('nav-sidebar has a layer for both edits', async () => {
+    const { markup } = await load('nav-sidebar');
+    expect(markup).toMatch(TEXT_LAYER);
+    expect(markup).toMatch(COLOUR_LAYER);
+  });
+
   for (const name of names) {
-    it(`${name}: one text edit = one mod-obj`, async () => {
+    it(`${name}: one text edit = one mod-obj`, async (ctx) => {
       const { markup, plan } = await load(name);
-      // first text layer whose paragraph holds plain text
-      const m = /<div data-id="([^"]+)" data-type="text"[^>]*><p[^>]*>([^<]{2,})</.exec(markup);
-      if (!m) return;
+      const m = TEXT_LAYER.exec(markup);
+      if (!m) return ctx.skip();
       const [whole, id, txt] = m;
       const p = await plan(markup.replace(whole!, whole!.replace(`>${txt}<`, `>${txt}!edited<`)));
       expect(p.changes.map((c) => c.type)).toEqual(['mod-obj']);
@@ -61,13 +71,10 @@ describe('targeted edits on fixtures', () => {
       expect(JSON.stringify(p.changes)).toContain('!edited');
     });
 
-    it(`${name}: one colour edit = one mod-obj`, async () => {
+    it(`${name}: one colour edit = one mod-obj`, async (ctx) => {
       const { file, markup, plan } = await load(name);
-      const m =
-        /<div data-id="([^"]+)" data-type="(?:rect|frame|circle)"[^>]*style="[^"]*background-color:(#[0-9a-f]{6})[;"]/.exec(
-          markup,
-        );
-      if (!m) return;
+      const m = COLOUR_LAYER.exec(markup);
+      if (!m) return ctx.skip();
       const [whole, id, color] = m;
       const p = await plan(
         markup.replace(

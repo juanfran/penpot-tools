@@ -4,10 +4,11 @@
  * browser's positions through Penpot's layout pass.
  */
 import { describe, expect, it } from 'vitest';
-import { executeWrite, ReplicaStore, simulate } from '@penpot-tools/penpot-edit';
-import { FakePenpotClient, makeFile } from '@penpot-tools/penpot-edit/testing';
+import { simulate } from '@penpot-tools/penpot-edit';
+import { makeFile } from '@penpot-tools/penpot-edit/testing';
 import { planMarkupImport } from '../import.ts';
 import { pageObjects } from '../shapes.ts';
+import { writePlan } from './helpers.ts';
 
 type Rec = Record<string, any>;
 
@@ -24,19 +25,7 @@ async function written(markup: string) {
     string,
     Rec
   >;
-  const client = new FakePenpotClient([file]);
-  const store = new ReplicaStore(client);
-  const res = await executeWrite({
-    client,
-    store,
-    fileId: file.id,
-    plan,
-    journal: null,
-    lock: false,
-    validate: null,
-  });
-  expect(res.status, (res.warnings ?? []).join('\n')).toBe('written');
-  const after = pageObjects(await store.get(file.id), file.pageId) as Record<string, Rec>;
+  const after = pageObjects(await writePlan(file, plan), file.pageId) as Record<string, Rec>;
   return { planned, after };
 }
 
