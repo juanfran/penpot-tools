@@ -15,20 +15,9 @@ import {
 } from '@penpot-tools/penpot-edit';
 import type { Comment, CommentThread, GeomPoint } from '@penpot-tools/converter/types';
 import { CLIENT_NAME } from './client-name.ts';
-import { readStateSync } from './state.ts';
+import { getPenpotBase } from './state.ts';
 
-const DEFAULT_BASE = 'https://design.penpot.app';
 const RPC_TIMEOUT_MS = 30_000;
-
-/**
- * Penpot instance to talk to: `PENPOT_BASE_URL`, else the one the viewer
- * logged into (state file), else design.penpot.app. Read on every call so a
- * re-login in the viewer takes effect without restarting the MCP.
- */
-export function getPenpotBase(): string {
-  const base = process.env['PENPOT_BASE_URL'] ?? readStateSync().baseUrl ?? DEFAULT_BASE;
-  return base.replace(/\/+$/, '');
-}
 
 async function answer<T>(method: string, res: Response): Promise<T> {
   const text = await res.text().catch(() => '');
@@ -44,10 +33,14 @@ async function answer<T>(method: string, res: Response): Promise<T> {
   return (text ? JSON.parse(text) : null) as T;
 }
 
-async function rpcJson<T>(token: string, method: string, body: unknown): Promise<T> {
-  let res: Response;
+async function post(
+  token: string,
+  method: string,
+  body: unknown,
+  timeoutMs = RPC_TIMEOUT_MS,
+): Promise<Response> {
   try {
-    res = await fetchCommand(fetch, getPenpotBase(), method, {
+    return await fetchCommand(fetch, getPenpotBase(), method, {
       method: 'POST',
       headers: {
         Authorization: `Token ${token}`,
@@ -56,12 +49,15 @@ async function rpcJson<T>(token: string, method: string, body: unknown): Promise
         'x-client': CLIENT_NAME,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (cause) {
     throw new PenpotNetworkError(method, cause);
   }
-  return answer<T>(method, res);
+}
+
+async function rpcJson<T>(token: string, method: string, body: unknown): Promise<T> {
+  return answer<T>(method, await post(token, method, body));
 }
 
 /**
@@ -268,22 +264,7 @@ export function parseEventStream(text: string): Array<{ event: string; data: unk
  * `end` data; an `error` event throws `PenpotApiError`, like an error answer.
  */
 export async function rpcEventStream<T>(token: string, method: string, body: unknown): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetchCommand(fetch, getPenpotBase(), method, {
-      method: 'POST',
-      headers: {
-        Authorization: `Token ${token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        'x-client': CLIENT_NAME,
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(RPC_TIMEOUT_MS * 4),
-    });
-  } catch (cause) {
-    throw new PenpotNetworkError(method, cause);
-  }
+  const res = await post(token, method, body, RPC_TIMEOUT_MS * 4);
   if (!res.ok || !(res.headers.get('content-type') ?? '').includes('event-stream'))
     return answer<T>(method, res);
   const events = parseEventStream(await res.text());

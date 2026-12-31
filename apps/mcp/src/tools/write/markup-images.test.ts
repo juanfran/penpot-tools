@@ -3,7 +3,9 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PenpotApiError } from '@penpot-tools/penpot-edit';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { MediaInfo } from '../../runtime.ts';
 import {
   blockedAddress,
   fetchPublic,
@@ -12,7 +14,6 @@ import {
   readImageFile,
   uploadMarkupImages,
   type MarkupImagesOptions,
-  type UploadedImage,
 } from './markup-images.ts';
 
 // 1×1 PNG
@@ -26,7 +27,7 @@ const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"></sv
 function uploader() {
   const calls: string[] = [];
   let n = 0;
-  const upload = async (bytes: Uint8Array, name: string, type: string): Promise<UploadedImage> => {
+  const upload = async (bytes: Uint8Array, name: string, type: string): Promise<MediaInfo> => {
     calls.push(`${name}:${type}:${bytes.length}`);
     n++;
     return {
@@ -91,11 +92,12 @@ describe('every image is decoded before any upload', () => {
 
   it('an upload Penpot refuses: the error names what this call already uploaded', async () => {
     let n = 0;
-    const upload = async (_b: Uint8Array, name: string, type: string): Promise<UploadedImage> => {
+    const upload = async (_b: Uint8Array, name: string, type: string): Promise<MediaInfo> => {
       if (++n === 2)
-        throw new Error(
-          'Penpot refused upload-file-media-object (HTTP 400 invalid-image): ImageMagick said things',
-        );
+        throw new PenpotApiError('upload-file-media-object', 400, {
+          code: 'invalid-image',
+          hint: 'ImageMagick said things',
+        });
       return { id: '00000000-0000-0000-0000-000000000001', name, width: 1, height: 1, mtype: type };
     };
     const svg = `data:image/svg+xml;base64,${Buffer.from(SVG).toString('base64')}`;
@@ -295,7 +297,7 @@ describe('imageSources', () => {
 describe('uploadMarkupImages', () => {
   it('uploads data: URLs once per bytes and rewrites img src and url()', async () => {
     const { calls, upload } = uploader();
-    const known = new Map<string, UploadedImage>();
+    const known = new Map<string, MediaInfo>();
     const r = await images(
       `<img src="${DATA}"><img src='${DATA}'><div style="background:url(${DATA}) center/cover"></div>`,
       { upload, known },

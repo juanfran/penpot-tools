@@ -19,7 +19,7 @@ import {
 import { readSemanticsFromDisk, type SemanticRule } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { CodeCache, stateOf } from './code-cache.ts';
-import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
+import { imageUrlFor } from './penpot-api.ts';
 import {
   engine,
   fileRenderer,
@@ -30,6 +30,7 @@ import {
 } from './runtime.ts';
 import type { DesignCommentThread } from '@penpot-tools/converter/comments';
 import { flowsOf, overviewPrototype, type Flow } from './prototype.ts';
+import { getPenpotBase } from './state.ts';
 
 /** A font variant the page uses: listed instead of its ~35 KB @font-face block. */
 export interface FontUsage {

@@ -163,7 +163,7 @@ async function fontsText(
     fontStyle: unknown;
   }> = [];
   let error = '';
-  if (teamId && ctx.client.rpc)
+  if (teamId)
     custom = await ctx.client
       .rpc<typeof custom>('get-font-variants', { teamId })
       .catch((err: unknown) => {

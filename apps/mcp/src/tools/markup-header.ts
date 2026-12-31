@@ -5,7 +5,7 @@
  * (concurrent edits by others then fail their preconditions instead of
  * being reverted).
  */
-import type { EditableMarkupOptions } from '@penpot-tools/markup';
+import { splitTopLevel, type EditableMarkupOptions } from '@penpot-tools/markup';
 
 /** Serializer options shared by get_html(editable) and write_markup(patch). Must not diverge. */
 export const EDITABLE_OPTIONS: EditableMarkupOptions = { legend: false };
@@ -85,29 +85,6 @@ export function mediaForImport(
   return { markup: out, unknown: [...new Set(unknown)] };
 }
 
-/** `a; b(c; d); e` → declarations, splitting on `;` outside parentheses and quotes. */
-function declarations(style: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let quote = '';
-  let cur = '';
-  for (const ch of style) {
-    if (quote) {
-      if (ch === quote) quote = '';
-    } else if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === '(') depth++;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
-    else if (ch === ';' && depth === 0) {
-      if (cur.trim()) out.push(cur.trim());
-      cur = '';
-      continue;
-    }
-    cur += ch;
-  }
-  if (cur.trim()) out.push(cur.trim());
-  return out;
-}
-
 const PLACEMENT = new Set(['position', 'top', 'left', 'right', 'bottom', 'inset']);
 
 /**
@@ -130,7 +107,9 @@ export function keepRootPlace(markup: string): { markup: string; dropped: string
   if (!style) return { markup, dropped: [] };
   const dropped: string[] = [];
   const kept: string[] = [];
-  for (const d of declarations(style[2]!)) {
+  for (const raw of splitTopLevel(style[2]!, ';')) {
+    const d = raw.trim();
+    if (!d) continue;
     const i = d.indexOf(':');
     const prop = d.slice(0, i).trim().toLowerCase();
     const value = d.slice(i + 1).trim();

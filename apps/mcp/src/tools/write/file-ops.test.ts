@@ -180,7 +180,6 @@ describe('pages file ops', () => {
     const late = await pages({ fileId: work.id, ops: [{ op: 'restore-file' }] });
     expect(late.text).toContain('restored a second time');
     expect(h!.penpot.calls('restore-deleted-team-files')).toHaveLength(4);
-    await new Promise((r) => setTimeout(r, 300));
 
     // long after the deletion (here: past the watch) one restore is enough, no wait, no warning
     await pages({ fileId: work.id, ops: [{ op: 'delete-file', confirm: 'Scratch' }] });
@@ -189,7 +188,7 @@ describe('pages file ops', () => {
     const later = await pages({ fileId: work.id, ops: [{ op: 'restore-file' }] });
     expect(Date.now() - t0).toBeLessThan(300);
     expect(later.text).not.toContain('second time');
-    expect(later.text).not.toContain('warning');
+    expect(later.text).not.toMatch(/warning|could not be confirmed/);
     expect(h!.penpot.calls('restore-deleted-team-files')).toHaveLength(5);
 
     // deleted elsewhere (the editor, another session): its age is read off willBeDeletedAt
@@ -211,7 +210,6 @@ describe('pages file ops', () => {
     expect(res.text).toContain(
       'Penpot copies the components, colours and typographies each of the 1 file(s) using it ("Viewer file") (and the 1 in the trash) uses from it into that file as local assets, unlinks them, and unshares it',
     );
-    expect(res.text).not.toContain('lose their main');
     h!.penpotClient.deleteJobMs = 20;
     const forced = await pages({
       fileId: work.id,

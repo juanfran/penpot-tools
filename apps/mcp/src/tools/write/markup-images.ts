@@ -30,8 +30,15 @@ import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { basename, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseHtml, parseStyle, type MElement, type MNode } from '@penpot-tools/markup';
-import { sniffImageType } from '@penpot-tools/penpot-edit';
+import {
+  decodeEntities,
+  parseHtml,
+  parseStyle,
+  type MElement,
+  type MNode,
+} from '@penpot-tools/markup';
+import { PenpotApiError, sniffImageType } from '@penpot-tools/penpot-edit';
+import type { MediaInfo } from '../../runtime.ts';
 import { decodeImages, drawnMarkers, type DecodeResult } from './image-decode.ts';
 
 export const IMAGE_LIMITS = {
@@ -46,23 +53,15 @@ export const IMAGE_LIMITS = {
   redirects: 3,
 };
 
-export interface UploadedImage {
-  id: string;
-  name: string;
-  width: number;
-  height: number;
-  mtype: string;
-}
-
 export interface MarkupImagesOptions {
   /**
    * Uploads the bytes, when the write calls `commit`: until then new images
    * have made-up ids (sized from their pixels). Absent: a dry run (ids are
    * made up, nothing is uploaded).
    */
-  upload?: (bytes: Uint8Array, name: string, type: string) => Promise<UploadedImage>;
+  upload?: (bytes: Uint8Array, name: string, type: string) => Promise<MediaInfo>;
   /** Hash → media already uploaded to this file (reused, filled with new uploads). */
-  known?: Map<string, UploadedImage>;
+  known?: Map<string, MediaInfo>;
   /**
    * The viewport width the write lays the markup out in (its media queries
    * resolve against it; default 1440, a page import's).
@@ -79,7 +78,7 @@ export interface MarkupImagesOptions {
 export interface MarkupImagesResult {
   markup: string;
   /** Media of the rewritten sources (id → size / type), for the builder. */
-  media: Record<string, UploadedImage>;
+  media: Record<string, MediaInfo>;
   /** One per source that could not be used, naming its element. */
   failures: string[];
   /**
@@ -242,21 +241,6 @@ function attr(tag: string, name: string): string | undefined {
   return m ? (m[1] ?? m[2] ?? m[3]) : undefined;
 }
 
-function decodeAttr(v: string): string {
-  return v
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
-}
-
-/** A write with images to upload on a client that cannot (`upload_media` too). */
-export const CANNOT_UPLOAD = 'this client cannot upload media.';
-
-/** What a source whose bytes are no image fails with (`upload_media` too). */
-export const NOT_AN_IMAGE = 'not a PNG, JPEG, GIF, WebP or SVG image (checked its bytes)';
-
 const sizeText = (n: number) =>
   n >= 1024 * 1024
     ? `${Math.round(n / 1024 / 1024)} MB`
@@ -296,13 +280,13 @@ export async function uploadMarkupImages(
   const callSignal = AbortSignal.timeout(limits.callTimeoutMs);
   const sources = await usedSources(markup, imageSources(markup), opts);
   const failures: string[] = [];
-  const media: Record<string, UploadedImage> = {};
+  const media: Record<string, MediaInfo> = {};
   const failed: string[] = [];
   if (!sources.length)
     return { markup, media, failures, only: () => {}, dryRunSummary: () => undefined };
-  const byUrl = new Map<string, UploadedImage>();
-  const byHash = new Map<string, UploadedImage>();
-  const pending: Array<{ m: UploadedImage; bytes: Uint8Array; hash: string; label: string }> = [];
+  const byUrl = new Map<string, MediaInfo>();
+  const byHash = new Map<string, MediaInfo>();
+  const pending: Array<{ m: MediaInfo; bytes: Uint8Array; hash: string; label: string }> = [];
   const fail = (s: Source, why: string) => {
     failed.push(s.url);
     failures.push(
@@ -324,7 +308,7 @@ export async function uploadMarkupImages(
       if (total > limits.total)
         throw new Error(`the images add up to more than ${sizeText(limits.total)}`);
       const type = sniffImageType(bytes);
-      if (!type) throw new Error(NOT_AN_IMAGE);
+      if (!type) throw new Error('not a PNG, JPEG, GIF, WebP or SVG image (checked its bytes)');
       const head = type === 'image/svg+xml' ? undefined : imageSize(bytes, type);
       if (head && head.width * head.height > limits.maxPixels)
         throw new Error(
@@ -347,26 +331,22 @@ export async function uploadMarkupImages(
       fail(s, 'not a valid image: the browser cannot decode it');
       continue;
     }
-    try {
-      const hash = createHash('sha256').update(bytes).digest('hex');
-      let m = byHash.get(hash) ?? opts.known?.get(hash);
-      const size =
-        d.width > 0 && d.height > 0
-          ? { width: d.width, height: d.height }
-          : (imageSize(bytes, type) ?? { width: 100, height: 100 });
-      if (m) {
-        if (!counted.has(m.id)) counted.set(m.id, { reused: true, bytes: 0 });
-      } else {
-        m = { id: randomUUID(), name, mtype: type, ...size };
-        pending.push({ m, bytes, hash, label: s.label });
-      }
-      if (!counted.has(m.id)) counted.set(m.id, { reused: false, bytes: bytes.length });
-      byHash.set(hash, m);
-      byUrl.set(s.url, m);
-      media[m.id] = m;
-    } catch (err) {
-      fail(s, (err as Error).message);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    let m = byHash.get(hash) ?? opts.known?.get(hash);
+    const size =
+      d.width > 0 && d.height > 0
+        ? { width: d.width, height: d.height }
+        : (imageSize(bytes, type) ?? { width: 100, height: 100 });
+    if (m) {
+      if (!counted.has(m.id)) counted.set(m.id, { reused: true, bytes: 0 });
+    } else {
+      m = { id: randomUUID(), name, mtype: type, ...size };
+      pending.push({ m, bytes, hash, label: s.label });
     }
+    if (!counted.has(m.id)) counted.set(m.id, { reused: false, bytes: bytes.length });
+    byHash.set(hash, m);
+    byUrl.set(s.url, m);
+    media[m.id] = m;
   }
   const dropped = new Set(failed);
   const out = rewrite(markup, (url) => {
@@ -400,19 +380,22 @@ export async function uploadMarkupImages(
       const again = [...counted].filter(([id, c]) => c.reused && kept(id)).length;
       const sent = pending.filter((p) => kept(p.m.id));
       for (const p of sent) {
-        let real: UploadedImage;
+        let real: MediaInfo;
         try {
           real = await upload!(p.bytes, p.m.name, p.m.mtype);
         } catch (err) {
           // Penpot has no call that deletes a media object: say what is
           // left (its file cleanup purges media no layer uses)
-          const msg = (err as Error).message;
-          const why = /\(HTTP \d+ ([\w-]+)\)/.exec(msg)?.[1] ?? msg.split(':')[0];
+          const why =
+            err instanceof PenpotApiError
+              ? (err.code ?? `HTTP ${err.status}`)
+              : (err as Error).message.split(':')[0];
           throw new Error(
             `Penpot refused the image of ${p.label} (${why}). Nothing was written` +
               (uploadedLabels.length
                 ? `; ${unusedUploads(uploadedLabels.length, 'this call uploaded', `(${uploadedLabels.join('; ')})`)} (${unusedUploadsTail(uploadedLabels.length)})`
                 : ''),
+            { cause: err },
           );
         }
         opts.known?.set(p.hash, real);
@@ -474,7 +457,7 @@ const TEXT_REGION_RE = new RegExp(
 );
 
 function rewriteMarkup(markup: string, to: (url: string) => string | null | undefined): string {
-  const swap = (raw: string) => to(decodeAttr(raw.trim()));
+  const swap = (raw: string) => to(decodeEntities(raw.trim()));
   let out = markup.replace(IMG_TAG_RE, (tag) =>
     tag.replace(
       /(\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
@@ -669,12 +652,12 @@ function get(
  */
 export function fetchPublic(
   url: string,
-  opts: Pick<MarkupImagesOptions, 'blocked' | 'resolveHost'> & { accept: string; cap: number },
+  opts: Pick<MarkupImagesOptions, 'blocked'> & { accept: string; cap: number },
 ): Promise<{ bytes: Uint8Array; name: string }> {
   return fetchImage(
     url,
     { ...IMAGE_LIMITS, perImage: opts.cap },
-    { blocked: opts.blocked, resolveHost: opts.resolveHost } as MarkupImagesOptions,
+    { blocked: opts.blocked },
     AbortSignal.timeout(IMAGE_LIMITS.callTimeoutMs),
     opts.accept,
   );

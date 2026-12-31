@@ -43,7 +43,7 @@ import { rpcEventStream } from '../../penpot-api.ts';
 import { engine, forgetFontCatalog, type EngineContext } from '../../runtime.ts';
 import { fileRestored, forgetFile, noteAgentWrite } from '../../session.ts';
 import { requireWriteToken } from '../../state.ts';
-import { draftsProject, rpcOf } from '../files.ts';
+import { draftsProject, rpcOf, type ProjectRow, type TeamRow } from '../files.ts';
 import { fail, firstOfElided, ok, type ToolResult } from '../result.ts';
 import { pageName, resolveIds, StaleSelectionError, viewerNow } from '../target.ts';
 
@@ -101,17 +101,11 @@ const deletions = new Map<string, { at: number; shared: boolean; consumers: stri
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function rpc(ctx: EngineContext) {
-  const r = rpcOf(ctx);
-  if (!r) throw new Error('this Penpot client cannot call file commands.');
-  return r;
-}
-
 /** The call's file, the engine with a token that may write it, and its RPC. */
 async function writeTarget(fileIdArg: string | undefined) {
   const ids = await resolveIds({ fileId: fileIdArg });
   const ctx = await engine(await requireWriteToken(ids.fileId));
-  return { ids, ctx, call: rpc(ctx) };
+  return { ids, ctx, call: rpcOf(ctx) };
 }
 
 const when = (iso: unknown) =>
@@ -119,11 +113,16 @@ const when = (iso: unknown) =>
 
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
-/** A projectId that cannot be one: refused here, not by Penpot's HTTP 400. */
-const notProjectId = (op: Op, projectId: string) =>
-  fail(
-    `pages: ${op.op}: projectId ${JSON.stringify(projectId)} is not a project id: list_files lists them (list_files({trashOf: teamId}) the deleted ones).`,
-  );
+/** The op's projectId; one that cannot be one is refused here, not by Penpot's HTTP 400. */
+function projectIdOf(op: Op, hint = ''): string {
+  const id = text(op['projectId']);
+  if (!id) throw new Error(`${op.op} needs projectId${hint}.`);
+  if (!UUID_RE.test(id))
+    throw new Error(
+      `${op.op}: projectId ${JSON.stringify(id)} is not a project id: list_files lists them (list_files({trashOf: teamId}) the deleted ones).`,
+    );
+  return id;
+}
 
 export async function runFileOp(
   op: Op,
@@ -172,8 +171,7 @@ export async function runFileOp(
 async function createFile(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
   const name = text(op['name']);
   if (!name) return fail('pages: create-file needs a non-empty name.');
-  let projectId = typeof op['projectId'] === 'string' ? op['projectId'] : undefined;
-  if (projectId && !UUID_RE.test(projectId.trim())) return notProjectId(op, projectId);
+  let projectId: string | undefined = op['projectId'] ? projectIdOf(op) : undefined;
   const ctx = await engine();
   if (!projectId) {
     // The file is gone (a stale viewer selection): never guess a project.
@@ -202,7 +200,6 @@ async function createFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
     if (!projectId) return fail('pages: create-file: pass projectId (the current file has none).');
   }
   if (dryRun) return ok(`pages: dry run: would create file "${name}" in project ${projectId}.`);
-  if (!ctx.client.createFile) return fail('pages: this client cannot create files.');
   const f = await ctx.client.createFile(projectId as Uuid, name);
   const created = await ctx.store.get(f.id);
   const first = created.data.pages[0] as string;
@@ -222,7 +219,6 @@ async function renameFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
   const token = await requireWriteToken(ids.fileId);
   const ctx = await engine(token);
   if (dryRun) return ok(`pages: dry run: would rename file ${ids.fileId} to "${name}".`);
-  if (!ctx.client.renameFile) return fail('pages: this client cannot rename files.');
   await ctx.client.renameFile(ids.fileId as Uuid, name);
   ctx.store.invalidate(ids.fileId as Uuid);
   noteAgentWrite(ids.fileId, undefined, 'written', callTarget()?.at);
@@ -239,7 +235,7 @@ interface DeletedRow {
   willBeDeletedAt?: string;
 }
 
-type Call = ReturnType<typeof rpc>;
+type Call = ReturnType<typeof rpcOf>;
 
 const trashOf = (call: Call, teamId: string) =>
   call<DeletedRow[]>('get-team-deleted-files', { teamId }).catch(() => [] as DeletedRow[]);
@@ -364,7 +360,7 @@ async function restoreFile(fileIdArg: string | undefined, dryRun: boolean | unde
     return fail('pages: restore-file needs fileId (the deleted file; never a guess).');
   const token = await requireWriteToken();
   const ctx = await engine(token);
-  const call = rpc(ctx);
+  const call = rpcOf(ctx);
   const teams = await call<Array<{ id: string; name: string }>>('get-teams', {});
   let found: { row: DeletedRow; team: { id: string; name: string } } | undefined;
   for (const team of teams) {
@@ -465,13 +461,7 @@ const MAX_FILE_NAME = 250;
  */
 async function copyName(call: Call, file: { name: string; projectId?: string }) {
   const used = new Set(
-    file.projectId
-      ? (
-          await call<Array<{ name: string }>>('get-project-files', {
-            projectId: file.projectId,
-          }).catch(() => [])
-        ).map((f) => f.name)
-      : [],
+    file.projectId ? (await projectFiles(call, file.projectId)).map((f) => f.name) : [],
   );
   for (let n = 1; ; n++) {
     const suffix = ` (copy${n > 1 ? ` ${n}` : ''})`;
@@ -499,9 +489,7 @@ async function duplicateFile(op: Op, fileIdArg: string | undefined, dryRun: bool
 }
 
 async function moveFile(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
-  const projectId = text(op['projectId']);
-  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
-  if (!projectId) return fail('pages: move-file needs projectId (list_files lists the projects).');
+  const projectId = projectIdOf(op, ' (list_files lists the projects)');
   const { ids, ctx, call } = await writeTarget(fileIdArg);
   const file = await ctx.store.get(ids.fileId as Uuid);
   if (file.projectId === projectId)
@@ -523,11 +511,7 @@ async function moveFile(op: Op, fileIdArg: string | undefined, dryRun: boolean |
       : [];
   const sameProject = new Set(
     consumers.length && file.projectId
-      ? (
-          await call<Array<{ id: string }>>('get-project-files', {
-            projectId: file.projectId,
-          }).catch(() => [])
-        ).map((f) => f.id)
+      ? (await projectFiles(call, file.projectId)).map((f) => f.id)
       : [],
   );
   const unlinked = consumers.filter((c) => sameProject.has(c.id));
@@ -559,30 +543,14 @@ async function moveFile(op: Op, fileIdArg: string | undefined, dryRun: boolean |
 
 // --- projects and teams -----------------------------------------------------
 
-interface ProjectRow {
-  id: string;
-  name: string;
-  teamId: string;
-  isDefault?: boolean;
-  /** Pinned by the token's profile (`update-project-pin`). */
-  isPinned?: boolean;
-  /** Set on a project in the trash (Penpot still lists it). */
-  deletedAt?: string | null;
-}
-
 /** The team's live projects (`get-projects` lists those in the trash too). */
 const liveProjects = async (call: Call, teamId: string) =>
   (await call<ProjectRow[]>('get-projects', { teamId })).filter((p) => !p.deletedAt);
-interface TeamRow {
-  id: string;
-  name: string;
-  isDefault?: boolean;
-}
 
 /** The account's engine and RPC (no file involved). */
 async function account() {
   const ctx = await engine(await requireWriteToken());
-  return { ctx, call: rpc(ctx) };
+  return { ctx, call: rpcOf(ctx) };
 }
 
 async function teamRow(call: Call, teamId: string): Promise<TeamRow | undefined> {
@@ -641,11 +609,9 @@ async function createProject(op: Op, fileIdArg: string | undefined, dryRun: bool
 }
 
 async function renameProject(op: Op, dryRun: boolean | undefined) {
-  const projectId = text(op['projectId']);
-  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
+  const projectId = projectIdOf(op, ' and a non-empty name');
   const name = text(op['name']);
-  if (!projectId || !name)
-    return fail('pages: rename-project needs projectId and a non-empty name.');
+  if (!name) return fail('pages: rename-project needs projectId and a non-empty name.');
   const { call } = await account();
   const p = await projectRow(call, projectId);
   if (!p) return notListed(`project ${projectId}`);
@@ -668,9 +634,7 @@ async function renameProject(op: Op, dryRun: boolean | undefined) {
  * project; anyone who can read the project may pin it.
  */
 async function pinProject(op: Op, dryRun: boolean | undefined, pinned: boolean) {
-  const projectId = text(op['projectId']);
-  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
-  if (!projectId) return fail(`pages: ${op.op} needs projectId.`);
+  const projectId = projectIdOf(op);
   const { call } = await account();
   const p = await projectRow(call, projectId);
   if (!p) return notListed(`project ${projectId}`);
@@ -695,13 +659,10 @@ async function pinProject(op: Op, dryRun: boolean | undefined, pinned: boolean) 
  * through their files: one with no file in the trash cannot be restored.
  */
 async function restoreProject(op: Op, dryRun: boolean | undefined) {
-  const projectId = text(op['projectId']);
-  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
-  if (!projectId)
-    return fail('pages: restore-project needs projectId (list_files({trashOf}) lists them).');
+  const projectId = projectIdOf(op, ' (list_files({trashOf}) lists them)');
   const token = await requireWriteToken();
   const ctx = await engine(token);
-  const call = rpc(ctx);
+  const call = rpcOf(ctx);
   const teams = await call<Array<{ id: string; name: string }>>('get-teams', {});
   let found: { team: { id: string; name: string }; project: ProjectRow } | undefined;
   for (const team of teams) {
@@ -792,9 +753,7 @@ async function bulkDeleteRisks(
 }
 
 async function deleteProject(op: Op, dryRun: boolean | undefined) {
-  const projectId = text(op['projectId']);
-  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
-  if (!projectId) return fail('pages: delete-project needs projectId.');
+  const projectId = projectIdOf(op);
   const { ctx, call } = await account();
   const p = await projectRow(call, projectId);
   if (!p) return notListed(`project ${projectId}`);
@@ -847,15 +806,13 @@ async function deleteProject(op: Op, dryRun: boolean | undefined) {
 async function createTeam(op: Op, dryRun: boolean | undefined) {
   const name = text(op['name']);
   if (!name) return fail('pages: create-team needs a non-empty name.');
-  const { call } = await account();
+  const { ctx, call } = await account();
   if (dryRun) return ok(`pages: dry run: would create team "${name}" (you its owner).`);
   const team = await call<TeamRow>('create-team', { name });
-  const drafts = (
-    await call<ProjectRow[]>('get-projects', { teamId: team.id }).catch(() => [])
-  ).find((p) => p.isDefault);
+  const drafts = await draftsProject(ctx, team.id);
   return ok(
     `pages: created team "${team.name}" ${team.id} (you are its owner)` +
-      (drafts ? `; its default project (Drafts): ${drafts.id}` : '') +
+      (drafts ? `; its default project (Drafts): ${drafts}` : '') +
       `. create-project {name, teamId:"${team.id}"} or create-file {name, projectId} next. ${NOT_UNDOABLE}: delete-team {teamId:"${team.id}", confirm:${JSON.stringify(team.name)}} removes it.`,
   );
 }
@@ -967,8 +924,8 @@ function textsUsing(file: ReplicaFile, fontIds: ReadonlySet<string>): number {
 async function deleteFont(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
   const family = text(op['family']);
   if (!family) return fail('pages: delete-font needs family (list_assets kind fonts lists them).');
-  const weight = op['weight'] === undefined ? undefined : Number(op['weight']);
-  const style = op['style'] === undefined ? undefined : String(op['style']);
+  const weight = op['weight'] as number | undefined;
+  const style = op['style'] as string | undefined;
   let teamId = text(op['teamId']);
   let file: ReplicaFile | undefined;
   let ctx: EngineContext;
@@ -982,7 +939,7 @@ async function deleteFont(op: Op, fileIdArg: string | undefined, dryRun: boolean
     ctx = (await account()).ctx;
     if (fileIdArg) file = await ctx.store.get(fileIdArg as Uuid).catch(() => undefined);
   }
-  const call = rpc(ctx);
+  const call = rpcOf(ctx);
   const all = await call<FontVariantRow[]>('get-font-variants', { teamId });
   const ofFamily = all.filter((v) => v.fontFamily === family);
   if (!ofFamily.length) {
@@ -1052,7 +1009,7 @@ export interface VersionRow {
 }
 
 async function versionsOf(ctx: EngineContext, fileId: string): Promise<VersionRow[]> {
-  const rows = await rpc(ctx)<VersionRow[]>('get-file-snapshots', { fileId });
+  const rows = await rpcOf(ctx)<VersionRow[]>('get-file-snapshots', { fileId });
   return [...(rows ?? [])].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
@@ -1077,15 +1034,15 @@ export async function versionsReport(ctx: EngineContext, fileId: string): Promis
 }
 
 /** A version by id, or by its label when exactly one has it. */
-function pickVersion(list: readonly VersionRow[], ref: string): VersionRow {
+function pickVersion(list: readonly VersionRow[], ref: string, op: string): VersionRow {
   const byId = list.find((v) => v.id === ref);
   if (byId) return byId;
   const byLabel = list.filter((v) => v.label === ref);
   if (byLabel.length === 1) return byLabel[0]!;
   throw new Error(
     byLabel.length
-      ? `${byLabel.length} versions are labelled "${ref}": pass the id (${byLabel.map((v) => v.id).join(', ')}).`
-      : `no version "${ref}" (list_files({versionsOf}) lists them).`,
+      ? `${op}: ${byLabel.length} versions are labelled "${ref}": pass the id (${byLabel.map((v) => v.id).join(', ')}).`
+      : `${op}: no version "${ref}" (list_files({versionsOf}) lists them).`,
   );
 }
 
@@ -1104,12 +1061,7 @@ async function versionOp(op: Op, fileIdArg: string | undefined, dryRun: boolean 
   const ref = text(op['id']);
   if (!ref) return fail(`pages: ${op.op} needs id (a version id or its exact label).`);
   const list = await versionsOf(ctx, fileId);
-  let v: VersionRow;
-  try {
-    v = pickVersion(list, ref);
-  } catch (err) {
-    return fail(`pages: ${op.op}: ${(err as Error).message}`);
-  }
+  const v = pickVersion(list, ref, op.op);
   if (op.op === 'rename-version') {
     const label = text(op['label']);
     if (!label) return fail('pages: rename-version needs a non-empty label.');

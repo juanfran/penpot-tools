@@ -30,7 +30,7 @@ import { prepareOutputPath, saveBytes, saveScreenshot } from './screenshot.ts';
 import { exportTokens, pageTokensCss } from './tokens-export.ts';
 import { unlinkedSourceNote } from './tools/token-source-note.ts';
 import { encodeRaster, RASTER_MIME, rasterFormatOf, type RasterFormat } from './render/encode.ts';
-import { requireSelection, requireToken, type McpSelection } from './state.ts';
+import { requireToken, type McpSelection } from './state.ts';
 import { sessionWhy } from './call-notices.ts';
 import { registerGuideResources } from './resources.ts';
 import { withRenderPrewarm } from './render/session-prewarm.ts';
@@ -348,10 +348,6 @@ export function createServer(opts: CreateServerOptions): McpServer {
 }
 
 /**
- * An outlined get_html keeps the design comments' header (counts) only:
- * each part's code carries the threads on it.
- */
-/**
  * The whole answer's size for the outline. Code over maxChars is left
  * unformatted, so its length is a lower bound (formatting adds 3–35 %): for a
  * layer, its unformatted code is swapped for the export's own model of the
@@ -376,6 +372,10 @@ function wholeSize(
   return { total: Math.max(length, length - raw + modelled) };
 }
 
+/**
+ * An outlined get_html keeps the design comments' header (counts) only:
+ * each part's code carries the threads on it.
+ */
 function commentCount(comments: string): string {
   const head = /\n## Design comments[^\n]*(\n_[^\n]*_)?/.exec(comments)?.[0] ?? '';
   return head && !head.includes('_') ? `${head}\n_With each part's code, or get_comments._` : head;
@@ -416,9 +416,14 @@ function registerReadTools(server: McpServer): void {
       const viewer = await viewerNow();
       const session = w ? sessionLine(w, viewer.selection, viewer.at) : '';
       // (an unreadable state file: the selection last seen, as every call)
-      if (!w && !viewer.selection) await requireSelection();
       const sel = viewer.selection;
-      if (!sel) return ok(`no viewer selection${session}`);
+      if (!sel) {
+        if (!w)
+          throw new Error(
+            'No active selection: nothing is open in the penpot-tools viewer. Pass fileId/pageId (list_files lists the files).',
+          );
+        return ok(`no viewer selection${session}`);
+      }
       // No token yet: the selection is still worth returning.
       const status = await engine().then(
         (ctx) => fileStatus(ctx, sel.fileId),

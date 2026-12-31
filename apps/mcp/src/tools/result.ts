@@ -5,7 +5,7 @@
  * every issue), and the engine notices of the call (`call-notices.ts`) are
  * attached to its result as `warning:` lines.
  */
-import { PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
+import { PenpotApiError } from '@penpot-tools/penpot-edit';
 import {
   callFiles,
   callTarget,
@@ -21,7 +21,7 @@ import { seeLine } from '../resources.ts';
 import { shortIdsEnabled } from '../runtime.ts';
 import { fileNotFound } from '../session.ts';
 import { expandShortIds, hasShortIds, shortenIds } from '../short-ids.ts';
-import { connectedAs, explainPenpotError, noteTokenAnswer, PenpotAccessError } from '../state.ts';
+import { connectedAs, explainPenpotError, noteTokenAnswer } from '../state.ts';
 import { fileOfIds, namingPages, resolvePageNames } from './target.ts';
 
 export interface ToolResult {
@@ -36,6 +36,10 @@ export const fail = (text: string): ToolResult => ({
   content: [{ type: 'text', text }],
   isError: true,
 });
+
+/** The text of a result, without its images. */
+export const textOf = (r: ToolResult): string =>
+  r.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n');
 
 /** Lines of a planner refusal (`PlanError.errors`, `MarkupError.issues`, `SelectorError.errors`). */
 function issuesOf(err: unknown): string[] | undefined {
@@ -82,7 +86,6 @@ export function seeAlso(tool: string, err: unknown, text: string): string {
 
 /** `account`: who is connected (`connectedAs`), told on a 404. */
 export function errorText(err: unknown, tool: string, account?: string): string {
-  if (err instanceof PenpotAccessError) return `${tool}: ${err.message}`;
   if (err instanceof PenpotApiError) {
     const explained = explainPenpotError({
       method: err.method,
@@ -93,7 +96,6 @@ export function errorText(err: unknown, tool: string, account?: string): string 
     const missing = err.status === 404 && tool !== 'list_files' ? ` ${accessHint(account)}` : '';
     return `${tool}: ${explained.message}${hint}${missing}`;
   }
-  if (err instanceof PenpotNetworkError) return `${tool}: ${err.message}`;
   const issues = issuesOf(err);
   if (issues?.length) {
     const name = (err as Error).name;
