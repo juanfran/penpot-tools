@@ -456,9 +456,26 @@ const TEXT_REGION_RE = new RegExp(
   'gi',
 );
 
+/**
+ * A url() as the markup spells it: in an attribute its quotes can be entities
+ * (server-rendered React writes `&#x27;`).
+ */
+const RAW_URL_RE = (() => {
+  const double = '(?:&quot;|&#0*34;|&#x0*22;)';
+  const single = '(?:&apos;|&#0*39;|&#x0*27;)';
+  return new RegExp(
+    `url\\(\\s*(?:"([^"]*)"|'([^']*)'|${double}([\\s\\S]*?)${double}|${single}([\\s\\S]*?)${single}|([^)\\s]*))\\s*\\)`,
+    'gi',
+  );
+})();
+
 function rewriteMarkup(markup: string, to: (url: string) => string | null | undefined): string {
-  const swap = (raw: string) => to(decodeEntities(raw.trim()));
-  let out = markup.replace(IMG_TAG_RE, (tag) =>
+  // as written first: the text of a <style> has no entities to decode
+  const swap = (raw: string) => {
+    const id = to(raw.trim());
+    return id === undefined ? to(decodeEntities(raw).trim()) : id;
+  };
+  const out = markup.replace(IMG_TAG_RE, (tag) =>
     tag.replace(
       /(\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
       (all, pre: string, a?: string, b?: string, c?: string) => {
@@ -467,14 +484,10 @@ function rewriteMarkup(markup: string, to: (url: string) => string | null | unde
       },
     ),
   );
-  out = out.replace(
-    /url\(\s*(?:(&quot;|"|')([\s\S]*?)\1|([^)\s]*))\s*\)/gi,
-    (all, _q: string, quoted?: string, bare?: string) => {
-      const id = swap(quoted ?? bare ?? '');
-      return id ? `url(${id})` : id === null ? 'none' : all;
-    },
-  );
-  return out;
+  return out.replace(RAW_URL_RE, (all, ...groups: (string | undefined)[]) => {
+    const id = swap(groups.slice(0, 5).find((g) => g !== undefined) ?? '');
+    return id ? `url(${id})` : id === null ? 'none' : all;
+  });
 }
 
 async function readSource(

@@ -1,8 +1,10 @@
 /**
  * In-process fake of the Penpot HTTP API, for tool-level tests: the profile,
- * the team and its permissions, comments, and a read of one file (what
- * `scripts/test-package.mts` renders through the published bundle). Writes go
- * to `TestPenpotClient` instead. It records every request so a test can
+ * the team and its permissions, comments, and a read of one file.
+ * `scripts/test-package.mts` also runs the published bundle against it: there
+ * the real client reads the file and, for its revision check, the project's
+ * files (`get-project-files`, asked by `get_screenshot`). Writes go to
+ * `TestPenpotClient` instead. It records every request so a test can
  * assert on what a tool sent.
  *
  * It models Penpot's observable behaviour, not its code:
@@ -362,6 +364,11 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
             },
           },
         };
+      }
+      case 'get-project-files': {
+        if (String(params['projectId'] ?? params['project-id']) !== file.projectId) return notFound;
+        const { id, name, revn, vern, projectId } = file;
+        return { status: 200, body: [{ id, name, revn, vern, projectId, modifiedAt: now() }] };
       }
       case 'get-comment-threads':
         if (fileParam !== file.id) return notFound;

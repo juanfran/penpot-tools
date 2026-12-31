@@ -240,6 +240,13 @@ type Call = ReturnType<typeof rpcOf>;
 const trashOf = (call: Call, teamId: string) =>
   call<DeletedRow[]>('get-team-deleted-files', { teamId }).catch(() => [] as DeletedRow[]);
 
+/** The files using a library; `unknown`: Penpot failed to say which. */
+interface Consumers {
+  live: Array<{ id: string; name: string }>;
+  trashed: number;
+  unknown?: boolean;
+}
+
 /**
  * The live files using `libraryId` (Penpot's references count the ones in
  * the trash too: those are left out).
@@ -248,23 +255,39 @@ async function consumersOf(
   call: Call,
   libraryId: string,
   teamId: string | undefined,
-): Promise<{ live: Array<{ id: string; name: string }>; trashed: number }> {
+): Promise<Consumers> {
   const refs = await libraryFileReferences(
     { rpc: (m, b) => call(m, b) } as Parameters<typeof libraryFileReferences>[0],
     libraryId as Uuid,
-  ).catch(() => []);
+  ).catch(() => undefined);
+  if (!refs) return { live: [], trashed: 0, unknown: true };
   if (!refs.length || !teamId) return { live: refs, trashed: 0 };
   const inTrash = new Set((await trashOf(call, teamId)).map((r) => r.id));
   const live = refs.filter((r) => !inTrash.has(r.id));
   return { live, trashed: refs.length - live.length };
 }
 
-async function isShared(call: Call, fileId: string, teamId: string | undefined) {
-  if (!teamId) return false;
-  const shared = await call<Array<{ id: string }>>('get-team-shared-files', { teamId }).catch(
-    () => [],
+/** The ids of the team's shared libraries; undefined when Penpot failed to list them. */
+const sharedFiles = (call: Call, teamId: string) =>
+  call<Array<{ id: string }> | null>('get-team-shared-files', { teamId }).then(
+    (rows) => new Set((rows ?? []).map((f) => f.id)),
+    () => undefined,
   );
-  return (shared ?? []).some((f) => f.id === fileId);
+
+/**
+ * Whether the file is a shared library, and who uses it. When Penpot fails
+ * to say whether it is shared, its users are asked for all the same.
+ */
+async function libraryUse(
+  call: Call,
+  file: { id: string; teamId?: string },
+): Promise<{ shared: boolean; users: Consumers }> {
+  const none = { shared: false, users: { live: [], trashed: 0 } };
+  if (!file.teamId) return none;
+  const shared = await sharedFiles(call, file.teamId);
+  if (shared && !shared.has(file.id)) return none;
+  const users = await consumersOf(call, file.id, file.teamId);
+  return { shared: !!shared || users.live.length + users.trashed > 0, users };
 }
 
 const names = (list: ReadonlyArray<{ name: string }>) =>
@@ -274,7 +297,9 @@ const names = (list: ReadonlyArray<{ name: string }>) =>
   );
 
 /** What deleting a shared library does to the files using it (Penpot's delete job). */
-function absorbNote(consumers: ReadonlyArray<{ name: string }>, trashed = 0): string {
+function absorbNote({ live: consumers, trashed, unknown }: Consumers): string {
+  if (unknown)
+    return 'Penpot copies what any file using it uses from it into that file as local assets, unlinks them, and unshares it (which files use it could not be checked)';
   const inTrash = trashed ? ` (and the ${trashed} in the trash)` : '';
   return consumers.length
     ? `Penpot copies the components, colours and typographies each of the ${consumers.length} file(s) using it (${names(consumers)})${inTrash} uses from it into that file as local assets, unlinks them, and unshares it`
@@ -288,19 +313,23 @@ async function deleteFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
   const file = await ctx.store.get(ids.fileId as Uuid);
   const what = `file "${file.name}" ${file.id}`;
   const viewer = (await viewerNow()).selection;
-  const shared = await isShared(call, file.id, file.teamId);
-  const users = shared ? await consumersOf(call, file.id, file.teamId) : { live: [], trashed: 0 };
+  const { shared, users } = await libraryUse(call, file);
   const consumers = users.live;
   const reasons = [
     ...(viewer?.fileId === file.id ? ['it is the file open in the viewer'] : []),
     ...(consumers.length
       ? [`it is a library ${consumers.length} file(s) use (${names(consumers)})`]
       : []),
+    ...(users.unknown
+      ? [
+          `${shared ? 'it is a shared library and ' : ''}Penpot failed to say which files use it as a library, so it could not be checked (sending the op again checks again)`,
+        ]
+      : []),
   ];
   const effect =
     `it moves ${what} (${file.data.pages.length} page(s)) to the team's trash, where Penpot purges it after the team's retention period (restore-file brings it back until then)` +
     (shared
-      ? `. As a shared library: ${absorbNote(consumers, users.trashed)}; a restore brings it back unshared and unlinked`
+      ? `. As a shared library: ${absorbNote(users)}; a restore brings it back unshared and unlinked`
       : '');
   const confirmed = op['confirm'] === file.name;
   if (dryRun)
@@ -313,7 +342,7 @@ async function deleteFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
     );
   if (reasons.length && op['force'] !== true)
     return fail(
-      `pages: delete-file refused: ${reasons.join('; ')}${consumers.length ? ` (${absorbNote(consumers, users.trashed)})` : ''}. Add force: true to delete ${what} anyway.`,
+      `pages: delete-file refused: ${reasons.join('; ')}${consumers.length || users.unknown ? ` (${absorbNote(users)})` : ''}. Add force: true to delete ${what} anyway.`,
     );
   await defaultWriteQueue.run(file.id, () => call('delete-file', { id: file.id }));
   deletions.set(file.id, { at: Date.now(), shared, consumers: consumers.map((c) => c.name) });
@@ -327,7 +356,7 @@ async function deleteFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
   return ok(
     `pages: deleted ${what}: in the team's trash${row?.willBeDeletedAt ? ` until ${when(row.willBeDeletedAt)}, when Penpot purges it` : ' until Penpot purges it'}.` +
       (shared
-        ? ` It was a shared library: ${absorbNote(consumers, users.trashed)} (in a few seconds, in the background); a restore brings it back unshared and unlinked.`
+        ? ` It was a shared library: ${absorbNote(users)} (in a few seconds, in the background); a restore brings it back unshared and unlinked.`
         : '') +
       ` ${NOT_UNDOABLE}: pages({fileId:"${file.id}", ops:[{op:"restore-file"}]}) restores it until then.` +
       (viewer?.fileId === file.id
@@ -461,7 +490,7 @@ const MAX_FILE_NAME = 250;
  */
 async function copyName(call: Call, file: { name: string; projectId?: string }) {
   const used = new Set(
-    file.projectId ? (await projectFiles(call, file.projectId)).map((f) => f.name) : [],
+    file.projectId ? ((await projectFiles(call, file.projectId)) ?? []).map((f) => f.name) : [],
   );
   for (let n = 1; ; n++) {
     const suffix = ` (copy${n > 1 ? ` ${n}` : ''})`;
@@ -505,13 +534,11 @@ async function moveFile(op: Op, fileIdArg: string | undefined, dryRun: boolean |
   // the source and destination projects only (move-files,
   // sql:delete-broken-relations): the moved file's own links to the old
   // team's libraries and, for a library, its users in its old project.
-  const consumers =
-    crossTeam && (await isShared(call, file.id, file.teamId))
-      ? (await consumersOf(call, file.id, file.teamId)).live
-      : [];
+  const users = crossTeam ? (await libraryUse(call, file)).users : undefined;
+  const consumers = users?.live ?? [];
   const sameProject = new Set(
     consumers.length && file.projectId
-      ? (await projectFiles(call, file.projectId)).map((f) => f.id)
+      ? ((await projectFiles(call, file.projectId)) ?? []).map((f) => f.id)
       : [],
   );
   const unlinked = consumers.filter((c) => sameProject.has(c.id));
@@ -524,10 +551,13 @@ async function moveFile(op: Op, fileIdArg: string | undefined, dryRun: boolean |
       (kept.length
         ? `; the ${kept.length} file(s) of the old team's other projects using it (${names(kept)}) keep their link, to a library now in another team`
         : '') +
+      (users?.unknown
+        ? '; which files use it as a library could not be checked (Penpot failed to say): those of its old project lose their link'
+        : '') +
       '. Moving it back does not relink what was dropped (library link does).'
     : '';
   if (dryRun) return ok(`pages: dry run: would move ${what}.${dropped}`);
-  if (consumers.length && op['force'] !== true)
+  if ((consumers.length || users?.unknown) && op['force'] !== true)
     return fail(
       `pages: move-file refused: ${what} goes to another team.${dropped} Add force: true to move it anyway.`,
     );
@@ -567,9 +597,10 @@ async function projectRow(call: Call, projectId: string): Promise<ProjectRow | u
   }
 }
 
+/** The project's files; undefined when Penpot failed to list them. */
 const projectFiles = (call: Call, projectId: string) =>
   call<Array<{ id: string; name: string }>>('get-project-files', { projectId }).catch(
-    () => [] as Array<{ id: string; name: string }>,
+    () => undefined,
   );
 
 const notListed = (what: string) =>
@@ -733,18 +764,21 @@ async function bulkDeleteRisks(
   const reasons: string[] = [];
   if (viewer?.fileId && ids.has(viewer.fileId))
     reasons.push(`it holds the file open in the viewer`);
-  const shared = new Set(
-    (await call<Array<{ id: string }>>('get-team-shared-files', { teamId }).catch(() => [])).map(
-      (f) => f.id,
-    ),
-  );
+  const shared = files.length ? await sharedFiles(call, teamId) : undefined;
   const libs: string[] = [];
+  const unchecked: string[] = [];
   for (const f of files) {
-    if (!shared.has(f.id)) continue;
-    const users = (await consumersOf(call, f.id, teamId)).live.filter((u) => !ids.has(u.id));
+    if (shared && !shared.has(f.id)) continue;
+    const { live, unknown } = await consumersOf(call, f.id, teamId);
+    if (unknown) unchecked.push(f.name);
+    const users = live.filter((u) => !ids.has(u.id));
     if (users.length)
       libs.push(`"${f.name}" (used by ${users.length} file(s) elsewhere: ${names(users)})`);
   }
+  if (unchecked.length)
+    reasons.push(
+      `Penpot failed to say which files elsewhere use ${names(unchecked.map((name) => ({ name })))} as a library, so it could not be checked`,
+    );
   if (libs.length)
     reasons.push(
       `it holds libraries files elsewhere use: ${libs.join(', ')}; Penpot copies what they use from them into those files as local assets and unlinks them`,
@@ -761,14 +795,22 @@ async function deleteProject(op: Op, dryRun: boolean | undefined) {
     return fail(
       `pages: delete-project: "${p.name}" ${projectId} is its team's default project (Drafts): Penpot cannot delete it. delete-file deletes its files one by one.`,
     );
-  const files = await projectFiles(call, projectId);
+  const listed = await projectFiles(call, projectId);
+  const files = listed ?? [];
   const what = `project "${p.name}" ${projectId}`;
   const risks = await bulkDeleteRisks(call, files, p.teamId);
+  if (!listed)
+    risks.reasons.push(
+      'Penpot failed to list its files, so what it holds could not be checked (sending the op again checks again)',
+    );
+  const its = listed ? `its ${files.length} file(s)` : 'its files (they could not be listed)';
   const effect =
-    `it moves ${what} and its ${files.length} file(s)${files.length ? ` (${names(files)})` : ''} to the team's trash, where Penpot purges them after the team's retention period` +
+    `it moves ${what} and ${its}${files.length ? ` (${names(files)})` : ''} to the team's trash, where Penpot purges them after the team's retention period` +
     (files.length
       ? ' (restore-project brings it back with its files until then; restore-file one of them)'
-      : ' (an empty project cannot be restored)');
+      : listed
+        ? ' (an empty project cannot be restored)'
+        : ' (restore-project brings it back with its files until then; an empty project cannot be restored)');
   const confirmed = op['confirm'] === p.name;
   if (dryRun)
     return ok(
@@ -788,14 +830,16 @@ async function deleteProject(op: Op, dryRun: boolean | undefined) {
     forgetFile(f.id);
   }
   return ok(
-    `pages: deleted ${what}: it and its ${files.length} file(s) are in the team's trash until Penpot purges them.` +
+    `pages: deleted ${what}: it and ${its} are in the team's trash until Penpot purges them.` +
       ` ${NOT_UNDOABLE}${
         files.length
           ? `: pages({ops:[{op:"restore-project", projectId:"${projectId}"}]}) brings it back with its files; pages({fileId:"${files[0]!.id}", ops:[{op:"restore-file"}]}) with that file only (its files: ${firstOfElided(
               files.map((f) => f.id),
               10,
             )})`
-          : ''
+          : listed
+            ? ''
+            : `: pages({ops:[{op:"restore-project", projectId:"${projectId}"}]}) brings it back with its files, if it had any`
       }.` +
       (risks.viewerInside
         ? ' The viewer still selects one of its files: calls without fileId fail until another file is opened.'
@@ -849,7 +893,12 @@ async function deleteTeam(op: Op, dryRun: boolean | undefined) {
     );
   const allProjects = await call<ProjectRow[]>('get-projects', { teamId });
   const projects = allProjects.filter((p) => !p.deletedAt);
-  const files = (await Promise.all(projects.map((p) => projectFiles(call, p.id)))).flat();
+  const listed = await Promise.all(projects.map((p) => projectFiles(call, p.id)));
+  const files = listed.flatMap((l) => l ?? []);
+  const unlisted = projects.filter((_, i) => !listed[i]);
+  const missing = unlisted.length
+    ? `, plus those of ${unlisted.length} project(s) whose files Penpot failed to list (${names(unlisted)})`
+    : '';
   // the team's trash goes with it: those can no longer be restored
   const trashedProjects = allProjects.length - projects.length;
   const trashedFiles = (await trashOf(call, teamId)).length;
@@ -861,21 +910,27 @@ async function deleteTeam(op: Op, dryRun: boolean | undefined) {
   const risks = await bulkDeleteRisks(call, files, teamId);
   const what = `team "${team.name}" ${teamId}`;
   const effect =
-    `it deletes ${what}: its ${projects.length} project(s) and ${files.length} file(s)${files.length ? ` (${names(files)})` : ''}${trash}, its fonts` +
+    `it deletes ${what}: its ${projects.length} project(s) and ${files.length} file(s)${files.length ? ` (${names(files)})` : ''}${missing}${trash}, its fonts` +
     (members ? `, and the access of its ${members.length} member(s)` : '') +
     `. Penpot has no way back for a team (its files are not restorable)`;
+  const reasons = [
+    ...(risks.viewerInside ? ['it holds the file open in the viewer'] : []),
+    ...(unlisted.length
+      ? ['Penpot failed to list some of its files, so what it holds could not be checked']
+      : []),
+  ];
   const confirmed = op['confirm'] === team.name;
   if (dryRun)
     return ok(
-      `pages: dry run: delete-team: ${effect}.${risks.viewerInside ? ' Needs force: true (it holds the file open in the viewer).' : ''}${confirmed ? '' : ` Needs confirm: ${JSON.stringify(team.name)} (the team's exact name).`}`,
+      `pages: dry run: delete-team: ${effect}.${reasons.length ? ` Needs force: true (${reasons.join('; ')}).` : ''}${confirmed ? '' : ` Needs confirm: ${JSON.stringify(team.name)} (the team's exact name).`}`,
     );
   if (!confirmed)
     return fail(
       `pages: delete-team refused: ${effect}. To confirm, send confirm: ${JSON.stringify(team.name)} (the team's exact name)${op['confirm'] !== undefined ? `; got ${JSON.stringify(op['confirm'])}` : ''}.`,
     );
-  if (risks.viewerInside && op['force'] !== true)
+  if (reasons.length && op['force'] !== true)
     return fail(
-      `pages: delete-team refused: it holds the file open in the viewer. Add force: true to delete ${what} anyway.`,
+      `pages: delete-team refused: ${reasons.join('; ')}. Add force: true to delete ${what} anyway.`,
     );
   await call('delete-team', { id: teamId });
   for (const f of files) {
@@ -883,7 +938,7 @@ async function deleteTeam(op: Op, dryRun: boolean | undefined) {
     forgetFile(f.id);
   }
   return ok(
-    `pages: deleted ${what} with its ${projects.length} project(s) and ${files.length} file(s)${trash}. Not in the undo journal, and Penpot cannot restore a team.` +
+    `pages: deleted ${what} with its ${projects.length} project(s) and ${files.length} file(s)${missing}${trash}. Not in the undo journal, and Penpot cannot restore a team.` +
       (risks.viewerInside
         ? ' The viewer still selects one of its files: calls without fileId fail until another file is opened.'
         : ''),

@@ -311,6 +311,37 @@ describe('uploadMarkupImages', () => {
     expect(again.summary).toMatch(/uploaded 0 images \(\+1 already uploaded\)/);
   });
 
+  it('rewrites a url() whatever entities its quotes and address are written with', async () => {
+    const quotes = ['&#x27;', '&#X0027;', '&#39;', '&#34;', '&#x22;', '&apos;', '&quot;'];
+    const spelled = (n: number) => svg(n).replaceAll('/', '&#x2F;');
+    const { calls, upload } = uploader();
+    const r = await images(
+      quotes
+        .map((q, i) => `<div style="height:9px;background-image:url(${q}${spelled(i)}${q})"></div>`)
+        .join('') +
+        `<div style="height:9px;background:url(${spelled(7)})"></div>` +
+        `<img src="${spelled(8)}">`,
+      { upload },
+    );
+    expect(r.failures).toEqual([]);
+    expect(calls).toHaveLength(9);
+    expect(r.markup.match(/url\(penpot-media:[^)]+\)/g)).toHaveLength(8);
+    expect(r.markup).toMatch(/<img src="penpot-media:/);
+    expect(r.markup).not.toContain('data:');
+  });
+
+  it('an entity in the text of a <style> is part of the address, as the browser reads it', async () => {
+    const address = `data:image/svg+xml;charset=utf-8,${SVG.replace('></svg>', '><text>&#8226;</text></svg>')}`;
+    const { calls, upload } = uploader();
+    const r = await images(
+      `<style>.a{height:9px;background-image:url('${address}')}</style><div class="a"></div>`,
+      { upload },
+    );
+    expect(r.failures).toEqual([]);
+    expect(calls).toHaveLength(1);
+    expect(r.markup).toContain('background-image:url(penpot-media:');
+  });
+
   it('reads absolute paths and file:// URLs; refuses special files and non-images', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mimg-'));
     writeFileSync(join(dir, 'a.svg'), SVG);

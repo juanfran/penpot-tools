@@ -45,6 +45,7 @@ import {
 import type { Page } from '@penpot-tools/converter/types';
 import {
   currentCall,
+  noteCallWarning,
   noteClientUsed,
   noteClientWarning,
   noteFileRead,
@@ -282,24 +283,35 @@ export async function markupTextOptions(
   return t && { ...t, renderer: await writeRenderer(ctx.client, teamId as Uuid | undefined) };
 }
 
-const catalogs = new Map<string, Promise<FontCatalog>>();
+/** Per team; undefined when the team's fonts could not be read. */
+const catalogs = new Map<string, Promise<FontCatalog | undefined>>();
 
-/** Builtin + Google fonts, plus the team's own fonts when they can be read (cached per team). */
-export function fontCatalog(ctx: EngineContext, teamId: string | undefined): Promise<FontCatalog> {
-  if (!teamId || config.textMeasurement === false) return Promise.resolve(penpotFontCatalog());
+/**
+ * Builtin + Google fonts, plus the team's own fonts (cached per team). When
+ * those cannot be read the call says so and the next one asks again.
+ */
+export async function fontCatalog(
+  ctx: EngineContext,
+  teamId: string | undefined,
+): Promise<FontCatalog> {
+  if (!teamId || config.textMeasurement === false) return penpotFontCatalog();
   const key = `${keyOf(ctx.baseUrl, ctx.token)}|${teamId}`;
   let p = catalogs.get(key);
   if (!p) {
     p = fetchTeamFonts({ baseUrl: ctx.baseUrl, token: ctx.token, teamId, clientName: CLIENT_NAME })
       .then((fonts) => (fonts.length ? catalogWithTeamFonts(fonts) : penpotFontCatalog()))
       .catch(() => {
-        // the next write asks again
         catalogs.delete(key);
-        return penpotFontCatalog();
+        return undefined;
       });
     catalogs.set(key, p);
   }
-  return p;
+  const catalog = await p;
+  if (catalog) return catalog;
+  noteCallWarning(
+    "the team's own fonts could not be read: texts in one of them were measured with a fallback font, so their size may be off.",
+  );
+  return penpotFontCatalog();
 }
 
 /**
