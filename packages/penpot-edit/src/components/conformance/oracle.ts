@@ -44,6 +44,10 @@ interface PwPage {
   evaluate<T>(fn: string | ((arg: never) => T), arg?: unknown): Promise<T>;
   waitForTimeout(ms: number): Promise<void>;
   on(ev: string, cb: (x: never) => void): void;
+  waitForResponse(
+    match: (res: { url(): string; ok(): boolean }) => boolean,
+    o?: { timeout?: number },
+  ): Promise<unknown>;
   close(): Promise<void>;
 }
 interface PwContext {
@@ -136,8 +140,47 @@ const PAGE_HELPERS = String.raw`
     const settled = status == null || c.name(status) === 'saved';
     return { status: status == null ? null : c.name(status), queued, crashed, clean: settled && queued === 0 && !crashed };
   };
+  // A linked library is in the store as a summary first, without its data.
+  const hasData = (id) => c.get(c.get(c.get(state(), kw('files')), uuid(id)), kw('data')) != null;
+  // Layout, text measuring and component sync still running (2.19 on: replays
+  // at once when there is none). Older releases do not track them.
+  const settled = () => {
+    const reflow = ns('app.main.data.workspace.reflow');
+    if (!reflow?.settled) return true;
+    let done = false;
+    reflow.settled(null).subscribe(() => { done = true; }).unsubscribe();
+    return done;
+  };
+  const commits = { n: 0, at: 0 };
+  globalThis.beicon.v2.core.subs_BANG_((ev) => {
+    if (globalThis.app.main.data.changes.commit_QMARK_(ev)) { commits.n++; commits.at = Date.now(); }
+  }, globalThis.app.main.store.stream);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Penpot saves 3 s after the last commit, or at once on force-persist. That
+  // also makes the editor commit the texts' position data: save until no
+  // commit comes.
+  const saveNow = async (timeout) => {
+    const deadline = Date.now() + timeout;
+    const until = async (done) => {
+      while (!done()) {
+        const st = { ...persistence(), settled: settled() };
+        if (st.crashed) throw new Error('Penpot workspace crashed: ' + JSON.stringify(st));
+        if (Date.now() > deadline) throw new Error('oracle: workspace never got clean: ' + JSON.stringify(st));
+        await sleep(20);
+      }
+    };
+    commits.at = Date.now();
+    for (;;) {
+      await until(() => settled() && Date.now() - commits.at >= 300);
+      const { n } = commits;
+      emit(kw('app.main.data.persistence/force-persist'));
+      await sleep(50);
+      await until(() => commits.n !== n || (persistence().clean && settled()));
+      if (commits.n === n) return;
+    }
+  };
   const validate = () => globalThis.debug.validate();
-  globalThis.__pt = { c, kw, uuid, set, oset, map, pt, ns, state, emit, toJs, objects, shape, ready, persistence, validate };
+  globalThis.__pt = { c, kw, uuid, set, oset, map, pt, ns, state, emit, toJs, objects, shape, ready, persistence, hasData, saveNow, validate };
 })();
 `;
 
@@ -186,7 +229,11 @@ export class PenpotOracle {
     this.page = this.context = this.browser = null;
   }
 
-  /** Open (or reopen, dropping editor state) the workspace on a file/page. */
+  /**
+   * Open (or reopen, dropping editor state) the workspace on a file/page, with
+   * the data of the libraries it uses loaded: without it the editor's sync
+   * changes nothing and still marks the library as synced.
+   */
   async open(fileId: string, pageId: string): Promise<void> {
     if (!this.context) throw new Error('oracle not started');
     await this.page?.close().catch(() => undefined);
@@ -245,7 +292,46 @@ export class PenpotOracle {
         );
       await page.waitForTimeout(250);
     }
-    // Libraries load after `workspace-ready`; give them a moment.
+    const libraries = await this.libraryIds(fileId);
+    await this.until(
+      `${JSON.stringify(libraries)}.every(globalThis.__pt.hasData)`,
+      `the data of the libraries ${libraries.join(', ')}`,
+    );
+    await this.waitIdle();
+  }
+
+  private async libraryIds(fileId: string): Promise<string[]> {
+    const res = await fetch(`${this.base}/api/rpc/command/get-file-libraries`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Token ${this.opts.token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'x-client': 'penpot-tools/conformance',
+      },
+      body: JSON.stringify({ fileId }),
+    });
+    if (!res.ok) throw new Error(`get-file-libraries ${fileId} → ${res.status}`);
+    return ((await res.json()) as Array<{ id: string }>).map((l) => l.id);
+  }
+
+  /** Wait until `js` (an expression over the workspace page) is true; throws after the deadline. */
+  private async until(js: string, what: string): Promise<void> {
+    const deadline = Date.now() + this.timeout;
+    while (!(await this.page!.evaluate<boolean>(js))) {
+      if (Date.now() > deadline) throw new Error(`oracle: timed out waiting for ${what}`);
+      await this.page!.waitForTimeout(100);
+    }
+  }
+
+  /** Dispatch an event and wait until the editor has called `command` for it and saved. */
+  async emitUntilCalled(build: string, command: string): Promise<void> {
+    if (!this.page) throw new Error('oracle: no page open');
+    const answered = this.page.waitForResponse(
+      (res) => res.url().includes(`/${command}`) && res.ok(),
+      { timeout: this.timeout },
+    );
+    await Promise.all([answered, this.emit(build)]);
     await this.waitIdle();
   }
 
@@ -255,21 +341,14 @@ export class PenpotOracle {
     return this.page.evaluate<T>(`(async () => { const P = globalThis.__pt; ${js} })()`);
   }
 
-  /** Wait until the editor has nothing pending to save. */
-  async waitIdle(minMs = 400): Promise<void> {
+  /**
+   * Save, and wait until the editor has nothing left to lay out, measure, sync
+   * or save. `minMs`: time to give first to what the editor may start by itself.
+   */
+  async waitIdle(minMs = 0): Promise<void> {
     if (!this.page) return;
     await this.page.waitForTimeout(minMs);
-    const deadline = Date.now() + this.timeout;
-    let stable = 0;
-    for (;;) {
-      const st = await this.page.evaluate<Rec>('globalThis.__pt.persistence()');
-      if (st['crashed']) throw new Error(`Penpot workspace crashed: ${JSON.stringify(st)}`);
-      stable = st['clean'] ? stable + 1 : 0;
-      if (stable >= 3) return;
-      if (Date.now() > deadline)
-        throw new Error(`oracle: workspace never got clean: ${JSON.stringify(st)}`);
-      await this.page.waitForTimeout(200);
-    }
+    await this.page.evaluate(`globalThis.__pt.saveNow(${this.timeout})`);
   }
 
   /** Dispatch an editor event built by `build` (JS returning the event) and wait for the save. */

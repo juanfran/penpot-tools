@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Runs every live conformance suite (tests against a real Penpot) one after
-// the other and prints a summary. Configuration is shared by all suites
+// Runs every live conformance suite (tests against a real Penpot) and prints
+// a summary. Configuration is shared by all suites
 // (packages/penpot-edit/src/testing/conformance-env.ts):
 //
 //   PENPOT_BASE_URL         instance root (default http://localhost:3450, the devenv)
@@ -8,8 +8,12 @@
 //   PENPOT_TEST_PROJECT_ID  project for throwaway files (default: devenv Drafts)
 //
 // Usage: pnpm test:conformance [--only a,b] [--skip a,b] [--bail] [--list]
-//        [--json <summary.json>] [--require-oracle]
+//        [--json <summary.json>] [--require-oracle] [--jobs <n>]
 // PENPOT_CONFORMANCE=1 is set for the children.
+//
+// `--jobs <n>` runs n suites at a time (default 1): each suite writes only to
+// files it creates. The output of a suite is then printed when it ends. Most
+// suites start a Chromium: mind the memory.
 //
 // `oracle` suites compare against Penpot's own editor and skip on a release
 // frontend build; `--require-oracle` (CI) makes that a failure instead
@@ -18,7 +22,7 @@
 // no longer shows fails) live in packages/penpot-edit/src/testing/known-diffs.ts
 // and are listed in the summary. PENPOT_ORACLE_RENDERER=wasm|svg|profile picks
 // how the oracle's editor lays out (default wasm).
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,53 +31,9 @@ import {
   readConformanceEnv,
   frontendInfo,
 } from '../packages/penpot-edit/src/testing/conformance-env.ts';
+import { SUITES } from './lib/conformance-suites.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-/** Every live suite. `file` is relative to `dir`; `node` suites are plain scripts. */
-export const SUITES = [
-  { name: 'client', dir: 'packages/penpot-edit', file: 'src/client/conformance.test.ts' },
-  { name: 'wire', dir: 'packages/penpot-edit', file: 'src/client/wire.conformance.test.ts' },
-  {
-    name: 'applier',
-    dir: 'packages/penpot-edit',
-    file: 'src/conformance/applier.conformance.test.ts',
-  },
-  { name: 'ops', dir: 'packages/penpot-edit', file: 'src/ops/conformance.test.ts' },
-  {
-    name: 'concurrency',
-    dir: 'packages/penpot-edit',
-    file: 'src/conformance/concurrency.conformance.test.ts',
-  },
-  { name: 'tokens', dir: 'packages/penpot-edit', file: 'src/tokens/conformance.test.ts' },
-  {
-    name: 'tokens-source',
-    dir: 'packages/penpot-edit',
-    file: 'src/tokens/source.conformance.test.ts',
-  },
-  {
-    name: 'legacy-attrs',
-    dir: 'packages/penpot-edit',
-    file: 'src/conformance/legacy-attrs.conformance.test.ts',
-  },
-  {
-    name: 'components',
-    dir: 'packages/penpot-edit',
-    file: 'src/components/conformance/components.conformance.test.ts',
-    oracle: true,
-  },
-  {
-    name: 'layout',
-    dir: 'packages/penpot-edit',
-    file: 'src/layout/conformance.test.ts',
-    oracle: true,
-  },
-  { name: 'text', dir: 'packages/penpot-text', file: 'src/conformance.test.ts' },
-  { name: 'html-to-penpot', dir: 'packages/html-to-penpot', file: 'src/conformance.test.ts' },
-  { name: 'markup', dir: 'packages/markup', file: 'src/conformance.test.ts' },
-  { name: 'render', dir: 'apps/mcp', file: 'src/render/penpot-render.integration.test.ts' },
-  { name: 'geom', dir: 'packages/penpot-geom', file: 'scripts/conformance.mts', node: true },
-];
 
 function parseArgs(argv) {
   const out = {
@@ -83,6 +43,7 @@ function parseArgs(argv) {
     list: false,
     json: null,
     requireOracle: false,
+    jobs: 1,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -92,9 +53,11 @@ function parseArgs(argv) {
     else if (a === '--list') out.list = true;
     else if (a === '--json') out.json = argv[++i];
     else if (a === '--require-oracle') out.requireOracle = true;
+    else if (a === '--jobs') out.jobs = Number(argv[++i]);
     else if (a === '--') continue;
     else throw new Error(`unknown argument ${a}`);
   }
+  if (!Number.isInteger(out.jobs) || out.jobs < 1) throw new Error('--jobs needs a number from 1');
   return out;
 }
 
@@ -133,18 +96,35 @@ async function preflight(cfg) {
   return { email: body.email };
 }
 
-function runSuite(suite, tmp) {
+/** Run a command; with `log`, its output goes to that file. Resolves to its exit code. */
+function run(cmd, argv, { log, ...opts }) {
+  return new Promise((resolve, reject) => {
+    const out = log ? fs.openSync(log, 'w') : 'inherit';
+    const child = spawn(cmd, argv, { ...opts, stdio: ['inherit', out, out] });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (log) fs.closeSync(out);
+      resolve(code);
+    });
+  });
+}
+
+async function runSuite(suite, tmp, log) {
   const cwd = path.join(REPO, suite.dir);
   // Known differences the suite accepted (packages/penpot-edit/src/testing/known-diffs.ts).
   const knownOut = path.join(tmp, `${suite.name}.known.jsonl`);
   const env = { ...process.env, PENPOT_CONFORMANCE: '1', PENPOT_KNOWN_DIFFS_OUT: knownOut };
   const started = Date.now();
   if (suite.node) {
-    const r = spawnSync(process.execPath, [suite.file], { cwd, env, stdio: 'inherit' });
-    return { status: r.status === 0 ? 'pass' : 'fail', ms: Date.now() - started, counts: null };
+    const code = await run(process.execPath, ['--import', import.meta.resolve('tsx'), suite.file], {
+      cwd,
+      env,
+      log,
+    });
+    return { status: code === 0 ? 'pass' : 'fail', ms: Date.now() - started, counts: null };
   }
   const report = path.join(tmp, `${suite.name}.json`);
-  const r = spawnSync(
+  const code = await run(
     'pnpm',
     [
       'exec',
@@ -155,7 +135,7 @@ function runSuite(suite, tmp) {
       '--reporter=json',
       `--outputFile.json=${report}`,
     ],
-    { cwd, env, stdio: 'inherit' },
+    { cwd, env, log },
   );
   let counts = null;
   try {
@@ -170,7 +150,7 @@ function runSuite(suite, tmp) {
   } catch {
     /* no report: vitest crashed */
   }
-  const ok = r.status === 0;
+  const ok = code === 0;
   const allSkipped = ok && counts && counts.passed === 0 && counts.failed === 0;
   return {
     status: ok ? (allSkipped ? 'skip' : 'pass') : 'fail',
@@ -215,31 +195,41 @@ console.log(
 );
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-conformance-'));
-const results = [];
-for (const suite of selected) {
-  console.log(`\n━━━ ${suite.name} (${suite.dir}/${suite.file})`);
+const done = new Map();
+let stop = false;
+
+async function runOne(suite) {
+  const title = `\n━━━ ${suite.name} (${suite.dir}/${suite.file})`;
   if (suite.oracle && args.requireOracle && !front.devBuild) {
     console.error(
-      `${suite.name}: needs a development frontend build (--require-oracle); run \`pnpm penpot:docker dev-frontend\``,
+      `${title}\n${suite.name}: needs a development frontend build (--require-oracle); run \`pnpm penpot:docker dev-frontend\``,
     );
-    results.push({
-      ...suite,
-      status: 'fail',
-      ms: 0,
-      counts: null,
-      note: 'not run: release frontend build',
-    });
-    if (args.bail) break;
-    continue;
+    return { status: 'fail', ms: 0, counts: null, note: 'not run: release frontend build' };
   }
-  const r = runSuite(suite, tmp);
+  const log = args.jobs > 1 ? path.join(tmp, `${suite.name}.log`) : undefined;
+  console.log(log ? `started ${suite.name}` : title);
+  const r = await runSuite(suite, tmp, log);
+  if (log) console.log(`${title}\n${fs.readFileSync(log, 'utf8')}`);
   if (suite.oracle && args.requireOracle && r.status === 'skip') {
     r.status = 'fail';
     r.note = 'skipped, but --require-oracle';
   }
-  results.push({ ...suite, ...r });
-  if (args.bail && r.status === 'fail') break;
+  return r;
 }
+
+// The oracle suites are the longest: first when several run at a time.
+const queue = args.jobs > 1 ? selected.toSorted((a, b) => !!b.oracle - !!a.oracle) : [...selected];
+await Promise.all(
+  Array.from({ length: args.jobs }, async () => {
+    while (queue.length && !stop) {
+      const suite = queue.shift();
+      const r = await runOne(suite);
+      done.set(suite, r);
+      if (args.bail && r.status === 'fail') stop = true;
+    }
+  }),
+);
+const results = selected.filter((s) => done.has(s)).map((s) => ({ ...s, ...done.get(s) }));
 fs.rmSync(tmp, { recursive: true, force: true });
 
 console.log('\n━━━ conformance summary');

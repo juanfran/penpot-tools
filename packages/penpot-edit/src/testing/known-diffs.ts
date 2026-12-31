@@ -1,13 +1,14 @@
 /**
  * Known differences between our planners and a given Penpot release's
- * editor, for the oracle suites (`components`, `layout`). Strict both ways:
+ * editor, for the oracle suites (`components`, `components-sync`, `layout`). Strict both ways:
  *
  * - a diff line of a listed case that its entry's `match` covers is not a
  *   failure; it is reported as a "known diff" (console, and the conformance
  *   summary via PENPOT_KNOWN_DIFFS_OUT);
  * - any other diff line still fails the case;
  * - an entry that applies to the instance but sees no matching line fails the
- *   case: the difference is gone, so the entry must go too (the list cannot rot).
+ *   case: the difference is gone, so the entry must go too (the list cannot
+ *   rot), unless Penpot itself gives either result (`intermittent`).
  *
  * An entry applies when the instance's frontend version is in `penpot`
  * (space-separated comparators, e.g. `<2.20` or `>=2.19 <2.20`; a non-release
@@ -19,8 +20,8 @@ import { appendFileSync } from 'node:fs';
 export type Renderer = 'wasm' | 'svg' | 'profile';
 
 export interface KnownDiff {
-  suite: 'components' | 'layout';
-  /** Test name (components) or case name (layout). */
+  suite: 'components' | 'components-sync' | 'layout';
+  /** Test name (components, components-sync) or case name (layout). */
   case: string;
   /** Layout only: which comparison of the case (`parity` or `edit`). */
   check?: string;
@@ -30,6 +31,8 @@ export interface KnownDiff {
   renderer?: Renderer;
   /** Diff lines it covers. */
   match: RegExp;
+  /** That release does not always differ: seeing no matching line is fine too. */
+  intermittent?: true;
   /** One line: why Penpot differs there. */
   reason: string;
 }
@@ -41,7 +44,7 @@ const NESTED_HUG =
 
 export const KNOWN_DIFFS: KnownDiff[] = [
   {
-    suite: 'components',
+    suite: 'components-sync',
     case: 'a copy text overridden with a longer text keeps its size when the main changes (nothing re-measures it)',
     penpot: '<2.20',
     match: /^(Pill|Label)\.(width|points\[[12]\]\.x|selrect\.(width|x2))(:|$)/,
@@ -81,7 +84,7 @@ export const KNOWN_DIFFS: KnownDiff[] = [
     }),
   ),
   {
-    suite: 'components',
+    suite: 'components-sync',
     case: 'a move inside the main (the editor syncs it on its next sync)',
     penpot: '<2.20',
     renderer: 'wasm',
@@ -99,6 +102,8 @@ export const KNOWN_DIFFS: KnownDiff[] = [
     penpot: '<2.20',
     renderer: 'svg',
     match: /^Button(\/label)?\.(width|points\[\d\])/,
+    // absent in 3 of 14 runs: there the text is measured in time
+    intermittent: true,
     reason: AUTOGROW,
   },
   ...[
@@ -296,7 +301,7 @@ export function knownDiffs(opts: {
     },
     gone(name, check) {
       return of(name, check)
-        .filter((k) => !seen.has(k))
+        .filter((k) => !seen.has(k) && !k.intermittent)
         .map(
           (k) =>
             `known diff gone on Penpot ${opts.version ?? '?'} (remove it from testing/known-diffs.ts): ${k.reason}`,

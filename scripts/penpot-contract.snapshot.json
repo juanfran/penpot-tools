@@ -1,0 +1,1147 @@
+{
+ "develop": "1c868a6bf3bff543d555206f5776f910f1efaeb1",
+ "tag": "2.21.0-RC1",
+ "accepted": {
+  "command add-profile-plugin": [
+   "[:map {:title \"add-profile-plugin\"} [:plugin ctp/schema:registry-entry]]"
+  ],
+  "command add-team-to-organization": [
+   "[:map [:team-id ::sm/uuid] [:organization-id ::sm/uuid]]"
+  ],
+  "command all-organization-members-in-team": [
+   "[:map {:title \"CheckOrganizationMembersInTeamParams\"} [:team-id ::sm/uuid] [:organization-id ::sm/uuid]]"
+  ],
+  "command all-team-members-in-organizations": [
+   "[:map {:title \"CheckTeamMembersInOrganizationsParams\"} [:team-id ::sm/uuid] [:organization-ids [:vector ::sm/uuid]]]"
+  ],
+  "command assemble-file-media-object": [
+   "[:map {:title \"assemble-file-media-object\" :closed true} [:session-id ::sm/uuid] [:file-id ::sm/uuid] [:is-local ::sm/boolean] [:name [:string {:max 250}]] [:mtype :string]]"
+  ],
+  "command cancel-job": [
+   "[:map {:title \"cancel-job\" :closed true} [:id ::sm/uuid]]"
+  ],
+  "command check-nitrate-sso": [
+   "[:and [:map {:title \"CheckNitrateSsoParams\"} [:team-id {:optional true} ::sm/uuid] [:organization-id {:optional true} ::sm/uuid] [:query-string {:optional true} [:string {:max 2048}]] [:url {:optional true} [:string {:max 4096}]]] [::sm/contains-any #{:team-id :organization-id}] [::sm/contains-any #{:query-string :url}]]"
+  ],
+  "command check-organization-members": [
+   "[:map {:title \"CheckOrganizationMembersParams\"} [:organization-id ::sm/uuid] [:emails [:vector ::sm/email]]]"
+  ],
+  "command check-team-external-invitations": [
+   "[:map {:title \"CheckTeamExternalInvitationsParams\"} [:team-id ::sm/uuid] [:organization-id ::sm/uuid]]"
+  ],
+  "command clone-file-media-object": [
+   "[:map {:title \"clone-file-media-object\"} [:file-id ::sm/uuid] [:is-local ::sm/boolean] [:id ::sm/uuid]]"
+  ],
+  "command clone-template": [
+   "[:map {:title \"clone-template\"} [:project-id ::sm/uuid] [:template-id ::sm/word-string]]"
+  ],
+  "command create-access-token": [
+   "[:map {:title \"create-access-token\"} [:name [:string {:max 250 :min 1}]] [:expiration {:optional true} ::ct/duration] [:type {:optional true} :string]]"
+  ],
+  "command create-comment": [
+   "[:map {:title \"create-comment\"} [:thread-id ::sm/uuid] [:content [:string {:max comment-max-length}]] [:share-id {:optional true} [:maybe ::sm/uuid]] [:mentions {:optional true} [::sm/set ::sm/uuid]]]"
+  ],
+  "command create-comment-thread": [
+   "[:map {:title \"create-comment-thread\"} [:file-id ::sm/uuid] [:position ::gpt/point] [:content [:string {:max comment-max-length}]] [:page-id ::sm/uuid] [:frame-id ::sm/uuid] [:share-id {:optional true} [:maybe ::sm/uuid]] [:mentions {:optional true} [::sm/set ::sm/uuid]]]"
+  ],
+  "command create-demo-profile": [
+   "[:map [:skip-onboarding {:optional true} ::sm/boolean] [:expires-in {:optional true} ::ct/duration] [:renderer {:optional true} [::sm/one-of #{:svg :wasm}]]]"
+  ],
+  "command create-export-binfile-job": [
+   "[:map {:title \"create-export-binfile-job\" :closed true} [:params export-binfile/schema:create-params]]"
+  ],
+  "command create-file": [
+   "[:map {:title \"create-file\" :closed true} [:name [:string {:max 250}]] [:project-id ::sm/uuid] [:is-shared {:optional true} ::sm/boolean] [:features {:optional true} ::cfeat/features]]"
+  ],
+  "command create-file-media-object-from-url": [
+   "[:map {:title \"create-file-media-object-from-url\" :closed true} [:file-id ::sm/uuid] [:is-local ::sm/boolean] [:url ::sm/uri] [:name {:optional true} [:string {:max 250}]]]"
+  ],
+  "command create-file-object-thumbnail": [
+   "[:and [:map {:title \"create-file-object-thumbnail\"} [:file-id ::sm/uuid] [:object-id [:and [:string {:max 250}] [:fn {:error/message \"the object id is not file/page/frame/tag\"} (fn [object-id] (some? (thc/parse-object-id-strict object-id)))]]] [:media media.v/schema:upload] [:tag {:optional true} [:and [:string {:max 50 :min 1}] [:re #\"^[^/]+$\"]]]] [:fn {:error/message \"the tag must match the last segment of the object id\"} (fn [{:keys [object-id tag]}] (= (or tag \"frame\") (:tag (thc/parse-object-id-strict object-id))))] [:fn {:error/message \"the object id must belong to the file\"} (fn [{:keys [file-id object-id]}] (= file-id (:file-id (thc/parse-object-id-strict object-id))))]]"
+  ],
+  "command create-file-snapshot": [
+   "[:map [:file-id ::sm/uuid] [:label {:optional true} :string]]"
+  ],
+  "command create-file-thumbnail": [
+   "[:map {:title \"create-file-thumbnail\"} [:file-id ::sm/uuid] [:revn ::sm/int] [:media media.v/schema:upload]]"
+  ],
+  "command create-font-variant": [
+   "[:map {:title \"create-font-variant\"} [:team-id ::sm/uuid] [:font-id ::sm/uuid] [:font-family types.font/schema:font-family] [:font-weight [::sm/one-of {:format \"number\"} valid-weight]] [:font-style [::sm/one-of {:format \"string\"} valid-style]] [:variant-name {:optional true} [:maybe [::sm/text {:max 250}]]] [:uploads [:map-of ::sm/text ::sm/uuid]]]"
+  ],
+  "command create-import-binfile-job": [
+   "[:map {:title \"create-import-binfile-job\" :closed true} [:params import-binfile/schema:create-params] [:upload-id ::sm/uuid]]"
+  ],
+  "command create-project": [
+   "[:map {:title \"create-project\" :closed true} [:team-id ::sm/uuid] [:name [:string {:max 250 :min 1}]]]"
+  ],
+  "command create-share-link": [
+   "[:map {:title \"create-share-link\"} [:file-id ::sm/uuid] [:who-comment [:string {:max 250}]] [:who-inspect [:string {:max 250}]] [:pages [:set ::sm/uuid]]]"
+  ],
+  "command create-team": [
+   "[:map {:title \"create-team\" :closed true} [:name types.team/schema:team-name] [:features {:optional true} ::cfeat/features] [:organization-id {:optional true} ::sm/uuid] [:is-default {:optional true} :boolean]]"
+  ],
+  "command create-team-access-request": [
+   "[:and [:map {:title \"create-team-access-request\"} [:file-id {:optional true} ::sm/uuid] [:team-id {:optional true} ::sm/uuid] [:is-viewer {:optional true} ::sm/boolean]] [:fn (fn [params] (or (contains? params :file-id) (contains? params :team-id)))]]"
+  ],
+  "command create-team-invitations": [
+   "[:and [:map {:title \"create-team-invitations\"} [:team-id ::sm/uuid] [:emails {:optional true} [::sm/set ::sm/email]] [:role {:optional true} types.team/schema:role] [:invitations {:optional true} [:vector [:map [:email ::sm/email] [:role types.team/schema:role]]]]] [:fn (fn [params] (let [has-emails-role (and (contains? params :emails) (contains? params :role)) has-invitations (contains? params :invitations)] (and (or has-emails-role has-invitations) (not (and has-emails-role has-invitations)))))]]"
+  ],
+  "command create-team-with-invitations": [
+   "[:map {:title \"create-team-with-invitations\" :closed true} [:name [:string {:max 250}]] [:features {:optional true} ::cfeat/features] [:emails [::sm/set ::sm/email]] [:role types.team/schema:role]]"
+  ],
+  "command create-upload-session": [
+   "[:map {:title \"create-upload-session\"} [:total-chunks [::sm/int {:min 1}]]]"
+  ],
+  "command create-webhook": [
+   "[:map {:title \"create-webhook\"} [:team-id ::sm/uuid] [:uri ::sm/uri] [:mtype [::sm/one-of {:format \"string\"} valid-mtypes]]]"
+  ],
+  "command delete-access-token": [
+   "[:map {:title \"delete-access-token\"} [:id ::sm/uuid]]"
+  ],
+  "command delete-comment": [
+   "[:map {:title \"delete-comment\"} [:id ::sm/uuid] [:share-id {:optional true} [:maybe ::sm/uuid]]]"
+  ],
+  "command delete-comment-thread": [
+   "[:map {:title \"delete-comment-thread\"} [:id ::sm/uuid] [:share-id {:optional true} [:maybe ::sm/uuid]]]"
+  ],
+  "command delete-file": [
+   "[:map {:title \"delete-file\"} [:id ::sm/uuid]]"
+  ],
+  "command delete-file-object-thumbnail": [
+   "[:map {:title \"delete-file-object-thumbnail\"} [:file-id ::sm/uuid] [:object-id [:string {:max 250}]]]"
+  ],
+  "command delete-file-object-thumbnails": [
+   "[:map {:title \"delete-file-object-thumbnails\"} [:object-ids [:vector {:max 200} [:string {:max 250}]]]]"
+  ],
+  "command delete-file-snapshot": [
+   "[:map {:title \"remove-file-snapshot\"} [:file-id ::sm/uuid] [:id ::sm/uuid]]"
+  ],
+  "command delete-font": [
+   "[:map {:title \"delete-font\"} [:team-id ::sm/uuid] [:id ::sm/uuid]]"
+  ],
+  "command delete-font-variant": [
+   "[:map {:title \"delete-font-variant\"} [:team-id ::sm/uuid] [:id ::sm/uuid]]"
+  ],
+  "command delete-profile": [
+   "no parameters"
+  ],
+  "command delete-profile-photo": [
+   "[:map]"
+  ],
+  "command delete-project": [
+   "[:map {:title \"delete-project\"} [:id ::sm/uuid]]"
+  ],
+  "command delete-share-link": [
+   "[:map {:title \"delete-share-link\"} [:id ::sm/uuid]]"
+  ],
+  "command delete-team": [
+   "[:map {:title \"delete-team\"} [:id ::sm/uuid]]"
+  ],
+  "command delete-team-invitation": [
+   "[:map {:title \"delete-team-invitation\"} [:team-id ::sm/uuid] [:email ::sm/email]]"
+  ],
+  "command delete-team-member": [
+   "[:map {:title \"delete-team-member\"} [:team-id ::sm/uuid] [:member-id ::sm/uuid]]"
+  ],
+  "command delete-webhook": [
+   "[:map {:title \"delete-webhook\"} [:id ::sm/uuid]]"
+  ],
+  "command download-font": [
+   "[:map {:title \"download-font\"} [:id ::sm/uuid]]"
+  ],
+  "command download-font-family": [
+   "[:map {:title \"download-font-family\"} [:font-id ::sm/uuid]]"
+  ],
+  "command duplicate-file": [
+   "[:map {:title \"duplicate-file\"} [:file-id ::sm/uuid] [:name {:optional true} [:string {:max 250}]]]"
+  ],
+  "command duplicate-project": [
+   "[:map {:title \"duplicate-project\"} [:project-id ::sm/uuid] [:name {:optional true} [:string {:max 250}]]]"
+  ],
+  "command export-binfile": [
+   "[:map {:title \"export-binfile\"} [:file-id ::sm/uuid] [:type {:optional true} [::sm/one-of #{:include-libraries :merge-libraries :detach-libraries :link-later}]] [:include-libraries {:optional true} ::sm/boolean] [:embed-assets {:optional true} ::sm/boolean] [:variant {:optional true} bfc/schema:variant]]"
+  ],
+  "command get-access-tokens": [
+   "[:map {:title \"get-access-tokens\"}]"
+  ],
+  "command get-all-projects": [
+   "[:map {:title \"get-all-projects\"}]"
+  ],
+  "command get-builtin-templates": [
+   "no parameters"
+  ],
+  "command get-comment-thread": [
+   "[:map {:title \"get-comment-thread\"} [:file-id ::sm/uuid] [:id ::sm/uuid] [:share-id {:optional true} [:maybe ::sm/uuid]]]"
+  ],
+  "command get-comment-threads": [
+   "[:and [:map {:title \"get-comment-threads\"} [:file-id {:optional true} ::sm/uuid] [:team-id {:optional true} ::sm/uuid] [:share-id {:optional true} [:maybe ::sm/uuid]]] [::sm/contains-any #{:file-id :team-id}]]"
+  ],
+  "command get-comments": [
+   "[:map {:title \"get-comments\"} [:thread-id ::sm/uuid] [:share-id {:optional true} [:maybe ::sm/uuid]]]"
+  ],
+  "command get-current-mcp-token": [
+   "[:map {:title \"get-current-mcp-token\"}]"
+  ],
+  "command get-enabled-flags": [
+   "no parameters"
+  ],
+  "command get-environment-data": [
+   "[:map]"
+  ],
+  "command get-error-report": [
+   "[:map [:id ::sm/uuid]]"
+  ],
+  "command get-error-reports": [
+   "[:map {:title \"get-error-reports-params\"} [:since {:optional true} ct/schema:inst] [:since-id {:optional true} ::sm/uuid] [:limit {:optional true} [:and ::sm/int [:fn #(<= 1 % max-limit)]]] [:source {:optional true} ::sm/text] [:profile-id {:optional true} ::sm/text] [:kind {:optional true} ::sm/text] [:tenant {:optional true} ::sm/text] [:version {:optional true} ::sm/text] [:hint {:optional true} ::sm/text] [:until {:optional true} ct/schema:inst]]"
+  ],
+  "command get-file": [
+   "[:map {:title \"get-file\"} [:features {:optional true} ::cfeat/features] [:id ::sm/uuid]]"
+  ],
+  "command get-file-changes": [
+   "[:map {:title \"get-file-changes\" :closed true} [:file-id ::sm/uuid] [:since [::sm/int {:min 0}]] [:vern ::sm/safe-int] [:until {:optional true} [::sm/int {:min 0}]] [:confirm-id {:optional true} ::sm/uuid]]"
+  ],
+  "command get-file-data-for-thumbnail": [
+   "[:map {:title \"get-file-data-for-thumbnail\"} [:file-id ::sm/uuid]]"
+  ],
+  "command get-file-fragment": [
+   "[:map {:title \"get-file-fragment\"} [:file-id ::sm/uuid] [:fragment-id ::sm/uuid] [:share-id {:optional true} ::sm/uuid]]"
+  ],
+  "command get-file-info": [
+   "[:map {:title \"get-file\"} [:features {:optional true} ::cfeat/features] [:id ::sm/uuid]]"
+  ],
+  "command get-file-libraries": [
+   "[:map {:title \"get-file-libraries\"} [:file-id ::sm/uuid]]"
+  ],
+  "command get-file-object-thumbnails": [
+   "[:map {:title \"get-file-object-thumbnails\"} [:file-id ::sm/uuid] [:tag {:optional true} [:string {:max 50}]]]"
+  ],
+  "command get-file-plugin-data": [
+   "[:map {:title \"get-file-plugin-data\"} [:id ::sm/uuid] [:namespace {:optional true} :keyword]]"
+  ],
+  "command get-file-snapshot": [
+   "[:map {:title \"get-file-snapshot\"} [:file-id ::sm/uuid] [:id ::sm/uuid] [:features {:optional true} ::cfeat/features]]"
+  ],
+  "command get-file-snapshots": [
+   "[:map {:title \"get-file-snapshots\"} [:file-id ::sm/uuid]]"
+  ],
+  "command get-file-stats": [
+   "[:map {:title \"get-file-stats\"} [:id ::sm/uuid]]"
+  ],
+  "command get-file-summary": [
+   "[:map {:title \"get-file-summary\"} [:id ::sm/uuid]]"
+  ],
+  "command get-file-tokens": [
+   "[:map {:title \"get-file-tokens\"} [:file-id ::sm/uuid]]"
+  ],
+  "command get-font-variants": [
+   "[:and [:map {:title \"get-font-variants\"} [:team-id {:optional true} ::sm/uuid] [:file-id {:optional true} ::sm/uuid] [:project-id {:optional true} ::sm/uuid] [:share-id {:optional true} ::sm/uuid]] [::sm/contains-any #{:team-id :file-id :project-id}]]"
+  ],
+  "command get-job": [
+   "[:map {:title \"get-job\" :closed true} [:id ::sm/uuid]]"
+  ],
+  "command get-leave-organization-summary": [
+   "[:map [:id ::sm/uuid] [:default-team-id ::sm/uuid]]"
+  ],
+  "command get-library-file-references": [
+   "[:map {:title \"get-library-file-references\"} [:file-id ::sm/uuid]]"
+  ],
+  "command get-library-usage": [
+   "[:map {:title \"get-library-usage\"} [:file-id ::sm/uuid]]"
+  ],
+  "command get-nitrate-activation-code-request": [
+   "[:map]"
+  ],
+  "command get-nitrate-connectivity": [
+   "[:map]"
+  ],
+  "command get-owned-organizations-summary": [
+   "no parameters"
+  ],
+  "command get-owned-teams": [
+   "[:map {:title \"get-teams\"}]"
+  ],
+  "command get-page": [
+   "[:map {:title \"get-page\"} [:file-id ::sm/uuid] [:page-id {:optional true} ::sm/uuid] [:share-id {:optional true} ::sm/uuid] [:object-id {:optional true} [:or ::sm/uuid [::sm/set ::sm/uuid]]] [:features {:optional true} ::cfeat/features]]"
+  ],
+  "command get-profile": [
+   "[:map]"
+  ],
+  "command get-profiles-for-file-comments": [
+   "[:map {:title \"get-profiles-for-file-comments\"} [:file-id ::sm/uuid] [:share-id {:optional true} [:maybe ::sm/uuid]]]"
+  ],
+  "command get-project": [
+   "[:map {:title \"get-project\"} [:id ::sm/uuid]]"
+  ],
+  "command get-project-files": [
+   "[:map {:title \"get-project-files\"} [:project-id ::sm/uuid]]"
+  ],
+  "command get-projects": [
+   "[:map {:title \"get-projects\"} [:team-id ::sm/uuid]]"
+  ],
+  "command get-sso-provider": [
+   "[:map {:title \"get-sso-config\"} [:email ::sm/email]]"
+  ],
+  "command get-subscription-usage": [
+   "no parameters"
+  ],
+  "command get-subscription-warning": [
+   "[:map]"
+  ],
+  "command get-team": [
+   "[:and [:map {:title \"get-team\"} [:id {:optional true} ::sm/uuid] [:file-id {:optional true} ::sm/uuid]] [:fn (fn [params] (or (contains? params :id) (contains? params :file-id)))]]"
+  ],
+  "command get-team-deleted-files": [
+   "[:map {:title \"get-team-deleted-files\"} [:team-id ::sm/uuid]]"
+  ],
+  "command get-team-info": [
+   "[:and [:map {:title \"get-team\"} [:id {:optional true} ::sm/uuid] [:file-id {:optional true} ::sm/uuid]] [:fn (fn [params] (or (contains? params :id) (contains? params :file-id)))]]"
+  ],
+  "command get-team-invitation-token": [
+   "[:map {:title \"get-team-invitation-token\"} [:team-id ::sm/uuid] [:email ::sm/email]]"
+  ],
+  "command get-team-invitations": [
+   "[:map {:title \"get-team-invitations\"} [:team-id ::sm/uuid]]"
+  ],
+  "command get-team-members": [
+   "[:map {:title \"get-team-members\"} [:team-id ::sm/uuid]]"
+  ],
+  "command get-team-recent-files": [
+   "[:map {:title \"get-team-recent-files\"} [:team-id ::sm/uuid]]"
+  ],
+  "command get-team-shared-files": [
+   "[:map {:title \"get-team-shared-files\"} [:team-id ::sm/uuid]]"
+  ],
+  "command get-team-stats": [
+   "[:map {:title \"get-team-stats\"} [:team-id ::sm/uuid]]"
+  ],
+  "command get-team-users": [
+   "[:and {:title \"get-team-users\"} [:map [:team-id {:optional true} ::sm/uuid] [:file-id {:optional true} ::sm/uuid]] [:fn #(or (contains? % :team-id) (contains? % :file-id))]]"
+  ],
+  "command get-teams": [
+   "[:map {:title \"get-teams\"}]"
+  ],
+  "command get-unread-comment-threads": [
+   "[:map {:title \"get-unread-comment-threads\"} [:team-id ::sm/uuid]]"
+  ],
+  "command get-view-only-bundle": [
+   "[:map {:title \"get-view-only-bundle\"} [:file-id ::sm/uuid] [:share-id {:optional true} ::sm/uuid] [:features {:optional true} ::cfeat/features]]"
+  ],
+  "command get-webhooks": [
+   "[:map {:title \"get-webhooks\"} [:team-id ::sm/uuid]]"
+  ],
+  "command has-file-libraries": [
+   "[:map {:title \"has-file-libraries\"} [:file-id ::sm/uuid]]"
+  ],
+  "command ignore-file-library-sync-status": [
+   "[:map {:title \"ignore-file-library-sync-status\"} [:file-id ::sm/uuid] [:date ::ct/inst]]"
+  ],
+  "command leave-organization": [
+   "[:map {:closed true} [:id ::sm/uuid] [:name ::sm/text] [:default-team-id ::sm/uuid] [:teams-to-delete [:vector ::sm/uuid]] [:teams-to-leave [:vector [:map [:id ::sm/uuid] [:reassign-to {:optional true} ::sm/uuid]]]]]",
+   "[:map [:id ::sm/uuid] [:name ::sm/text] [:default-team-id ::sm/uuid] [:teams-to-delete [:vector ::sm/uuid]] [:teams-to-leave [:vector [:map [:id ::sm/uuid] [:reassign-to {:optional true} ::sm/uuid]]]]]"
+  ],
+  "command leave-team": [
+   "[:map {:title \"leave-team\"} [:id ::sm/uuid] [:reassign-to {:optional true} ::sm/uuid]]"
+  ],
+  "command link-file-to-library": [
+   "[:map {:title \"link-file-to-library\"} [:file-id ::sm/uuid] [:library-id ::sm/uuid]]"
+  ],
+  "command lock-file-snapshot": [
+   "[:map {:title \"lock-file-snapshot\"} [:file-id ::sm/uuid] [:id ::sm/uuid]]"
+  ],
+  "command login-with-ldap": [
+   "[:map {:title \"login-with-ldap\"} [:email ::sm/email] [:password auth/schema:password] [:invitation-token {:optional true} auth/schema:token]]"
+  ],
+  "command login-with-password": [
+   "[:map {:title \"login-with-password\"} [:email ::sm/email] [:password schema:password] [:invitation-token {:optional true} schema:token]] where schema:password = [::sm/word-string {:max 500}] where schema:token = [::sm/word-string {:max 6000}]"
+  ],
+  "command logout": [
+   "[:map {:title \"logoug\"} [:profile-id {:optional true} ::sm/uuid]]"
+  ],
+  "command mark-all-threads-as-read": [
+   "[:map {:title \"mark-all-threads-as-read\"} [:threads [:vector {:max max-mark-all-threads} ::sm/uuid]]]"
+  ],
+  "command move-files": [
+   "[:map {:title \"move-files\"} [:ids [::sm/set {:min 1} ::sm/uuid]] [:project-id ::sm/uuid]]"
+  ],
+  "command move-project": [
+   "[:map {:title \"move-project\"} [:team-id ::sm/uuid] [:project-id ::sm/uuid]]"
+  ],
+  "command permanently-delete-team-files": [
+   "[:map {:title \"permanently-delete-team-files\"} [:team-id ::sm/uuid] [:ids [::sm/set ::sm/uuid]] [:project-ids {:optional true} [::sm/set ::sm/uuid]]]"
+  ],
+  "command prepare-register-profile": [
+   "[:map {:title \"prepare-register-profile\"} [:fullname ::sm/text] [:email ::sm/email] [:password schema:password] [:accept-newsletter-updates {:optional true} :boolean] [:invitation-token {:optional true} schema:token]] where schema:password = [::sm/word-string {:max 500}] where schema:token = [::sm/word-string {:max 6000}]"
+  ],
+  "command push-audit-events": [
+   "[:map {:title \"push-audit-events\"} [:events [:vector schema:frontend-event]]] where schema:frontend-event = [:map {:title \"Event\"} [:name [:and {:gen/elements [\"update-file\", \"get-profile\"]} [:string {:max 250}] [:re #\"[\\d\\w-]{1,50}\"]]] [:type [:and {:gen/elements valid-event-types} [:string {:max 250}] [::sm/one-of {:format \"string\"} valid-event-types]]] [:props [:map-of :keyword ::sm/any]] [:timestamp ::ct/inst] [:context {:optional true} [:map-of :keyword ::sm/any]]]"
+  ],
+  "command recover-profile": [
+   "[:map {:title \"recover-profile\"} [:token schema:token] [:password schema:password]] where schema:token = [::sm/word-string {:max 6000}] where schema:password = [::sm/word-string {:max 500}]"
+  ],
+  "command redeem-nitrate-activation-code": [
+   "[:map {:title \"RedeemActivationCodeParams\"} [:activation-code ::sm/text]]"
+  ],
+  "command register-profile": [
+   "[:map {:title \"register-profile\"} [:token schema:token] [:accept-newsletter-updates {:optional true} :boolean]] where schema:token = [::sm/word-string {:max 6000}]"
+  ],
+  "command remove-profile-plugin": [
+   "[:map {:title \"remove-profile-plugin\"} [:plugin-id ::sm/uuid]]"
+  ],
+  "command remove-team-from-organization": [
+   "[:map [:team-id ::sm/uuid] [:organization-id ::sm/uuid] [:organization-name ::sm/text]]"
+  ],
+  "command rename-file": [
+   "[:map {:title \"RenameFileParams\"} [:name [:string {:min 1 :max 250}]] [:id ::sm/uuid]]"
+  ],
+  "command rename-project": [
+   "[:map {:title \"rename-project\"} [:name [:string {:max 250 :min 1}]] [:id ::sm/uuid]]"
+  ],
+  "command request-email-change": [
+   "[:map {:title \"request-email-change\"} [:email ::sm/email]]"
+  ],
+  "command request-profile-recovery": [
+   "[:map {:title \"request-profile-recovery\"} [:email ::sm/email]]"
+  ],
+  "command restore-deleted-team-files": [
+   "[:map {:title \"restore-deleted-team-files\"} [:team-id ::sm/uuid] [:ids [::sm/set ::sm/uuid]]]"
+  ],
+  "command restore-file-snapshot": [
+   "[:map {:title \"restore-file-snapshot\"} [:file-id ::sm/uuid] [:id ::sm/uuid]]"
+  ],
+  "command search-files": [
+   "[:map {:title \"search-files\"} [:team-id ::sm/uuid] [:search-term {:optional true} [:string {:max 250}]]]"
+  ],
+  "command send-mcp-feedback": [
+   "[:map {:title \"send-mcp-feedback\" :closed true} [:subject [:and [:string {:min 1 :max 120}] [:fn #(and (not (str/blank? %)) (not (re-find #\"\\p{Cc}\" %)))]]] [:feedback [:and [:string {:min 1 :max 5000}] [:fn #(and (not (str/blank? %)) (not (re-find #\"[\\p{Cc}&&[^\\t\\n\\r]]\" %)))]]]]"
+  ],
+  "command send-user-feedback": [
+   "[:map {:title \"send-user-feedback\"} [:subject [:string {:max 500}]] [:content [:string {:max 2500}]] [:type {:optional true} :string] [:error-href {:optional true} [:string {:max 2500}]] [:error-report {:optional true} [:string {:max 1048576}]]]"
+  ],
+  "command set-file-shared": [
+   "[:map {:title \"set-file-shared\"} [:id ::sm/uuid] [:is-shared ::sm/boolean]]"
+  ],
+  "command unlink-file-from-library": [
+   "[:map {:title \"unlink-file-to-library\"} [:file-id ::sm/uuid] [:library-id ::sm/uuid]]"
+  ],
+  "command unlock-file-snapshot": [
+   "[:map {:title \"unlock-file-snapshot\"} [:file-id ::sm/uuid] [:id ::sm/uuid]]"
+  ],
+  "command update-comment": [
+   "[:map {:title \"update-comment\"} [:id ::sm/uuid] [:content [:string {:max comment-max-length}]] [:share-id {:optional true} [:maybe ::sm/uuid]] [:mentions {:optional true} [::sm/set ::sm/uuid]]]"
+  ],
+  "command update-comment-thread": [
+   "[:map {:title \"update-comment-thread\"} [:id ::sm/uuid] [:is-resolved :boolean] [:share-id {:optional true} [:maybe ::sm/uuid]]]"
+  ],
+  "command update-comment-thread-frame": [
+   "[:map {:title \"update-comment-thread-frame\"} [:id ::sm/uuid] [:frame-id ::sm/uuid] [:share-id {:optional true} [:maybe ::sm/uuid]]]"
+  ],
+  "command update-comment-thread-position": [
+   "[:map {:title \"update-comment-thread-position\"} [:id ::sm/uuid] [:position ::gpt/point] [:frame-id ::sm/uuid] [:share-id {:optional true} [:maybe ::sm/uuid]]]"
+  ],
+  "command update-comment-thread-status": [
+   "[:map {:title \"update-comment-thread-status\"} [:id ::sm/uuid] [:share-id {:optional true} [:maybe ::sm/uuid]]]"
+  ],
+  "command update-file": {
+   "values": [
+    "no parameters"
+   ],
+   "why": "Penpot 2.21 retired it and refuses every call; penpot-edit sends update-file-v2 there (PR #17) and this one only to older versions"
+  },
+  "command update-file-library-sync-status": [
+   "[:map {:title \"update-file-library-sync-status\"} [:file-id ::sm/uuid] [:library-id ::sm/uuid]]"
+  ],
+  "command update-file-snapshot": [
+   "[:map {:title \"update-file-snapshot\"} [:file-id ::sm/uuid] [:id ::sm/uuid] [:label ::sm/text]]"
+  ],
+  "command update-file-v2": [
+   "[:map {:title \"update-file-v2\" :closed true} [:id ::sm/uuid] [:session-id ::sm/uuid] [:revn {:min 0} ::sm/int] [:vern ::sm/safe-int] [:features {:optional true} ::cfeat/features] [:commits [:vector {:min 1} [:map {:closed true} [:commit-id ::sm/uuid] [:base-revn [::sm/int {:min 0}]] [:undo-group [:maybe ::sm/uuid]] [:tags schema:editor-tags] [:changes [:vector {:min 1} cpc/schema:change]]]]]] where schema:editor-tags = [:and {:decode/json (fn [tags] (when (vector? tags) tags))} [:vector {:max (count rc/editor-tags)} [::sm/one-of rc/editor-tags]] [:fn (fn [tags] (and (vector? tags) (<= (count tags) (count rc/editor-tags)) (= (count tags) (count (set tags)))))]]"
+  ],
+  "command update-font": [
+   "[:map {:title \"update-font\"} [:team-id ::sm/uuid] [:id ::sm/uuid] [:name types.font/schema:font-family]]"
+  ],
+  "command update-profile": [
+   "[:map {:title \"update-profile\"} [:fullname [::sm/word-string {:max 250}]] [:lang {:optional true} [:string {:max 8}]] [:theme {:optional true} [:string {:max 250}]]]"
+  ],
+  "command update-profile-notifications": [
+   "[:map {:title \"update-profile-notifications\"} [:dashboard-comments [::sm/one-of #{:all :partial :none}]] [:email-comments [::sm/one-of #{:all :partial :none}]] [:email-invites [::sm/one-of #{:all :none}]]]"
+  ],
+  "command update-profile-password": [
+   "[:map {:title \"update-profile-password\"} [:password [::sm/word-string {:max 500}]] [:old-password {:optional true} [:maybe [::sm/word-string {:max 500}]]]]"
+  ],
+  "command update-profile-photo": [
+   "[:map {:title \"update-profile-photo\"} [:file media.v/schema:upload]]"
+  ],
+  "command update-profile-props": [
+   "[:map {:title \"update-profile-props\"} [:props schema:props-writeable]] where schema:props-writeable = (reduce sm/dissoc-key schema:props system-managed-props) where schema:props = [:map {:title \"ProfileProps\" :closed true} [:plugins {:optional true} ctp/schema:plugin-registry] [:renderer {:optional true} [::sm/one-of #{:svg :wasm}]] [:mcp-enabled {:optional true} ::sm/boolean] [:newsletter-updates {:optional true} ::sm/boolean] [:newsletter-news {:optional true} ::sm/boolean] [:onboarding-team-id {:optional true} ::sm/uuid] [:onboarding-viewed {:optional true} ::sm/boolean] [:onboarding-questions {:optional true} [:map-of :keyword :string]] [:onboarding-questions-answered {:optional true} ::sm/boolean] [:nitrate-onboarding-viewed {:optional true} ::sm/boolean] [:promotional-banner-collapsed {:optional true} ::sm/boolean] [:release-notes-viewed {:optional true} [::sm/text {:max 100}]] [:notifications {:optional true} schema:props-notifications] [:workspace-visited {:optional true} ::sm/boolean] [:custom-shortcuts {:optional true} [:map-of {:gen/max 10} :keyword [:map-of :keyword :string]]] [:nudge {:optional true} schema:nudge]] where schema:props-notifications = [:map {:title \"props-notifications\"} [:dashboard-comments [::sm/one-of #{:all :partial :none}]] [:email-comments [::sm/one-of #{:all :partial :none}]] [:email-invites [::sm/one-of #{:all :none}]]] where schema:nudge = [:map {:title \"Nudge\"} [:big {:optional true} ::sm/number] [:small {:optional true} ::sm/number]]"
+  ],
+  "command update-project-pin": [
+   "[:map {:title \"update-project-pin\"} [:team-id ::sm/uuid] [:is-pinned ::sm/boolean] [:id ::sm/uuid]]"
+  ],
+  "command update-team": [
+   "[:map {:title \"update-team\"} [:name types.team/schema:team-name] [:id ::sm/uuid]]"
+  ],
+  "command update-team-invitation-role": [
+   "[:map {:title \"update-team-invitation-role\"} [:team-id ::sm/uuid] [:email ::sm/email] [:role types.team/schema:role]]"
+  ],
+  "command update-team-member-role": [
+   "[:map {:title \"update-team-member-role\"} [:team-id ::sm/uuid] [:member-id ::sm/uuid] [:role types.team/schema:role]]"
+  ],
+  "command update-team-photo": [
+   "[:map {:title \"update-team-photo\"} [:team-id ::sm/uuid] [:file media.v/schema:upload]]"
+  ],
+  "command update-webhook": [
+   "[:map {:title \"update-webhook\"} [:id ::sm/uuid] [:uri ::sm/uri] [:mtype [::sm/one-of {:format \"string\"} valid-mtypes]] [:is-active ::sm/boolean]]"
+  ],
+  "command upload-chunk": [
+   "[:map {:title \"upload-chunk\"} [:session-id ::sm/uuid] [:index ::sm/int] [:content media.v/schema:upload]]"
+  ],
+  "command upload-file-media-object": [
+   "[:map {:title \"upload-file-media-object\" :closed true} [:file-id ::sm/uuid] [:is-local ::sm/boolean] [:name [:string {:max 250}]] [:content media.v/schema:upload]]"
+  ],
+  "command verify-token": [
+   "[:map {:title \"verify-token\"} [:token [:string {:max 5000}]]]"
+  ],
+  "feature backend-only-features": [
+   "#{\"fdata/pointer-map\" \"fdata/objects-map\"}"
+  ],
+  "feature default-features": [
+   "#{\"fdata/shape-data-type\" \"fdata/path-data\" \"styles/v2\" \"layout/grid\" \"components/v2\" \"plugins/runtime\" \"design-tokens/v1\" \"tokens/numeric-input\" \"variants/v1\"}"
+  ],
+  "feature frontend-only-features": [
+   "#{\"styles/v2\" \"plugins/runtime\" \"text-editor/v2-html-paste\" \"text-editor/v2\" \"text-editor-wasm/v1\" \"text-editor-wasm/v1-html-paste\" \"tokens/numeric-input\" \"render-wasm/v1\"}"
+  ],
+  "feature no-migration-features": [
+   "(-> #{\"layout/grid\" \"design-tokens/v1\" \"fdata/shape-data-type\" \"fdata/path-data\" \"tokens/numeric-input\" \"variants/v1\" \"token-values/v1\"} (into frontend-only-features) (into backend-only-features))"
+  ],
+  "feature no-team-inheritable-features": [
+   "#{\"fdata/path-data\" \"fdata/shape-data-type\"}"
+  ],
+  "feature supported-features": [
+   "#{binfile-compact-feature \"fdata/objects-map\" \"fdata/pointer-map\" \"fdata/shape-data-type\" \"fdata/path-data\" \"components/v2\" \"styles/v2\" \"layout/grid\" \"plugins/runtime\" \"tokens/numeric-input\" \"design-tokens/v1\" \"text-editor/v2-html-paste\" \"text-editor/v2\" \"text-editor-wasm/v1\" \"text-editor-wasm/v1-html-paste\" \"render-wasm/v1\" \"variants/v1\" \"token-values/v1\"}"
+  ],
+  "file (layout) common/src/app/common/geom/modifiers.cljc": [
+   "b6d71e9fa5e891f27ac8729c7af9fa8c139a2282"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/constraints.cljc": [
+   "173e6378a0198cec07c80b6762ccbef236814937"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/flex_layout/bounds.cljc": [
+   "be48e3e8b6e302614605893975781623f4059215"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/flex_layout/drop_area.cljc": [
+   "33553d671f0d00bdf5a003052b34f28cddb23ffd"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/flex_layout/layout_data.cljc": [
+   "90c3d33dd39a00790c5a715a10f73f6e42b114d6"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/flex_layout/modifiers.cljc": [
+   "9aaadea47077fb134d89ab9b14c347a31512ed35"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/flex_layout/params.cljc": [
+   "f752bac3f6ac78c7a9cc1acf8b3ef228cdfdd1ed",
+   "e409ad0b9b90d8f64d2ff1998bea8208324f80e3"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/flex_layout/positions.cljc": [
+   "ad32a4c24fd0643914fe236d1e7c952699798537"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/grid_layout/areas.cljc": [
+   "31837c5692bb0d512442bd15132f28b1e61a89d1"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/grid_layout/bounds.cljc": [
+   "c3be561a27fd57620b995997b9033f3483a5bbf5"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/grid_layout/layout_data.cljc": [
+   "8c4a9b3c025923c008cf1f3b4007ae47eed23149"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/grid_layout/params.cljc": [
+   "e9ebc2e8e5d6e15e3cc01cfdc0eaf33e4da11a33"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/grid_layout/positions.cljc": [
+   "3c52f5b3d6f48848b7b463232609de58ab48a3d5"
+  ],
+  "file (layout) common/src/app/common/geom/shapes/min_size_layout.cljc": [
+   "4c4ed2708e7b2f3eb90d1658a45ef6c3a4d1a98d"
+  ],
+  "file (layout) common/src/app/common/types/shape/layout.cljc": [
+   "bd15d6493eb468cd7bbf8f60b2da1540e8b1a3a4",
+   "f68441b83b59995bd7d7dc816c04519bf5ddced0"
+  ],
+  "file (layout) render-wasm/src/shapes/modifiers.rs": [
+   "bd83d61c96e6c809766bd0619a9c001b85042b77"
+  ],
+  "file (layout) render-wasm/src/shapes/modifiers/common.rs": [
+   "171ae5667787a5ab3312c7dff83f9757ef689f70"
+  ],
+  "file (layout) render-wasm/src/shapes/modifiers/constraints.rs": [
+   "50ecaef64d2c442ef89605ff32d033858388803a"
+  ],
+  "file (layout) render-wasm/src/shapes/modifiers/flex_layout.rs": [
+   "3fe6adcbab267eb31da4419dc1e937abd7fc4d32"
+  ],
+  "file (layout) render-wasm/src/shapes/modifiers/grid_layout.rs": [
+   "90205ba25f9edb8d29655bf6359690fb8e030923"
+  ],
+  "file (render page) frontend/resources/templates/render.mustache": [
+   "67629b075edcb7cf6772a626c7fe7164ee0a81d6"
+  ],
+  "file (render page) frontend/shadow-cljs.edn": [
+   "937958bd5bb21ff92444fd0e8d1847f4d3715fb6"
+  ],
+  "file (render page) frontend/src/app/render.cljs": [
+   "72f1d96a083f1624db91874ffe508fb7ef0b0cf9"
+  ],
+  "file (text measuring) frontend/src/app/main/ui/shapes/text/fo_text.cljs": [
+   "13927d2fcea66260b57c56be0b318684c6f717da"
+  ],
+  "file (text measuring) frontend/src/app/main/ui/shapes/text/fontfaces.cljs": [
+   "e8c6776bb8d1dfc3cce0169181848d693c5866f7"
+  ],
+  "file (text measuring) frontend/src/app/main/ui/shapes/text/html_text.cljs": [
+   "7ffd80c38c0fc4715d3b61e166be7bfcfe482e6e"
+  ],
+  "file (text measuring) frontend/src/app/main/ui/shapes/text/styles.cljs": [
+   "f528d76a6ca5f5ea1623209d26b606a06371e8af"
+  ],
+  "file (text measuring) frontend/src/app/main/ui/shapes/text/svg_text.cljs": [
+   "a2fbdd1ea5a157b40314a5a6d35ae6f5b7960099"
+  ],
+  "file (text measuring) frontend/src/app/util/text_svg_position.cljs": [
+   "62620e99abc1e1384b7a6dc3b02dc7e4cd103a85"
+  ],
+  "file (text measuring) render-wasm/src/render/text.rs": [
+   "a52687febbcbf292acb2181367c11c7b53b75cb2"
+  ],
+  "file (text measuring) render-wasm/src/shapes/fonts.rs": [
+   "56dbe10e596621972901389689200d9ac5688986"
+  ],
+  "file (text measuring) render-wasm/src/shapes/text.rs": [
+   "e1805fcff7033e10020cca90d9af94e67ab51028"
+  ],
+  "flags default": [
+   "[:enable-registration :enable-login-with-password :enable-binfile-v3-compact :enable-frontend-svgo :enable-exporter-svgo :enable-backend-svgo :enable-backend-api-doc :enable-backend-openapi-doc :enable-backend-worker :enable-audit-log-gc :enable-file-gc-scheduler :enable-secure-session-cookies :enable-email-verification :enable-onboarding :enable-dashboard-templates-section :enable-google-fonts-provider :enable-component-thumbnails :enable-render-wasm-dpr :enable-token-color :enable-token-shadow :enable-token-typography-row :enable-inspect-styles :enable-feature-fdata-objects-map :enable-feature-render-wasm :enable-feature-text-editor-wasm-html-paste :enable-token-import-from-library :enable-render-switch :enable-available-viewer-wasm :enable-background-blur :enable-stroke-path :enable-stroke-per-side :enable-token-combobox :enable-custom-shortcuts :enable-token-lib-sync :enable-lazy-token-propagation-drain :enable-admin-console]",
+   "[:enable-registration :enable-login-with-password :enable-binfile-v3-compact :enable-frontend-svgo :enable-exporter-svgo :enable-backend-svgo :enable-backend-api-doc :enable-backend-openapi-doc :enable-backend-worker :enable-audit-log-gc :enable-file-gc-scheduler :enable-secure-session-cookies :enable-email-verification :enable-onboarding :enable-dashboard-templates-section :enable-google-fonts-provider :enable-component-thumbnails :enable-render-wasm-dpr :enable-token-color :enable-token-shadow :enable-token-typography-row :enable-inspect-styles :enable-feature-fdata-objects-map :enable-feature-render-wasm :enable-feature-text-editor-wasm-html-paste :enable-token-import-from-library :enable-render-switch :enable-render-wasm-info :enable-available-viewer-wasm :enable-background-blur :enable-stroke-path :enable-stroke-per-side :enable-token-combobox :enable-custom-shortcuts :enable-token-lib-sync :enable-lazy-token-propagation-drain :enable-admin-console]"
+  ],
+  "migrations available-migrations": [
+   "(into (d/ordered-set) [\"legacy-2\" \"legacy-3\" \"legacy-5\" \"legacy-6\" \"legacy-7\" \"legacy-8\" \"legacy-9\" \"legacy-10\" \"legacy-11\" \"legacy-12\" \"legacy-13\" \"legacy-14\" \"legacy-16\" \"legacy-17\" \"legacy-18\" \"legacy-19\" \"legacy-25\" \"legacy-26\" \"legacy-27\" \"legacy-28\" \"legacy-29\" \"legacy-31\" \"legacy-32\" \"legacy-33\" \"legacy-34\" \"legacy-37\" \"legacy-38\" \"legacy-39\" \"legacy-40\" \"legacy-41\" \"legacy-42\" \"legacy-43\" \"legacy-44\" \"legacy-45\" \"legacy-46\" \"legacy-47\" \"legacy-48\" \"legacy-49\" \"legacy-50\" \"legacy-51\" \"legacy-52\" \"legacy-53\" \"legacy-54\" \"legacy-55\" \"legacy-56\" \"legacy-57\" \"legacy-59\" \"legacy-62\" \"legacy-65\" \"legacy-66\" \"legacy-67\" \"0001-remove-tokens-from-groups\" \"0002-normalize-bool-content-v2\" \"0002-clean-shape-interactions\" \"0003-fix-root-shape\" \"0003-convert-path-content-v2\" \"0005-deprecate-image-type\" \"0006-fix-old-texts-fills\" \"0008-fix-library-colors-v4\" \"0009-clean-library-colors\" \"0009-add-partial-text-touched-flags\" \"0010-fix-swap-slots-pointing-non-existent-shapes\" \"0011-fix-invalid-text-touched-flags\" \"0012-fix-position-data\" \"0013-fix-component-path\" \"0013-clear-invalid-strokes-and-fills\" \"0014-fix-tokens-lib-duplicate-ids\" \"0014-clear-components-nil-objects\" \"0015-fix-text-attrs-blank-strings\" \"0015-clean-shadow-color\" \"0016-copy-fills-from-position-data-to-text-node\" \"0017-fix-layout-flex-dir\" \"0018-remove-unneeded-objects-from-components\" \"0019-fix-missing-swap-slots\" \"0020-sync-component-id-with-near-main\" \"0022-normalize-component-root-and-resync\" \"0023-repair-token-themes-with-inexistent-sets-v2\" \"0024b-fix-stroke-cap-placement\" \"0025-repair-empty-text-content\" \"0026-fix-svg-raw-shapes-uuids\" \"0027-separate-tokens-status\" \"0028-normalize-constrained-values\" \"0029-move-background-blur-out-of-blur\" \"0030-remove-stroke-per-side-attr\" \"0031-migrate-stroke-width-token-attr\" \"0032-fix-children-not-in-parent\" \"0033-normalize-main-instance-names-v3\" \"0034-fix-path-content-offset\" \"0035-fix-dangling-children\" \"0036-clear-nil-keys-in-objects\" \"0037-fix-shape-svg-attrs-and-defs-v2\" \"0038-sanitize-variant-property-text\" \"0039-align-variant-component-names\" \"0040-repair-collapsed-layout-children\" \"0041-reset-out-of-range-geometry\" \"0042-deprecate-image-type\" normalize-page-flows-id \"0044-repair-stored-page-flows\" \"0045-convert-component-overrides\" \"0048-repair-svg-attr-maps\"])"
+  ],
+  "schema files/changes.cljc change": [
+   "[:multi {:dispatch :type :title \"Change\" :decode/json #(update % :type keyword) ::smd/simplified true} [:set-comment-thread-position [:map {:title \"SetCommentThreadPositionChange\"} [:comment-thread-id ::sm/uuid] [:page-id ::sm/uuid] [:frame-id [:maybe ::sm/uuid]] [:position [:maybe ::gpt/point]]]] [:add-obj [:map {:title \"AddObjChange\"} [:type [:= :add-obj]] [:id ::sm/uuid] [:obj cts/schema:shape] [:page-id {:optional true} ::sm/uuid] [:component-id {:optional true} ::sm/uuid] [:frame-id ::sm/uuid] [:parent-id {:optional true} [:maybe ::sm/uuid]] [:index {:optional true} [:maybe :int]] [:ignore-touched {:optional true} :boolean]]] [:mod-obj [:map {:title \"ModObjChange\"} [:type [:= :mod-obj]] [:id ::sm/uuid] [:page-id {:optional true} ::sm/uuid] [:component-id {:optional true} ::sm/uuid] [:ignore-component-modified {:optional true} :boolean] [:operations [:vector {:gen/max 5} schema:operation]]]] [:del-obj [:map {:title \"DelObjChange\"} [:type [:= :del-obj]] [:id ::sm/uuid] [:page-id {:optional true} ::sm/uuid] [:component-id {:optional true} ::sm/uuid] [:ignore-touched {:optional true} :boolean]]] [:set-guide schema:set-guide-change] [:set-flow schema:set-flow-change] [:set-default-grid schema:set-default-grid-change] [:fix-obj [:map {:title \"FixObjChange\"} [:type [:= :fix-obj]] [:id ::sm/uuid] [:fix {:optional true} :keyword] [:page-id {:optional true} ::sm/uuid] [:component-id {:optional true} ::sm/uuid]]] [:mov-objects [:map {:title \"MovObjectsChange\"} [:type [:= :mov-objects]] [:page-id {:optional true} ::sm/uuid] [:component-id {:optional true} ::sm/uuid] [:ignore-touched {:optional true} :boolean] [:parent-id ::sm/uuid] [:shapes ::sm/any] [:index {:optional true} [:maybe :int]] [:after-shape {:optional true} ::sm/any] [:restore-component-nesting {:optional true} :boolean] [:allow-altering-copies {:optional true} :boolean]]] [:reorder-children [:map {:title \"ReorderChildrenChange\"} [:type [:= :reorder-children]] [:page-id {:optional true} ::sm/uuid] [:component-id {:optional true} ::sm/uuid] [:ignore-touched {:optional true} :boolean] [:allow-altering-copies {:optional true} :boolean] [:parent-id ::sm/uuid] [:shapes ::sm/any]]] [:add-page [:map {:title \"AddPageChange\"} [:type [:= :add-page]] [:id {:optional true} ::sm/uuid] [:name {:optional true} :string] [:page {:optional true} ::sm/any]]] [:mod-page [:map {:title \"ModPageChange\"} [:type [:= :mod-page]] [:id ::sm/uuid] [:background {:optional true} [:maybe ctc/schema:hex-color]] [:background-token {:optional true} [:maybe cto/schema:token-name]] [:name {:optional true} :string] [:pixel-grid-color {:optional true} [:maybe ctc/schema:hex-color]] [:pixel-grid-opacity {:optional true} [:maybe ::sm/safe-number]]]] [:set-plugin-data schema:set-plugin-data-change] [:del-page [:map {:title \"DelPageChange\"} [:type [:= :del-page]] [:id ::sm/uuid]]] [:mov-page [:map {:title \"MovPageChange\"} [:type [:= :mov-page]] [:id ::sm/uuid] [:index :int]]] [:reg-objects [:map {:title \"RegObjectsChange\"} [:type [:= :reg-objects]] [:page-id {:optional true} ::sm/uuid] [:component-id {:optional true} ::sm/uuid] [:shapes [:vector {:gen/max 5} ::sm/uuid]]]] [:add-color [:map {:title \"AddColorChange\"} [:type [:= :add-color]] [:color ctc/schema:library-color]]] [:mod-color [:map {:title \"ModColorChange\"} [:type [:= :mod-color]] [:color ctc/schema:library-color]]] [:del-color [:map {:title \"DelColorChange\"} [:type [:= :del-color]] [:id ::sm/uuid]]] [:add-media [:map {:title \"AddMediaChange\"} [:type [:= :add-media]] [:object ctf/schema:media]]] [:mod-media [:map {:title \"ModMediaChange\"} [:type [:= :mod-media]] [:object ctf/schema:media]]] [:del-media [:map {:title \"DelMediaChange\"} [:type [:= :del-media]] [:id ::sm/uuid]]] [:add-component [:map {:title \"AddComponentChange\"} [:type [:= :add-component]] [:id ::sm/uuid] [:name :string] [:path :string] [:main-instance-id ::sm/uuid] [:main-instance-page ::sm/uuid] [:variant-id {:optional true} ::sm/uuid] [:variant-properties {:optional true} [:vector ctv/schema:variant-property]]]] [:mod-component [:map {:title \"ModComponentChange\"} [:type [:= :mod-component]] [:id ::sm/uuid] [:name {:optional true} :string] [:path {:optional true} :string] [:variant-id {:optional true} ::sm/uuid] [:variant-properties {:optional true} [:vector ctv/schema:variant-property]] [:removed-attrs {:optional true} [:vector [:enum :annotation :variant-id :variant-properties]]] [:only-modified-at {:optional true} :boolean]]] [:del-component [:map {:title \"DelComponentChange\"} [:type [:= :del-component]] [:id ::sm/uuid] [:delta {:optional true} ::gpt/point] [:skip-undelete? {:optional true} :boolean]]] [:restore-component [:map {:title \"RestoreComponentChange\"} [:type [:= :restore-component]] [:id ::sm/uuid] [:page-id ::sm/uuid]]] [:purge-component [:map {:title \"PurgeComponentChange\"} [:type [:= :purge-component]] [:id ::sm/uuid]]] [:add-typography [:map {:title \"AddTypogrphyChange\"} [:type [:= :add-typography]] [:typography ctt/schema:typography]]] [:mod-typography [:map {:title \"ModTypogrphyChange\"} [:type [:= :mod-typography]] [:typography ctt/schema:typography]]] [:del-typography [:map {:title \"DelTypogrphyChange\"} [:type [:= :del-typography]] [:id ::sm/uuid]]] [:set-tokens-lib [:map {:title \"SetTokensLib\"} [:type [:= :set-tokens-lib]] [:tokens-lib [:maybe ctob/schema:tokens-lib]]]] [:set-token [:map {:title \"SetTokenChange\"} [:type [:= :set-token]] [:set-id ::sm/uuid] [:token-id ::sm/uuid] [:attrs [:maybe cto/schema:token-attrs]]]] [:set-token-set [:map {:title \"SetTokenSetChange\"} [:type [:= :set-token-set]] [:id ::sm/uuid] [:attrs [:maybe ctob/schema:token-set-attrs]]]] [:set-token-theme [:map {:title \"SetTokenThemeChange\"} [:type [:= :set-token-theme]] [:id ::sm/uuid] [:attrs [:maybe ctob/schema:token-theme-attrs]]]] [:set-tokens-status [:map {:title \"SetTokensStatus\"} [:type [:= :set-tokens-status]] [:theme-ids [:set ::sm/uuid]] [:set-ids [:set ::sm/uuid]]]] [:set-own-tokens-status [:map {:title \"SetOwnTokensStatus\"} [:type [:= :set-own-tokens-status]] [:theme-ids [:maybe [:set ::sm/uuid]]] [:set-ids [:maybe [:set ::sm/uuid]]]]] [:rename-token-set-group [:map {:title \"RenameTokenSetGroup\"} [:type [:= :rename-token-set-group]] [:set-group-path [:vector :string]] [:set-group-fname :string]]] [:move-token-set [:map {:title \"MoveTokenSet\"} [:type [:= :move-token-set]] [:from-path [:vector :string]] [:to-path [:vector :string]] [:before-path [:maybe [:vector :string]]] [:before-group [:maybe :boolean]]]] [:move-token-set-group [:map {:title \"MoveTokenSetGroup\"} [:type [:= :move-token-set-group]] [:from-path [:vector :string]] [:to-path [:vector :string]] [:before-path [:maybe [:vector :string]]] [:before-group [:maybe :boolean]]]] [:set-base-font-size [:map {:title \"ModBaseFontSize\"} [:type [:= :set-base-font-size]] [:base-font-size :string]]] [:set-tokens-source [:map {:title \"SetTokensSource\"} [:type [:= :set-tokens-source]] [:file-id ::sm/uuid] [:library-id [:maybe ::sm/uuid]]]] [:validate-shapes [:map {:title \"ValidateShapesChange\"} [:type [:= :validate-shapes]] [:page-id ::sm/uuid] [:shape-ids [:vector ::sm/uuid]] [:context :string]]]]"
+  ],
+  "schema files/changes.cljc changes": [
+   "[:sequential {:gen/max 5 :gen/min 1} schema:change]"
+  ],
+  "schema files/changes.cljc operation": [
+   "[:multi {:dispatch :type :title \"Operation\" :decode/json #(update % :type keyword) ::smd/simplified true} [:assign [:map {:title \"AssignOperation\"} [:type [:= :assign]] [:value [:map-of :keyword ::sm/any]] [:ignore-touched {:optional true} :boolean] [:ignore-geometry {:optional true} :boolean]]] [:set [:map {:title \"SetOperation\"} [:type [:= :set]] [:attr :keyword] [:val ::sm/any] [:ignore-touched {:optional true} :boolean] [:ignore-geometry {:optional true} :boolean] [:derived {:optional true} :boolean]]] [:set-token-values [:map {:title \"SetTokenValuesOperation\"} [:type [:= :set-token-values]] [:values [:map-of :keyword ::sm/any]]]] [:set-touched [:map {:title \"SetTouchedOperation\"} [:type [:= :set-touched]] [:touched [:maybe [:set :keyword]]]]] [:set-remote-synced [:map {:title \"SetRemoteSyncedOperation\"} [:type [:= :set-remote-synced]] [:remote-synced {:optional true} [:maybe :boolean]]]]]"
+  ],
+  "schema files/changes.cljc set-default-grid-change": [
+   "(let [gen (->> (sg/elements #{:square :column :row}) (sg/mcat (fn [grid-type] (sg/fmap (fn [params] {:page-id (uuid/next) :type :set-default-grid :grid-type grid-type :params params}) (case grid-type :square (sg/generator ctg/schema:square-params) :column (sg/generator ctg/schema:column-params) :row (sg/generator ctg/schema:column-params))))))] [:multi {:decode/json #(update % :grid-type keyword) :gen/gen gen :title \"SetDefaultGridChange\" :dispatch :grid-type ::smd/simplified true} [:square [:map {:title \"SetDefautSquareGridAttrs\"} [:type [:= :set-default-grid]] [:page-id ::sm/uuid] [:grid-type [:= :square]] [:params [:maybe ctg/schema:square-params]]]] [:column [:map {:title \"SetDefaultColumnGridAttrs\"} [:type [:= :set-default-grid]] [:page-id ::sm/uuid] [:grid-type [:= :column]] [:params [:maybe ctg/schema:column-params]]]] [:row [:map {:title \"SetDefaultRowGridAttrs\"} [:type [:= :set-default-grid]] [:page-id ::sm/uuid] [:grid-type [:= :row]] [:params [:maybe ctg/schema:column-params]]]]])"
+  ],
+  "schema files/changes.cljc set-flow-change": [
+   "(let [schema [:map {:title \"SetFlowChange\"} [:type [:= :set-flow]] [:page-id ::sm/uuid] [:id ::sm/uuid] [:params [:maybe ctp/schema:flow]]] gen (->> (sg/generator schema) (sg/fmap (fn [change] (if (some? (:params change)) (update change :params assoc :id (:id change)) change))))] (sm/update-properties schema assoc :gen/gen gen))"
+  ],
+  "schema files/changes.cljc set-guide-change": [
+   "(let [schema [:map {:title \"SetGuideChange\"} [:type [:= :set-guide]] [:page-id ::sm/uuid] [:id ::sm/uuid] [:params [:maybe ctp/schema:guide]]] gen (->> (sg/generator schema) (sg/fmap (fn [change] (if (some? (:params change)) (update change :params assoc :id (:id change)) change))))] (sm/update-properties schema assoc :gen/gen gen))"
+  ],
+  "schema files/changes.cljc set-plugin-data-change": [
+   "(let [types #{:file :page :shape :color :typography :component} schema [:map {:title \"SetPagePluginData\"} [:type [:= :set-plugin-data]] [:object-type [::sm/one-of types]] [:object-id {:optional true} ::sm/uuid] [:page-id {:optional true} ::sm/uuid] [:namespace {:gen/gen (sg/word-keyword)} :keyword] [:key {:gen/gen (sg/word-string)} :string] [:value [:maybe [:string {:gen/gen (sg/word-string)}]]]] check1 [:fn {:error/path [:page-id] :error/message \"missing page-id\"} (fn [{:keys [object-type] :as change}] (if (= :shape object-type) (uuid? (:page-id change)) true))] gen (->> (sg/generator schema) (sg/filter :object-id) (sg/filter :page-id) (sg/fmap (fn [{:keys [object-type] :as change}] (cond (= :file object-type) (-> change (dissoc :object-id) (dissoc :page-id)) (= :shape object-type) change :else (dissoc change :page-id)))))] [:and (sm/update-properties schema assoc :gen/gen gen) check1])"
+  ],
+  "schema types/color.cljc color": [
+   "[:and [:merge {:title \"Color\"} schema:color-attrs (sm/optional-keys schema:plain-color) (sm/optional-keys schema:gradient-color) (sm/optional-keys schema:image-color)] [:fn has-valid-color-attrs?]]"
+  ],
+  "schema types/color.cljc color-attrs": [
+   "[:map {:title \"GenericColorAttrs\" :closed true} [:opacity {:optional true} [::sm/number {:min 0 :max 1}]] [:ref-id {:optional true} ::sm/uuid] [:ref-file {:optional true} ::sm/uuid]]"
+  ],
+  "schema types/color.cljc gradient": [
+   "[:map {:title \"Gradient\" :closed true} [:type [::sm/one-of gradient-types]] [:start-x ::sm/safe-number] [:start-y ::sm/safe-number] [:end-x ::sm/safe-number] [:end-y ::sm/safe-number] [:width ::sm/safe-number] [:stops [:vector {:min 1 :gen/max 2} [:map {:title \"GradientStop\"} [:color schema:hex-color] [:opacity {:optional true} [::sm/number {:min 0 :max 1}]] [:offset [::sm/number {:min 0 :max 1}]]]]]]"
+  ],
+  "schema types/color.cljc gradient-color": [
+   "[:map {:title \"GradientColorAttrs\"} [:gradient schema:gradient]]"
+  ],
+  "schema types/color.cljc hex-color": [
+   "(sm/register! {:type ::hex-color :pred hex-color-string? :type-properties {:title \"HexColor\" :description \"HEX Color String\" :error/message \"expected a valid HEX color\" :error/code \"errors.invalid-hex-color\" :gen/gen hex-color-generator ::oapi/type \"string\" ::oapi/format \"rgb\"}})"
+  ],
+  "schema types/color.cljc image": [
+   "[:map {:title \"ImageColor\" :closed true} [:width [::sm/int {:min 0 :gen/gen sg/int}]] [:height [::sm/int {:min 0 :gen/gen sg/int}]] [:mtype {:gen/gen (sg/elements cm/image-types)} ::sm/text] [:id ::sm/uuid] [:name {:optional true} ::sm/text] [:keep-aspect-ratio {:optional true} :boolean] [:transform {:optional true} schema:image-transform]]"
+  ],
+  "schema types/color.cljc image-color": [
+   "[:map {:title \"ImageColorAttrs\"} [:image schema:image]]"
+  ],
+  "schema types/color.cljc image-transform": [
+   "[:map {:title \"ImageTransform\" :closed true} [:x {:optional true} ::sm/safe-number] [:y {:optional true} ::sm/safe-number] [:width {:optional true} ::sm/safe-number] [:height {:optional true} ::sm/safe-number]]"
+  ],
+  "schema types/color.cljc library-color": [
+   "[:and [:merge schema:library-color-attrs (sm/optional-keys schema:plain-color) (sm/optional-keys schema:gradient-color) (sm/optional-keys schema:image-color)] [:fn has-valid-color-attrs?]]"
+  ],
+  "schema types/color.cljc library-color-attrs": [
+   "[:map {:title \"LibraryColorAttrs\" :closed true} [:id ::sm/uuid] [:name ::sm/text] [:path {:optional true} :string] [:opacity {:optional true} [::sm/number {:min 0 :max 1}]] [:modified-at {:optional true} ::ct/inst] [:plugin-data {:optional true} ctpg/schema:plugin-data]]"
+  ],
+  "schema types/color.cljc plain-color": [
+   "[:map {:title \"PlainColorAttrs\"} [:color schema:hex-color]]"
+  ],
+  "schema types/component.cljc component": [
+   "[:merge [:map [:id ::sm/uuid] [:name :string] [:path :string] [:modified-at {:optional true} ::ct/inst] [:objects {:gen/max 10 :optional true} ctp/schema:objects] [:main-instance-id ::sm/uuid] [:main-instance-page ::sm/uuid] [:plugin-data {:optional true} ctpg/schema:plugin-data]] ctv/schema:variant-component]"
+  ],
+  "schema types/container.cljc container": [
+   "(sm/register! ^{::sm/type ::container} [:map [:id ::sm/uuid] [:type {:optional true} [::sm/one-of valid-container-types]] [:name :string] [:path {:optional true} [:maybe :string]] [:modified-at {:optional true} ::ct/inst] [:objects {:optional true} [:map-of {:gen/max 10} ::sm/uuid :map]] [:plugin-data {:optional true} schema:plugin-data]])"
+  ],
+  "schema types/file.cljc colors": [
+   "[:map-of {:gen/max 5} ::sm/uuid ctc/schema:library-color]"
+  ],
+  "schema types/file.cljc components": [
+   "[:map-of {:gen/max 5} ::sm/uuid ctn/schema:container]"
+  ],
+  "schema types/file.cljc data": [
+   "[:map {:title \"FileData\"} [:pages [:vector ::sm/uuid]] [:pages-index schema:pages-index] [:options {:optional true} schema:options] [:colors {:optional true} schema:colors] [:components {:optional true} schema:components] [:typographies {:optional true} schema:typographies] [:plugin-data {:optional true} schema:plugin-data] [:tokens-source {:optional true} ::sm/uuid] [:tokens-lib {:optional true} ctob/schema:tokens-lib] [:tokens-status {:optional true} ctos/schema:tokens-status] [:own-tokens-status {:optional true} ctos/schema:tokens-status]]"
+  ],
+  "schema types/file.cljc file": [
+   "[:map {:title \"file\"} [:id ::sm/uuid] [:name :string] [:revn :int] [:vern {:optional true} ::sm/safe-int] [:created-at ::ct/inst] [:modified-at ::ct/inst] [:deleted-at {:optional true} ::ct/inst] [:project-id {:optional true} ::sm/uuid] [:team-id {:optional true} ::sm/uuid] [:is-shared {:optional true} ::sm/boolean] [:has-media-trimmed {:optional true} ::sm/boolean] [:data {:optional true} schema:data] [:version :int] [:features ::cfeat/features] [:metadata {:optional true} schema:file-metadata] [:migrations {:optional true} [::sm/set {:ordered true} :string]]]"
+  ],
+  "schema types/file.cljc file-metadata": [
+   "[:map {:title \"Metadata\"} [:generated-by {:optional true} :string] [:referer {:optional true} :string]]"
+  ],
+  "schema types/file.cljc media": [
+   "[:map {:title \"FileMedia\"} [:id ::sm/uuid] [:created-at {:optional true} ::ct/inst] [:deleted-at {:optional true} ::ct/inst] [:name :string] [:width ::sm/safe-int] [:height ::sm/safe-int] [:mtype :string] [:media-id ::sm/uuid] [:file-id {:optional true} ::sm/uuid] [:thumbnail-id {:optional true} ::sm/uuid] [:is-local {:optional true} :boolean]]"
+  ],
+  "schema types/file.cljc options": [
+   "[:map {:title \"FileOptions\"} [:base-font-size {:optional true} :string]]"
+  ],
+  "schema types/file.cljc pages-index": [
+   "[:map-of {:gen/max 5} ::sm/uuid ctp/schema:page]"
+  ],
+  "schema types/file.cljc typographies": [
+   "[:map-of {:gen/max 2} ::sm/uuid cty/schema:typography]"
+  ],
+  "schema types/file/revision.cljc commit": [
+   "[:map {:closed true} [:id ::sm/uuid] [:base-revn [:maybe [::sm/int {:min 0}]]] [:undo-group [:maybe ::sm/uuid]] [:tags schema:tags] [:redo-changes [:vector cpc/schema:change]]]"
+  ],
+  "schema types/file/revision.cljc payload": [
+   "[:map {:closed true} [:commits [:vector {:min 1} schema:commit]]]"
+  ],
+  "schema types/file/revision.cljc tags": [
+   "(let [tags (into rc/editor-tags [:derived/repair :derived/media-relink])] [:and [:vector {:max (count tags)} (into [:enum] tags)] [:fn (fn [value] (and (vector? value) (= (count value) (count (set value)))))]])"
+  ],
+  "schema types/fills.cljc fill": [
+   "[:and schema:fill-attrs [:fn has-valid-fill-attrs?]]"
+  ],
+  "schema types/fills.cljc fill-attrs": [
+   "[:map {:title \"FillAttrs\" :closed true} [:fill-color-ref-file {:optional true} ::sm/uuid] [:fill-color-ref-id {:optional true} ::sm/uuid] [:fill-opacity {:optional true} [::sm/number {:min 0 :max 1}]] [:fill-color {:optional true} types.color/schema:hex-color] [:fill-color-gradient {:optional true} types.color/schema:gradient] [:fill-image {:optional true} types.color/schema:image]]"
+  ],
+  "schema types/fills.cljc fills": [
+   "[:or {:gen/gen (sg/generator schema:fills-as-vector)} schema:fills-as-vector [:fn impl/fills?]]"
+  ],
+  "schema types/fills.cljc fills-as-vector": [
+   "[:vector {:gen/max 2} schema:fill]"
+  ],
+  "schema types/font.cljc font-family": [
+   "[:and [::sm/text {:max 250}] [:fn {:error/code \"errors.font-family-invalid-chars\"} (fn [s] (boolean (re-matches font-family-re s)))]]"
+  ],
+  "schema types/grid.cljc column-params": [
+   "[:map {:title \"ColumnGridParams\"} [:color schema:grid-color] [:type {:optional true} [::sm/one-of #{:stretch :left :center :right}]] [:size {:optional true} [:maybe schema:grid-count]] [:margin {:optional true} [:maybe ::sm/safe-number]] [:item-length {:optional true} [:maybe ::sm/safe-number]] [:gutter {:optional true} [:maybe ::sm/safe-number]]]"
+  ],
+  "schema types/grid.cljc default-grids": [
+   "[:map {:title \"PageGrid\"} [:square {:optional true} schema:square-params] [:row {:optional true} schema:column-params] [:column {:optional true} schema:column-params]]"
+  ],
+  "schema types/grid.cljc grid": [
+   "[:multi {:title \"Grid\" :dispatch :type :decode/json #(update % :type keyword)} [:column [:map {:title \"ColumnGridAttrs\"} [:type [:= :column]] [:display :boolean] [:params schema:column-params]]] [:row [:map {:title \"RowGridAttrs\"} [:type [:= :row]] [:display :boolean] [:params schema:column-params]]] [:square [:map {:title \"SquareGridAttrs\"} [:type [:= :square]] [:display :boolean] [:params schema:square-params]]]]"
+  ],
+  "schema types/grid.cljc grid-color": [
+   "[:map {:title \"GridColor\"} [:color clr/schema:hex-color] [:opacity ::sm/safe-number]]"
+  ],
+  "schema types/grid.cljc grid-count": [
+   "[:and {:gen/gen (sg/small-double :min 1)} ::sm/safe-number [:fn #(<= 1 %)]]"
+  ],
+  "schema types/grid.cljc square-params": [
+   "[:map {:title \"SquareGridParams\"} [:size {:optional true} [:maybe schema:square-size]] [:color schema:grid-color]]"
+  ],
+  "schema types/grid.cljc square-size": [
+   "[:and {:gen/gen (sg/small-double :min 0.01)} ::sm/safe-number [:fn #(<= 0.01 %)]]"
+  ],
+  "schema types/page.cljc comment-thread-position": [
+   "[:map {:title \"CommentThreadPosition\"} [:frame-id ::sm/uuid] [:position ::gpt/point]]"
+  ],
+  "schema types/page.cljc flow": [
+   "[:map {:title \"Flow\"} [:id ::sm/uuid] [:name :string] [:starting-frame ::sm/uuid]]"
+  ],
+  "schema types/page.cljc flows": [
+   "[:map-of {:gen/max 2} ::sm/uuid schema:flow]"
+  ],
+  "schema types/page.cljc guide": [
+   "[:map {:title \"Guide\"} [:id ::sm/uuid] [:axis [::sm/one-of #{:x :y}]] [:position ::sm/safe-number] [:frame-id {:optional true} [:maybe ::sm/uuid]] [:color {:optional true} [:maybe ctc/schema:hex-color]]]"
+  ],
+  "schema types/page.cljc guides": [
+   "[:map-of {:gen/max 2} ::sm/uuid schema:guide]"
+  ],
+  "schema types/page.cljc objects": [
+   "[:map-of {:gen/max 5} ::sm/uuid cts/schema:shape]"
+  ],
+  "schema types/page.cljc page": [
+   "[:map {:title \"FilePage\"} [:id ::sm/uuid] [:name :string] [:index {:optional true} ::sm/int] [:objects schema:objects] [:default-grids {:optional true} ctg/schema:default-grids] [:flows {:optional true} schema:flows] [:guides {:optional true} schema:guides] [:plugin-data {:optional true} ctpg/schema:plugin-data] [:background {:optional true} ctc/schema:hex-color] [:background-token {:optional true} [:maybe cto/schema:token-name]] [:pixel-grid-color {:optional true} ctc/schema:hex-color] [:pixel-grid-opacity {:optional true} ::sm/safe-number] [:comment-thread-positions {:optional true} [:map-of ::sm/uuid schema:comment-thread-position]]]"
+  ],
+  "schema types/path.cljc content": [
+   "impl/schema:content"
+  ],
+  "schema types/path.cljc segments": [
+   "impl/schema:segments"
+  ],
+  "schema types/path/impl.cljc close-path-segment": [
+   "[:map [:command [:= :close-path]]]"
+  ],
+  "schema types/path/impl.cljc content": [
+   "(sm/type-schema {:type ::path/content :compile (fn [_ _ _] (let [decoder (delay (sm/decoder schema:segments sm/json-transformer)) generator (->> (sg/generator schema:segments) (sg/filter not-empty) (sg/fmap from-plain))] {:pred path-data? :type-properties {::oapi/type \"string\" :gen/gen generator :encode/json identity :decode/json (fn [s] (cond (string? s) (if (str/empty? s) (from-plain []) (from-string s)) (vector? s) (let [decode-fn (deref decoder)] (-> (decode-fn s) (from-plain))) :else s))}}))})"
+  ],
+  "schema types/path/impl.cljc curve-to-segment": [
+   "[:map [:command [:= :curve-to]] [:params [:map [:x schema:safe-number] [:y schema:safe-number] [:c1x {:optional true} schema:safe-number] [:c1y {:optional true} schema:safe-number] [:c2x {:optional true} schema:safe-number] [:c2y {:optional true} schema:safe-number]]]]"
+  ],
+  "schema types/path/impl.cljc line-to-segment": [
+   "[:map [:command [:= :line-to]] [:params [:map [:x schema:safe-number] [:y schema:safe-number]]]]"
+  ],
+  "schema types/path/impl.cljc move-to-segment": [
+   "[:map [:command [:= :move-to]] [:params [:map [:x schema:safe-number] [:y schema:safe-number]]]]"
+  ],
+  "schema types/path/impl.cljc safe-number": [
+   "[:schema {:gen/gen (sg/small-int :max 100 :min -100)} ::sm/safe-number]"
+  ],
+  "schema types/path/impl.cljc segment": [
+   "[:multi {:title \"PathSegment\" :dispatch :command :decode/json #(cond-> % (map? %) (update :command keyword))} [:line-to schema:line-to-segment] [:close-path schema:close-path-segment] [:move-to schema:move-to-segment] [:curve-to schema:curve-to-segment]]"
+  ],
+  "schema types/path/impl.cljc segments": [
+   "[:vector {:gen/gen (->> (sg/generator schema:segment) (sg/vector) (sg/filter not-empty) (sg/filter (fn [[e1]] (= (:command e1) :move-to))))} schema:segment]"
+  ],
+  "schema types/plugins.cljc keyword": [
+   "[:schema {:gen/gen (->> (sg/word-string) (sg/fmap keyword))} :keyword]"
+  ],
+  "schema types/plugins.cljc permissions": [
+   "[:set {:gen/max 15} (into [:enum] (sort valid-permissions))]"
+  ],
+  "schema types/plugins.cljc plugin-data": [
+   "[:map-of {:gen/max 5 :title \"PluginsData\"} schema:keyword [:map-of {:gen/max 5} schema:string schema:string]]"
+  ],
+  "schema types/plugins.cljc plugin-registry": [
+   "[:map [:ids [:vector {:max max-plugins} :string]] [:data [:map-of {:gen/max 5 :max max-plugins} :string schema:registry-entry]]]"
+  ],
+  "schema types/plugins.cljc registry-entry": [
+   "[:map [:plugin-id :string] [:version {:optional true} :int] [:scope {:optional true} [:enum \"workspace\" \"global\"]] [:name [:string {:max (:name registry-entry-max-lengths)}]] [:description {:optional true} [:string {:max (:description registry-entry-max-lengths)}]] [:host [:string {:max (:host registry-entry-max-lengths)}]] [:code [:string {:max (:code registry-entry-max-lengths)}]] [:icon {:optional true} [:string {:max (:icon registry-entry-max-lengths)}]] [:permissions schema:permissions]]"
+  ],
+  "schema types/plugins.cljc string": [
+   "[:schema {:gen/gen (sg/word-string)} :string]"
+  ],
+  "schema types/profile.cljc basic-profile": [
+   "[:map {:title \"Basic profile\"} [:id ::sm/uuid] [:name {:optional true} :string] [:email {:optional true} :string]]"
+  ],
+  "schema types/profile.cljc profile": [
+   "[:map {:title \"Profile\"} [:id ::sm/uuid] [:created-at {:optional true} ::cm/inst] [:fullname {:optional true} :string] [:email {:optional true} :string] [:lang {:optional true} :string] [:theme {:optional true} :string] [:photo-id {:optional true} ::sm/uuid] [:photo-url {:optional true} :string]]"
+  ],
+  "schema types/project.cljc project": [
+   "[:map {:title \"Profile\"} [:id ::sm/uuid] [:created-at {:optional true} ::cm/inst] [:modified-at {:optional true} ::cm/inst] [:name :string] [:is-default {:optional true} ::sm/boolean] [:is-pinned {:optional true} ::sm/boolean] [:count {:optional true} ::sm/int] [:total-count {:optional true} ::sm/int] [:team-id ::sm/uuid]]"
+  ],
+  "schema types/shape.cljc bool-attrs": [
+   "[:map {:title \"BoolAttrs\"} [:shapes [:vector {:gen/max 10 :gen/min 1} ::sm/uuid]] [:bool-type [::sm/one-of bool-types]] [:content path/schema:content]]"
+  ],
+  "schema types/shape.cljc circle-attrs": [
+   "[:map {:title \"CircleAttrs\"} [:rx {:optional true} ::sm/safe-number] [:ry {:optional true} ::sm/safe-number]]"
+  ],
+  "schema types/shape.cljc frame-attrs": [
+   "[:map {:title \"FrameAttrs\"} [:shapes [:vector {:gen/max 10 :gen/min 1} ::sm/uuid]] [:hide-fill-on-export {:optional true} :boolean] [:show-content {:optional true} :boolean] [:use-for-thumbnail {:optional true} :boolean]]"
+  ],
+  "schema types/shape.cljc group-attrs": [
+   "[:map {:title \"GroupAttrs\"} [:shapes [:vector {:gen/max 10 :gen/min 1} ::sm/uuid]]]"
+  ],
+  "schema types/shape.cljc image-attrs": [
+   "[:map {:title \"ImageAttrs\"} [:metadata [:map [:width {:gen/gen (sg/small-int :min 1)} ::sm/int] [:height {:gen/gen (sg/small-int :min 1)} ::sm/int] [:mtype {:optional true :gen/gen (sg/elements [\"image/jpeg\" \"image/png\"])} [:maybe :string]] [:id ::sm/uuid]]]]"
+  ],
+  "schema types/shape.cljc nilable-geom-attrs": [
+   "[:map {:title \"NilableGeometryAttrs\"} [:x [:maybe ::sm/safe-number]] [:y [:maybe ::sm/safe-number]] [:width [:maybe ::sm/safe-number]] [:height [:maybe ::sm/safe-number]]]"
+  ],
+  "schema types/shape.cljc path-attrs": [
+   "[:map {:title \"PathAttrs\"} [:content path/schema:content]]"
+  ],
+  "schema types/shape.cljc points": [
+   "[:vector {:gen/max 4 :gen/min 4} ::gpt/point]"
+  ],
+  "schema types/shape.cljc rect-attrs": [
+   "[:map {:title \"RectAttrs\"} [:rx {:optional true} ::sm/safe-number] [:ry {:optional true} ::sm/safe-number]]"
+  ],
+  "schema types/shape.cljc shape": [
+   "[:and {:title \"Shape\" :gen/gen (shape-generator) :decode/json {:leave decode-shape}} [:fn shape?] schema:shape-attrs [:fn {:error/message \"component-id and component-file must be present together\"} paired-component-link?]]"
+  ],
+  "schema types/shape.cljc shape-attrs": [
+   "[:multi {:dispatch :type :decode/json (fn [shape] (update shape :type keyword)) :title \"Shape\"} [:group [:merge {:title \"GroupShape\"} ctsl/schema:layout-child-attrs schema:group-attrs schema:shape-generic-attrs schema:shape-geom-attrs schema:shape-base-attrs]] [:frame [:merge {:title \"FrameShape\"} ctsl/schema:layout-child-attrs ctsl/schema:layout-attrs schema:frame-attrs schema:shape-generic-attrs schema:shape-geom-attrs schema:shape-base-attrs ctv/schema:variant-shape ctv/schema:variant-container]] [:bool [:merge {:title \"BoolShape\"} ctsl/schema:layout-child-attrs schema:bool-attrs schema:shape-generic-attrs schema:nilable-geom-attrs schema:shape-base-attrs]] [:rect [:merge {:title \"RectShape\"} ctsl/schema:layout-child-attrs schema:rect-attrs schema:shape-generic-attrs schema:shape-geom-attrs schema:shape-base-attrs]] [:circle [:merge {:title \"CircleShape\"} ctsl/schema:layout-child-attrs schema:circle-attrs schema:shape-generic-attrs schema:shape-geom-attrs schema:shape-base-attrs]] [:image [:merge {:title \"ImageShape\"} ctsl/schema:layout-child-attrs schema:image-attrs schema:shape-generic-attrs schema:shape-geom-attrs schema:shape-base-attrs]] [:svg-raw [:merge {:title \"SvgRawShape\"} ctsl/schema:layout-child-attrs schema:svg-raw-attrs schema:shape-generic-attrs schema:shape-geom-attrs schema:shape-base-attrs]] [:path [:merge {:title \"PathShape\"} ctsl/schema:layout-child-attrs schema:path-attrs schema:shape-generic-attrs schema:nilable-geom-attrs schema:shape-base-attrs]] [:text [:merge {:title \"TextShape\"} ctsl/schema:layout-child-attrs schema:text-attrs schema:shape-generic-attrs schema:shape-geom-attrs schema:shape-base-attrs]]]"
+  ],
+  "schema types/shape.cljc shape-base-attrs": [
+   "[:map {:title \"ShapeMinimalRecord\"} [:id ::sm/uuid] [:name :string] [:type [::sm/one-of shape-types]] [:selrect ::grc/rect] [:points schema:points] [:transform ::gmt/matrix] [:transform-inverse ::gmt/matrix] [:parent-id ::sm/uuid] [:frame-id ::sm/uuid]]"
+  ],
+  "schema types/shape.cljc shape-generic-attrs": [
+   "[:map {:title \"ShapeGenericAttrs\" :gen/fmap (fn [m] (dissoc m :svg-attrs :svg-defs))} [:page-id {:optional true} ::sm/uuid] [:component-id {:optional true} ::sm/uuid] [:component-file {:optional true} ::sm/uuid] [:component-root {:optional true} :boolean] [:main-instance {:optional true} :boolean] [:remote-synced {:optional true} :boolean] [:shape-ref {:optional true} ::sm/uuid] [:content-scale {:optional true} ::sm/positive-safe-number] [:touched {:optional true} [:maybe [:set :keyword]]] [:blocked {:optional true} :boolean] [:collapsed {:optional true} :boolean] [:locked {:optional true} :boolean] [:hidden {:optional true} :boolean] [:masked-group {:optional true} :boolean] [:fills {:optional true} ctf/schema:fills] [:proportion {:optional true} ::sm/safe-number] [:proportion-lock {:optional true} :boolean] [:constraints-h {:optional true} [::sm/one-of horizontal-constraint-types]] [:constraints-v {:optional true} [::sm/one-of vertical-constraint-types]] [:fixed-scroll {:optional true} :boolean] [:r1 {:optional true} ::sm/non-negative-safe-number] [:r2 {:optional true} ::sm/non-negative-safe-number] [:r3 {:optional true} ::sm/non-negative-safe-number] [:r4 {:optional true} ::sm/non-negative-safe-number] [:opacity {:optional true} ::sm/safe-number] [:grids {:optional true} [:vector {:gen/max 2} ctg/schema:grid]] [:exports {:optional true} [:vector {:gen/max 2} ctse/schema:export]] [:strokes {:optional true} [:vector {:gen/max 2} schema:stroke]] [:blend-mode {:optional true} [::sm/one-of blend-modes]] [:interactions {:optional true} [:vector {:gen/max 2} ctsi/schema:interaction]] [:shadow {:optional true} [:vector {:gen/max 1} ctss/schema:shadow]] [:blur {:optional true} ctsb/schema:blur] [:background-blur {:optional true} ctsbb/schema:background-blur] [:grow-type {:optional true} [::sm/one-of grow-types]] [:applied-tokens {:optional true} cto/schema:applied-tokens] [:token-values {:optional true} [:map-of {:gen/max 3} [:keyword {:gen/elements [:fill :r1 :opacity :font-family :typography]}] [:any {:gen/elements [1 0.5 \"#ff0000\" \"uppercase\" [\"Inter\"] {:font-size 12}]}]]] [:plugin-data {:optional true} ctpg/schema:plugin-data] [:rotation {:optional true} [:maybe ::sm/safe-number]] [:flip-x {:optional true} [:maybe :boolean]] [:flip-y {:optional true} [:maybe :boolean]] [:hide-in-viewer {:optional true} :boolean] [:svg-attrs {:optional true} schema:svg-attrs] [:svg-defs {:optional true} [:map-of [:or :string :keyword] schema:svg-def-node]] [:svg-transform {:optional true} :map] [:svg-viewbox {:optional true} :map]]"
+  ],
+  "schema types/shape.cljc shape-geom-attrs": [
+   "[:map {:title \"ShapeGeometryAttrs\"} [:x ::sm/safe-number] [:y ::sm/safe-number] [:width ::sm/safe-number] [:height ::sm/safe-number]]"
+  ],
+  "schema types/shape.cljc stroke": [
+   "[:and schema:stroke-attrs [:fn has-valid-stroke-attrs?]]"
+  ],
+  "schema types/shape.cljc stroke-attrs": [
+   "[:map {:title \"StrokeAttrs\" :closed true} [:stroke-color-ref-file {:optional true} ::sm/uuid] [:stroke-color-ref-id {:optional true} ::sm/uuid] [:stroke-opacity {:optional true} ::sm/safe-number] [:stroke-style {:optional true} [::sm/one-of #{:solid :dotted :dashed :mixed}]] [:stroke-width {:optional true} ::sm/non-negative-safe-number] [:stroke-width-top {:optional true} ::sm/non-negative-safe-number] [:stroke-width-right {:optional true} ::sm/non-negative-safe-number] [:stroke-width-bottom {:optional true} ::sm/non-negative-safe-number] [:stroke-width-left {:optional true} ::sm/non-negative-safe-number] [:stroke-dash {:optional true} ::sm/safe-number] [:stroke-gap {:optional true} ::sm/safe-number] [:stroke-alignment {:optional true} [::sm/one-of #{:center :inner :outer}]] [:stroke-cap-start {:optional true} [::sm/one-of stroke-caps]] [:stroke-cap-end {:optional true} [::sm/one-of stroke-caps]] [:stroke-color {:optional true} clr/schema:hex-color] [:stroke-color-gradient {:optional true} clr/schema:gradient] [:stroke-image {:optional true} clr/schema:image] [:hidden {:optional true} :boolean]]"
+  ],
+  "schema types/shape.cljc svg-attrs": [
+   "(into [:map {:title \"SvgAttrs\" :closed true}] (map (fn [k] [k {:optional true} (if (= k :style) [:map-of :keyword schema:svg-scalar] schema:svg-scalar)])) csvg/svg-stored-attr-keys)"
+  ],
+  "schema types/shape.cljc svg-content-node": [
+   "[:schema {:registry {::svg-content-node [:map {:gen/gen schema:svg-shallow-node-gen} [:tag :keyword] [:attrs {:optional true} :map] [:content {:optional true} [:vector [:or :string [:ref ::svg-content-node]]]]]}} [:ref ::svg-content-node]]"
+  ],
+  "schema types/shape.cljc svg-def-node": [
+   "[:schema {:registry {::svg-def-node [:map {:closed true :gen/gen schema:svg-shallow-node-gen} [:tag :keyword] [:attrs schema:svg-attrs] [:content {:optional true} [:vector [:or :string [:ref ::svg-def-node]]]]]}} [:ref ::svg-def-node]]"
+  ],
+  "schema types/shape.cljc svg-raw-attrs": [
+   "[:map {:title \"SvgRawAttrs\"} [:shapes {:optional true} [:vector {:gen/max 10} ::sm/uuid]] [:content {:optional true} [:or schema:svg-content-node :string]]]"
+  ],
+  "schema types/shape.cljc svg-scalar": [
+   "[:or {:gen/gen schema:svg-scalar-gen} :string ::sm/number :boolean]"
+  ],
+  "schema types/shape.cljc svg-scalar-gen": [
+   "(sg/one-of (sg/word-string) (sg/small-int :min -1000 :max 1000) (sg/small-double :min -1000 :max 1000) (sg/elements [true false]))"
+  ],
+  "schema types/shape.cljc svg-shallow-node-gen": [
+   "(sg/one-of (sg/elements [{:tag :g :attrs {}} {:tag :g :attrs {} :content []} {:tag :g :attrs {} :content [\"text\"]} {:tag :rect :attrs {:x \"0\"} :content []}]))"
+  ],
+  "schema types/shape.cljc text-attrs": [
+   "[:map {:title \"TextAttrs\"} [:position-data {:optional true} [:maybe ctsx/schema:position-data]] [:content {:optional true} [:maybe ctsx/schema:content]]]"
+  ],
+  "schema types/shape/background_blur.cljc background-blur": [
+   "[:map {:title \"BackgroundBlur\"} [:id ::sm/uuid] [:type [:enum :background-blur]] [:value ::sm/non-negative-safe-number] [:hidden :boolean]]"
+  ],
+  "schema types/shape/blur.cljc blur": [
+   "[:map {:title \"Blur\"} [:id ::sm/uuid] [:type [:enum :layer-blur]] [:value ::sm/non-negative-safe-number] [:hidden :boolean]]"
+  ],
+  "schema types/shape/export.cljc export": [
+   "[:map {:title \"ShapeExport\"} [:type [::sm/one-of types]] [:scale ::sm/positive-safe-number] [:suffix :string]]"
+  ],
+  "schema types/shape/interactions.cljc animation": [
+   "[:multi {:dispatch :animation-type :title \"Animation\" :gen/gen (sg/one-of (sg/generator schema:dissolve-animation) (sg/generator schema:slide-animation) (sg/generator schema:push-animation)) :decode/json #(update % :animation-type keyword)} [:dissolve schema:dissolve-animation] [:slide schema:slide-animation] [:push schema:push-animation]]"
+  ],
+  "schema types/shape/interactions.cljc close-overlay-interaction": [
+   "[:map {:title \"CloseOverlayInteraction\"} [:action-type [:= :close-overlay]] [:event-type [::sm/one-of event-types]] [:destination {:optional true} [:maybe ::sm/uuid]] [:animation {:optional true} schema:animation] [:position-relative-to {:optional true} [:maybe ::sm/uuid]]]"
+  ],
+  "schema types/shape/interactions.cljc dissolve-animation": [
+   "[:map {:title \"AnimationDisolve\"} [:animation-type [:= :dissolve]] [:duration ::sm/safe-int] [:easing [::sm/one-of easing-types]] [:way {:optional true} [::sm/one-of way-types]] [:offset-effect {:optional true} :boolean] [:direction {:optional true} [::sm/one-of direction-types]]]"
+  ],
+  "schema types/shape/interactions.cljc generic-interaction-attrs": [
+   "[:map {:title \"GenericInteractionAttrs\"} [:action-type {:optional true} [::sm/one-of action-types]] [:event-type {:optional true} [::sm/one-of event-types]] [:destination {:optional true} [:maybe ::sm/uuid]] [:preserve-scroll {:optional true} :boolean] [:animation {:optional true} schema:animation] [:overlay-position {:optional true} ::gpt/point] [:overlay-pos-type {:optional true} [::sm/one-of overlay-positioning-types]] [:close-click-outside {:optional true} :boolean] [:background-overlay {:optional true} :boolean] [:position-relative-to {:optional true} [:maybe ::sm/uuid]] [:url {:optional true} :string]]"
+  ],
+  "schema types/shape/interactions.cljc interaction": [
+   "[:schema {:title \"Interaction\" :gen/gen (sg/one-of (sg/generator schema:navigate-interaction) (sg/generator schema:open-overlay-interaction) (sg/generator schema:close-overlay-interaction) (sg/generator schema:toggle-overlay-interaction) (sg/generator schema:prev-scren-interaction) (sg/generator schema:open-url-interaction))} [:and schema:generic-interaction-attrs [:multi {:dispatch :action-type :title \"InteractionAttrs\"} [:navigate schema:navigate-interaction] [:open-overlay schema:open-overlay-interaction] [:toggle-overlay schema:toggle-overlay-interaction] [:close-overlay schema:close-overlay-interaction] [:prev-screen schema:prev-scren-interaction] [:open-url schema:open-url-interaction]]]]"
+  ],
+  "schema types/shape/interactions.cljc navigate-interaction": [
+   "[:map {:title \"NavigateInteraction\"} [:action-type [:= :navigate]] [:event-type [::sm/one-of event-types]] [:destination {:optional true} [:maybe ::sm/uuid]] [:preserve-scroll {:optional true} :boolean] [:animation {:optional true} schema:animation]]"
+  ],
+  "schema types/shape/interactions.cljc open-overlay-interaction": [
+   "[:map {:title \"OpenOverlayInteraction\"} [:action-type [:= :open-overlay]] [:event-type [::sm/one-of event-types]] [:overlay-position {:optional true} ::gpt/point] [:overlay-pos-type {:optional true} [::sm/one-of overlay-positioning-types]] [:destination {:optional true} [:maybe ::sm/uuid]] [:close-click-outside {:optional true} :boolean] [:background-overlay {:optional true} :boolean] [:animation {:optional true} schema:animation] [:position-relative-to {:optional true} [:maybe ::sm/uuid]]]"
+  ],
+  "schema types/shape/interactions.cljc open-url-interaction": [
+   "[:map {:title \"OpenUrlInteraction\"} [:action-type [:= :open-url]] [:event-type [::sm/one-of event-types]] [:url :string]]"
+  ],
+  "schema types/shape/interactions.cljc prev-scren-interaction": [
+   "[:map {:title \"PrevScreenInteraction\"} [:action-type [:= :prev-screen]] [:event-type [::sm/one-of event-types]]]"
+  ],
+  "schema types/shape/interactions.cljc push-animation": [
+   "[:map {:title \"PushAnimation\"} [:animation-type [:= :push]] [:duration ::sm/safe-int] [:easing [::sm/one-of easing-types]] [:direction [::sm/one-of direction-types]]]"
+  ],
+  "schema types/shape/interactions.cljc slide-animation": [
+   "[:map {:title \"AnimationSlide\"} [:animation-type [:= :slide]] [:duration ::sm/safe-int] [:easing [::sm/one-of easing-types]] [:way [::sm/one-of way-types]] [:direction [::sm/one-of direction-types]] [:offset-effect :boolean]]"
+  ],
+  "schema types/shape/interactions.cljc toggle-overlay-interaction": [
+   "[:map {:title \"ToggleOverlayInteraction\"} [:action-type [:= :toggle-overlay]] [:event-type [::sm/one-of event-types]] [:overlay-position {:optional true} ::gpt/point] [:overlay-pos-type {:optional true} [::sm/one-of overlay-positioning-types]] [:destination {:optional true} [:maybe ::sm/uuid]] [:close-click-outside {:optional true} :boolean] [:background-overlay {:optional true} :boolean] [:animation {:optional true} schema:animation] [:position-relative-to {:optional true} [:maybe ::sm/uuid]]]"
+  ],
+  "schema types/shape/layout.cljc grid-cell": [
+   "[:map {:title \"GridCell\"} [:id ::sm/uuid] [:area-name {:optional true} :string] [:row ::sm/safe-int] [:row-span ::sm/safe-int] [:column ::sm/safe-int] [:column-span ::sm/safe-int] [:position {:optional true} [::sm/one-of grid-position-types]] [:align-self {:optional true} [::sm/one-of grid-cell-align-self-types]] [:justify-self {:optional true} [::sm/one-of grid-cell-justify-self-types]] [:shapes [:vector {:gen/max 1} ::sm/uuid]]]"
+  ],
+  "schema types/shape/layout.cljc grid-track": [
+   "[:map {:title \"GridTrack\"} [:type [::sm/one-of grid-track-types]] [:value {:optional true} [:maybe ::sm/non-negative-safe-number]]]"
+  ],
+  "schema types/shape/layout.cljc layout-attrs": [
+   "[:map {:title \"LayoutAttrs\"} [:layout {:optional true} [::sm/one-of layout-types]] [:layout-flex-dir {:optional true} [::sm/one-of flex-direction-types]] [:layout-gap {:optional true} [:map [:row-gap {:optional true} ::sm/non-negative-safe-number] [:column-gap {:optional true} ::sm/non-negative-safe-number]]] [:layout-gap-type {:optional true} [::sm/one-of gap-types]] [:layout-wrap-type {:optional true} [::sm/one-of wrap-types]] [:layout-padding-type {:optional true} [::sm/one-of padding-type]] [:layout-padding {:optional true} [:map [:p1 ::sm/non-negative-safe-number] [:p2 ::sm/non-negative-safe-number] [:p3 ::sm/non-negative-safe-number] [:p4 ::sm/non-negative-safe-number]]] [:layout-justify-content {:optional true} [::sm/one-of justify-content-types]] [:layout-justify-items {:optional true} [::sm/one-of justify-items-types]] [:layout-align-content {:optional true} [::sm/one-of align-content-types]] [:layout-align-items {:optional true} [::sm/one-of align-items-types]] [:layout-grid-dir {:optional true} [::sm/one-of grid-direction-types]] [:layout-grid-rows {:optional true} [:vector {:gen/max 2} schema:grid-track]] [:layout-grid-columns {:optional true} [:vector {:gen/max 2} schema:grid-track]] [:layout-grid-cells {:optional true} [:map-of {:gen/max 5} ::sm/uuid schema:grid-cell]]]"
+  ],
+  "schema types/shape/layout.cljc layout-child-attrs": [
+   "[:map {:title \"LayoutChildAttrs\"} [:layout-item-margin-type {:optional true} [::sm/one-of item-margin-types]] [:layout-item-margin {:optional true} [:map [:m1 {:optional true} ::sm/safe-number] [:m2 {:optional true} ::sm/safe-number] [:m3 {:optional true} ::sm/safe-number] [:m4 {:optional true} ::sm/safe-number]]] [:layout-item-max-h {:optional true} ::sm/non-negative-safe-number] [:layout-item-min-h {:optional true} ::sm/non-negative-safe-number] [:layout-item-max-w {:optional true} ::sm/non-negative-safe-number] [:layout-item-min-w {:optional true} ::sm/non-negative-safe-number] [:layout-item-h-sizing {:optional true} [::sm/one-of item-h-sizing-types]] [:layout-item-v-sizing {:optional true} [::sm/one-of item-v-sizing-types]] [:layout-item-align-self {:optional true} [::sm/one-of item-align-self-types]] [:layout-item-absolute {:optional true} :boolean] [:layout-item-z-index {:optional true} ::sm/safe-number]]"
+  ],
+  "schema types/shape/shadow.cljc color": [
+   "[:merge {:title \"ShadowColor\"} ctc/schema:color-attrs ctc/schema:plain-color]"
+  ],
+  "schema types/shape/shadow.cljc shadow": [
+   "[:map {:title \"Shadow\"} [:id [:maybe ::sm/uuid]] [:style [::sm/one-of styles]] [:offset-x ::sm/safe-number] [:offset-y ::sm/safe-number] [:blur ::sm/non-negative-safe-number] [:spread ::sm/safe-number] [:hidden :boolean] [:color schema:color]]"
+  ],
+  "schema types/shape/text.cljc content": [
+   "[:map [:type [:= \"root\"]] [:key {:optional true} :string] [:children [:vector {:min 1 :gen/max 2 :gen/min 1} [:map [:type [:= \"paragraph-set\"]] [:key {:optional true} :string] [:children [:vector {:min 1 :gen/max 2 :gen/min 1} [:map [:type [:= \"paragraph\"]] [:key {:optional true} :string] [:fills {:optional true} [:maybe schema:fills]] [:font-family {:optional true} ::sm/text] [:font-size {:optional true} ::sm/text] [:font-style {:optional true} ::sm/text] [:font-weight {:optional true} ::sm/text] [:direction {:optional true} ::sm/text] [:text-decoration {:optional true} ::sm/text] [:text-transform {:optional true} ::sm/text] [:typography-ref-id {:optional true} [:maybe ::sm/uuid]] [:typography-ref-file {:optional true} [:maybe ::sm/uuid]] [:children [:vector {:min 1 :gen/max 2 :gen/min 1} [:map [:text :string] [:key {:optional true} :string] [:fills {:optional true} [:maybe schema:fills]] [:font-family {:optional true} ::sm/text] [:font-size {:optional true} ::sm/text] [:font-style {:optional true} ::sm/text] [:font-weight {:optional true} ::sm/text] [:direction {:optional true} ::sm/text] [:text-decoration {:optional true} ::sm/text] [:text-transform {:optional true} ::sm/text] [:typography-ref-id {:optional true} [:maybe ::sm/uuid]] [:typography-ref-file {:optional true} [:maybe ::sm/uuid]]]]]]]]]]]]"
+  ],
+  "schema types/shape/text.cljc position-data": [
+   "[:vector {:min 0 :gen/max 2} [:map [:x ::sm/safe-number] [:y ::sm/safe-number] [:width ::sm/safe-number] [:height ::sm/safe-number] [:fills schema:fills] [:font-family {:optional true} ::sm/text] [:font-size {:optional true} ::sm/text] [:font-style {:optional true} ::sm/text] [:font-weight {:optional true} ::sm/text] [:rtl {:optional true} :boolean] [:text {:optional true} :string] [:text-decoration {:optional true} ::sm/text] [:text-transform {:optional true} ::sm/text]]]"
+  ],
+  "schema types/team.cljc role": [
+   "[::sm/one-of {:title \"TeamRole\"} valid-roles]"
+  ],
+  "schema types/team.cljc team": [
+   "[:map {:title \"Team\"} [:id ::sm/uuid] [:name :string]]"
+  ],
+  "schema types/team.cljc team-name": [
+   "[:and [::sm/text {:max 250}] [:fn {:error/fn #(tr \"errors.team-name-invalid-chars\")} (fn [s] (not (re-find #\"[.:/]\" s)))]]"
+  ],
+  "schema types/token.cljc applied-tokens": [
+   "[:merge {:title \"AppliedTokens\"} schema:tokens schema:border-radius schema:shadow schema:sizing schema:spacing schema:rotation schema:number schema:font-size schema:letter-spacing schema:font-family schema:text-case schema:text-decoration schema:dimensions]"
+  ],
+  "schema types/token.cljc axis": [
+   "[:map [:x {:optional true} schema:token-name] [:y {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc border-radius": [
+   "[:map {:title \"BorderRadiusTokenAttrs\"} [:r1 {:optional true} schema:token-name] [:r2 {:optional true} schema:token-name] [:r3 {:optional true} schema:token-name] [:r4 {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc color": [
+   "[:map [:fill {:optional true} schema:token-name] [:stroke-color {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc dimensions": [
+   "(-> (reduce mu/union [schema:sizing schema:spacing schema:stroke-width schema:border-radius]) (mu/update-properties assoc :title \"DimensionsTokenAttrs\"))"
+  ],
+  "schema types/token.cljc font-family": [
+   "[:map [:font-family {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc font-size": [
+   "[:map {:title \"FontSizeTokenAttrs\"} [:font-size {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc font-weight": [
+   "[:map [:font-weight {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc letter-spacing": [
+   "[:map {:title \"LetterSpacingTokenAttrs\"} [:letter-spacing {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc line-height": [
+   "[:map {:title \"LineHeightTokenAttrs\"} [:line-height {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc number": [
+   "(-> (reduce mu/union [schema:line-height schema:rotation]) (mu/update-properties assoc :title \"NumberTokenAttrs\"))"
+  ],
+  "schema types/token.cljc opacity": [
+   "[:map {:title \"OpacityTokenAttrs\"} [:opacity {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc rotation": [
+   "[:map {:title \"RotationTokenAttrs\"} [:rotation {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc shadow": [
+   "[:map {:title \"ShadowTokenAttrs\"} [:shadow {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc sizing": [
+   "(-> (reduce mu/union [schema:sizing-base schema:sizing-layout-item]) (mu/update-properties assoc :title \"SizingTokenAttrs\"))"
+  ],
+  "schema types/token.cljc sizing-base": [
+   "[:map {:title \"SizingBaseTokenAttrs\"} [:width {:optional true} schema:token-name] [:height {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc sizing-layout-item": [
+   "[:map {:title \"SizingLayoutItemTokenAttrs\"} [:layout-item-min-w {:optional true} schema:token-name] [:layout-item-max-w {:optional true} schema:token-name] [:layout-item-min-h {:optional true} schema:token-name] [:layout-item-max-h {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc spacing": [
+   "(-> (reduce mu/union [schema:spacing-gap schema:spacing-padding schema:spacing-margin]) (mu/update-properties assoc :title \"SpacingTokenAttrs\"))"
+  ],
+  "schema types/token.cljc spacing-gap": [
+   "[:map {:title \"SpacingGapTokenAttrs\"} [:row-gap {:optional true} schema:token-name] [:column-gap {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc spacing-gap-padding": [
+   "(-> (reduce mu/union [schema:spacing-gap schema:spacing-padding]) (mu/update-properties assoc :title \"SpacingGapPaddingTokenAttrs\"))"
+  ],
+  "schema types/token.cljc spacing-margin": [
+   "[:map {:title \"SpacingMarginTokenAttrs\"} [:m1 {:optional true} schema:token-name] [:m2 {:optional true} schema:token-name] [:m3 {:optional true} schema:token-name] [:m4 {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc spacing-padding": [
+   "[:map {:title \"SpacingPaddingTokenAttrs\"} [:p1 {:optional true} schema:token-name] [:p2 {:optional true} schema:token-name] [:p3 {:optional true} schema:token-name] [:p4 {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc stroke-width": [
+   "[:map {:title \"StrokeWidthTokenAttrs\"} [:stroke-width-top {:optional true} schema:token-name] [:stroke-width-right {:optional true} schema:token-name] [:stroke-width-bottom {:optional true} schema:token-name] [:stroke-width-left {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc text-case": [
+   "[:map [:text-case {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc text-decoration": [
+   "[:map [:text-decoration {:optional true} schema:token-name]]"
+  ],
+  "schema types/token.cljc token-attrs": [
+   "[:map {:title \"Token\"} [:id ::sm/uuid] [:name schema:token-name] [:type schema:token-type] [:value ::sm/any] [:description {:optional true} :string] [:modified-at {:optional true} ::ct/inst]]"
+  ],
+  "schema types/token.cljc token-name": [
+   "[:re {:title \"TokenName\" :gen/gen sg/text} token-name-validation-regex]"
+  ],
+  "schema types/token.cljc token-node-name": [
+   "[:re {:title \"TokenNodeName\" :gen/gen sg/text} token-node-name-validation-regex]"
+  ],
+  "schema types/token.cljc token-ref": [
+   "[:re {:title \"TokenRef\" :gen/gen sg/text} token-ref-validation-regex]"
+  ],
+  "schema types/token.cljc token-type": [
+   "[::sm/one-of {:decode/json (fn [type] (if (string? type) (dtcg-token-type->token-type type) type))} token-types]"
+  ],
+  "schema types/token.cljc tokens": [
+   "[:map {:title \"GenericTokenAttrs\"}]"
+  ],
+  "schema types/token.cljc typography": [
+   "[:map [:typography {:optional true} schema:token-name]]"
+  ],
+  "schema types/tokens_lib.cljc active-themes": [
+   "[:set :string]"
+  ],
+  "schema types/tokens_lib.cljc token": [
+   "[:and {:gen/gen (->> (sg/generator cto/schema:token-attrs) (sg/fmap #(make-token %)))} (sm/required-keys cto/schema:token-attrs) [:fn token?]]"
+  ],
+  "schema types/tokens_lib.cljc token-set": [
+   "[:schema {:gen/gen (->> (sg/generator schema:token-set-attrs) (sg/fmap #(make-token-set %)))} (sm/required-keys schema:token-set-attrs)]"
+  ],
+  "schema types/tokens_lib.cljc token-set-attrs": [
+   "[:map {:title \"TokenSet\"} [:id ::sm/uuid] [:name schema:token-set-name] [:description {:optional true} :string] [:modified-at {:optional true} ::ct/inst] [:tokens {:optional true :gen/gen (->> (sg/map-of (sg/generator ::sm/text) (sg/generator schema:token)) (sg/fmap #(into (d/ordered-map) %)))} [:and [:map-of {:gen/max 5 :decode/json (fn [v] (cond (d/ordered-map? v) v (map? v) (into (d/ordered-map) v) :else v))} :string schema:token] [:fn d/ordered-map?]]]]"
+  ],
+  "schema types/tokens_lib.cljc token-set-name": [
+   "[:and :string [:fn #(normalized-set-name? %)]]"
+  ],
+  "schema types/tokens_lib.cljc token-set-node": [
+   "[:schema {:registry {::node [:or [:fn token-set?] [:and [:map-of {:gen/max 5} :string [:ref ::node]] [:fn d/ordered-map?]]]}} [:ref ::node]]"
+  ],
+  "schema types/tokens_lib.cljc token-sets": [
+   "[:and {:title \"TokenSets\"} [:map-of :string schema:token-set-node] [:fn d/ordered-map?] [:fn not-repeated-ids]]"
+  ],
+  "schema types/tokens_lib.cljc token-theme": [
+   "[:and (sm/required-keys schema:token-theme-attrs) [:fn token-theme?]]"
+  ],
+  "schema types/tokens_lib.cljc token-theme-attrs": [
+   "[:map {:title \"TokenTheme\"} [:id ::sm/uuid] [:name :string] [:group {:optional true} :string] [:description {:optional true} :string] [:is-source {:optional true} :boolean] [:external-id {:optional true} :string] [:modified-at {:optional true} ::ct/inst] [:sets {:optional true} [:set {:gen/max 5} :string]]]"
+  ],
+  "schema types/tokens_lib.cljc token-themes": [
+   "[:and [:map-of {:title \"TokenThemes\"} :string [:and [:map-of :string schema:token-theme] [:fn d/ordered-map?]]] [:fn d/ordered-map?]]"
+  ],
+  "schema types/tokens_lib.cljc tokens-lib": [
+   "(sm/type-schema {:type ::tokens-lib :pred valid-tokens-lib? :type-properties {:encode/json #(some-> % export-dtcg-json) :decode/json #(some-> % read-multi-set-dtcg) :gen/gen (->> (sg/small-int) (sg/fmap (fn [_] (make-tokens-lib))))}})"
+  ],
+  "schema types/tokens_lib.cljc tokens-lib-map": [
+   "[:map {:title \"TokensLib\"} [:sets schema:token-sets] [:themes schema:token-themes] [:active-themes schema:active-themes]]"
+  ],
+  "schema types/tokens_status.cljc tokens-status": [
+   "(sm/type-schema {:type ::tokens-status :pred tokens-status? :type-properties {:decode/json #(some-> % make-tokens-status) :gen/gen (->> (sg/generator schema:tokens-status-attrs) (sg/fmap #(make-tokens-status %)))}})"
+  ],
+  "schema types/tokens_status.cljc tokens-status-attrs": [
+   "[:map {:title \"TokensStatus\"} [:active-theme-ids {:optional true} [:set {:gen/max 5} ::sm/uuid]] [:active-set-ids {:optional true} [:set {:gen/max 5} ::sm/uuid]]]"
+  ],
+  "schema types/typography.cljc typography": [
+   "[:map {:title \"Typography\"} [:id ::sm/uuid] [:name :string] [:font-id :string] [:font-family :string] [:font-variant-id :string] [:font-size :string] [:font-weight :string] [:font-style :string] [:line-height :string] [:letter-spacing :string] [:text-transform :string] [:modified-at {:optional true} ::ct/inst] [:path {:optional true} [:maybe :string]] [:plugin-data {:optional true} ctpg/schema:plugin-data]]"
+  ],
+  "schema types/variant.cljc variant-component": [
+   "[:map [:variant-id {:optional true} ::sm/uuid] [:variant-properties {:optional true} [:vector schema:variant-property]]]"
+  ],
+  "schema types/variant.cljc variant-container": [
+   "[:map [:is-variant-container {:optional true} :boolean]]"
+  ],
+  "schema types/variant.cljc variant-property": [
+   "[:map [:name [:string {:max property-max-length}]] [:value [:string {:max property-max-length}]]]"
+  ],
+  "schema types/variant.cljc variant-shape": [
+   "[:map [:variant-id {:optional true} ::sm/uuid] [:variant-name {:optional true} :string] [:variant-error {:optional true} :string]]"
+  ],
+  "touched groups sync-attrs": [
+   "{:name :name-group :fills :fill-group :hide-fill-on-export :fill-group :content {:path :geometry-group :text :content-group} :position-data :content-group :hidden :visibility-group :blocked :modifiable-group :grow-type :text-font-group :font-family :text-font-group :font-size :text-font-group :font-style :text-font-group :font-weight :text-font-group :letter-spacing :text-display-group :line-height :text-display-group :text-align :text-display-group :strokes :stroke-group :r1 :radius-group :r2 :radius-group :r3 :radius-group :r4 :radius-group :type :geometry-group :selrect :geometry-group :content-scale :geometry-group :points :geometry-group :locked :geometry-group :proportion :geometry-group :proportion-lock :geometry-group :x :geometry-group :y :geometry-group :width :geometry-group :height :geometry-group :rotation :geometry-group :flip-x :flip-group :flip-y :flip-group :transform :geometry-group :transform-inverse :geometry-group :opacity :layer-effects-group :blend-mode :layer-effects-group :shadow :shadow-group :blur :blur-group :background-blur :blur-group :masked-group :mask-group :constraints-h :constraints-group :constraints-v :constraints-group :fixed-scroll :constraints-group :bool-type :content-group :bool-content :content-group :exports :exports-group :grids :grids-group :show-content :show-content :layout :layout-container :layout-align-content :layout-align-content :layout-align-items :layout-align-items :layout-flex-dir :layout-flex-dir :layout-gap :layout-gap :layout-gap-type :layout-gap :layout-justify-content :layout-justify-content :layout-justify-items :layout-justify-items :layout-wrap-type :layout-wrap-type :layout-padding-type :layout-padding :layout-padding :layout-padding :layout-grid-dir :layout-grid-dir :layout-grid-rows :layout-grid-rows :layout-grid-columns :layout-grid-columns :layout-grid-cells :layout-grid-cells :layout-item-margin :layout-item-margin :layout-item-margin-type :layout-item-margin :layout-item-h-sizing :layout-item-h-sizing :layout-item-v-sizing :layout-item-v-sizing :layout-item-max-h :layout-item-max-h :layout-item-min-h :layout-item-min-h :layout-item-max-w :layout-item-max-w :layout-item-min-w :layout-item-min-w :layout-item-absolute :layout-item-absolute :layout-item-z-index :layout-item-z-index :layout-item-align-self :layout-item-align-self}"
+  ],
+  "validation codes error-codes": [
+   "#{:root-not-found :invalid-geometry :parent-not-found :child-not-in-parent :duplicated-children :child-not-found :frame-not-found :invalid-frame :component-main-external :component-not-found :invalid-main-instance-id :invalid-main-instance-page :invalid-main-instance-name :invalid-main-instance :invalid-parent :component-main :should-not-be-component-root :ref-shape-not-found :ref-shape-is-head :ref-shape-is-not-head :shape-ref-in-main :component-id-mismatch :root-main-not-allowed :nested-main-not-allowed :root-copy-not-allowed :nested-copy-not-allowed :not-head-main-not-allowed :not-head-copy-not-allowed :component-nil-objects-not-allowed :non-deleted-component-cannot-have-objects :component-main-not-found :instance-head-not-frame :invalid-text-touched :missing-touched-groups :legacy-text-touched :misplaced-slot :misplaced-swap-group :ref-not-in-near-main :duplicate-ref :shape-ref-cycle :main-instance-not-a-variant :variant-container-child-not-main :main-instance-invalid-variant-id :invalid-variant-properties :variant-not-main :parent-not-variant :variant-container-bad-name :variant-main-bad-name :variant-main-bad-variant-name :variant-component-bad-name :variant-component-bad-id :variant-main-outside-board :missing-tokens-status :token-values-mismatch}"
+  ]
+ }
+}

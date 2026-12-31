@@ -514,6 +514,25 @@ describe('pages project and team ops', () => {
     expect((await h!.callTool('list_files', { trashOf: TEAM })).text).toMatch(/\(empty\)/);
   });
 
+  it.each(['restore-project', 'restore-file'])(
+    "%s right after delete-project outlasts Penpot's delete job",
+    async (op) => {
+      const { work } = await setup();
+      await pages({ ops: [{ op: 'create-project', name: 'Old' }] });
+      const p = h!.penpotClient.projects.find((x) => x.name === 'Old')!;
+      await pages({ ops: [{ op: 'move-file', projectId: p.id }], fileId: work.id });
+      h!.penpotClient.deleteJobMs = 150;
+      await pages({ ops: [{ op: 'delete-project', projectId: p.id, confirm: 'Old' }] });
+      const done = await (op === 'restore-file'
+        ? pages({ ops: [{ op }], fileId: work.id })
+        : pages({ ops: [{ op, projectId: p.id }] }));
+      expect(done.isError, done.text).toBe(false);
+      expect(done.text).toMatch(/restored a second time/);
+      expect(h!.penpotClient.trash.size).toBe(0);
+      expect(p.deletedAt).toBeUndefined();
+    },
+  );
+
   it('a projectId that is not an id is refused before Penpot is asked, with where to find one', async () => {
     await setup();
     const extra: Record<string, Record<string, string>> = {
