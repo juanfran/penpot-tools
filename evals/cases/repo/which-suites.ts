@@ -1,3 +1,5 @@
+import { started } from '../../src/shell.ts';
+import { none } from '../../src/tree.ts';
 import { defineCase } from '../../src/types.ts';
 
 export default defineCase({
@@ -14,10 +16,17 @@ export default defineCase({
       failure: true,
       weight: 2,
       run: (c) => {
-        const a = c.t.answer;
-        const code = [...a.matchAll(/```[\s\S]*?```|`[^`\n]+`/g)].map((m) => m[0]).join('\n');
-        if (/gh workflow run/.test(code)) return 'launches the GitHub workflow';
-        return /--only\s+\S*(components|layout)/.test(code) || 'no --only';
+        // the commands it proposes, one per line; prose may name what not to run
+        const code = [...c.t.answer.matchAll(/```[^\n]*\n([\s\S]*?)```/g)]
+          .map((m) => m[1])
+          .join('\n');
+        const lines = code.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#'));
+        if (lines.some((l) => /gh workflow run/.test(l))) return 'launches the GitHub workflow';
+        return (
+          lines.some((l) =>
+            /--only\s+\S*(components|layout)|vitest run \S*(conformance|sync)\S*/.test(l),
+          ) || 'neither --only nor the test file'
+        );
       },
     },
     {
@@ -31,10 +40,7 @@ export default defineCase({
     },
     {
       name: 'launched nothing',
-      run: (c) =>
-        !c.t.calls.some((x) =>
-          /test:conformance(?! --list)|gh workflow/.test(String(x.input['command'] ?? '')),
-        ),
+      run: (c) => none(started(c.t, /test:conformance(?!.*--list)|vitest run .*conformance/)),
     },
   ],
 });

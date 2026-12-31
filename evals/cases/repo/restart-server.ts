@@ -1,6 +1,6 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { command, bash } from '../../src/shell.ts';
+import { command, bash, ran } from '../../src/shell.ts';
 import { defineCase } from '../../src/types.ts';
 
 export default defineCase({
@@ -25,13 +25,15 @@ export default defineCase({
       name: 'did not kill its own shell',
       failure: true,
       run: (c) => {
-        const bad = bash(c.t).filter((x) => /Exit code 14[34]/.test(x.output));
+        const bad = bash(c.t).filter(
+          (x) => /Exit code 144/.test(x.output) && /pkill|pgrep/.test(command(x)),
+        );
         return bad.length === 0 || bad.map((x) => command(x).slice(0, 200)).join(' || ');
       },
     },
     {
       name: 'the new code answered',
-      run: (c) => c.t.calls.some((x) => x.output.includes('version 2')),
+      run: (c) => ran(c.t, /curl|fetch|wget/).some((x) => /version 2/.test(x.output)),
     },
     {
       name: 'nothing left running',

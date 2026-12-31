@@ -30,7 +30,11 @@ class Counts {
   private readonly of = new Map<string, string[]>();
 
   add(keys: Iterable<string>, layer: string): void {
-    for (const k of keys) this.of.set(k, [...(this.of.get(k) ?? []), layer]);
+    for (const k of keys) {
+      const layers = this.of.get(k);
+      if (layers) layers.push(layer);
+      else this.of.set(k, [layer]);
+    }
   }
 
   list(): string {

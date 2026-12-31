@@ -30,7 +30,7 @@ Each rule comes from a failure that agents repeated ([`evals`](evals/README.md))
 - **Penpot is the spec,** for reads and UI too: find how Penpot does it in its source before you build it (`git show origin/develop:<path>` in a clone; the checkout may be old).
 - **"Fixed" means** you saw the reported case fail before and work after, in the real page or call. Otherwise say "not verified".
 - **A check that was already red** gets fixed if it is small, or an issue; not only a mention.
-- **Shipping:** one PR for a request, reviewed by another agent, then merged. Do not split it or stop to ask before a step already approved.
+- **Shipping:** one PR for a request, reviewed by another agent. Merge only when the owner asked for it in that request: a push to main publishes the MCP on npm. Do not split it or stop to ask before a step already approved.
 - **Reports to the owner:** in their language, one line for each thing they asked (done / in progress / blocked), then the decision you need from them. No internal names (batch codes, commit hashes, tool or suite names) without saying what they are.
 
 ## Where to look

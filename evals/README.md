@@ -15,10 +15,15 @@ pnpm evals --report before,after                    # two runs side by side
 pnpm evals --cases tweak-landing --rescore before   # after correcting a check, without new runs
 ```
 
+Agents run with every permission inside a sandbox ([`src/sandbox.ts`](src/sandbox.ts),
+Linux with `bwrap`): an empty home, their own processes, and nothing writable
+but their working directory. No key, login or project of yours is in it.
+
 Needs a logged-in `claude`, and for `mcp` cases the devenv
 ([docs/development.md](../docs/development.md)): files are made in its
-conformance project as `zz-eval-…` and deleted after the run (`--keep` leaves
-them, and the working directory, to look at).
+conformance project as `zz-eval-…` and deleted after the run, also when you
+stop it with Ctrl-C (`--keep` leaves them, and the working directory, to look
+at).
 
 ## What to edit
 

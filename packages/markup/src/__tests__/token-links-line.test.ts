@@ -48,7 +48,9 @@ describe('tokenLinksLine', () => {
 
   it('names the layers whose value equals a token', async () => {
     const line = await lineOf(MARKUP);
-    expect(line).toMatch(/^tokens: 0 properties linked; not linked though equal to a token: /);
+    expect(line).toMatch(
+      /^tokens: 0 properties linked; not linked though equal to a token or library style: /,
+    );
     expect(line).toContain('fill #6366f1 = {color.primary} on "Chip"');
     expect(line).toContain('fill #0f172a = {color.surface} on "Card"');
     expect(line).not.toContain('"Bar"');
@@ -59,6 +61,25 @@ describe('tokenLinksLine', () => {
       `<div data-name="Card" style="width:200px;height:50px;background:var(--color-surface, #0f172a)"></div>`,
     );
     expect(line).toBe('tokens: 1 properties linked, no other value equals a token');
+  });
+
+  it('does not say that nothing is left when a value equals two tokens', async () => {
+    const file = withTokens();
+    file.tokens!.sets[0]!.tokens.push({
+      id: 't5' as Uuid,
+      name: 'color.button',
+      type: 'color',
+      value: '#6366f1',
+    });
+    const plan = await planMarkupImport({
+      file,
+      pageId: file.pageId,
+      markup: `<div data-name="Buy" style="width:200px;height:50px;background:#6366f1"></div>`,
+      build: { autoLoadFonts: false },
+    });
+    expect(tokenLinksLine(file, file.pageId, plan)).toBe(
+      'tokens: 0 properties linked; 1 more match in part or match several',
+    );
   });
 
   it('nothing to say when no value equals a token', async () => {

@@ -32,6 +32,8 @@ export async function rescore(dir: string, cases: EvalCase[]): Promise<void> {
       for (const k of c.checks) {
         const old = res.checks.find((x) => x.name === k.name);
         if (!old) continue;
+        old.weight = k.weight ?? 1;
+        old.failure = k.failure === true;
         try {
           const r = await k.run(ctx as unknown as RunContext);
           old.pass = r === true;

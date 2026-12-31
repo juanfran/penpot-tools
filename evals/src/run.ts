@@ -9,11 +9,19 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { ask, runClaude } from './claude.ts';
+import { ask, NotCounted, runClaude, stopAgents } from './claude.ts';
 import type { EvalCase, EvalFile, Mcp, RunContext } from './types.ts';
 import { printReport, type RunResult } from './report.ts';
 import { rescore } from './rescore.ts';
-import { cloneRepo, commitAll, EVALS, resolveVariant, type Variant } from './variant.ts';
+import { sandboxed } from './sandbox.ts';
+import {
+  cloneRepo,
+  commitAll,
+  EVALS,
+  gitObjects,
+  resolveVariant,
+  type Variant,
+} from './variant.ts';
 
 const { values: o } = parseArgs({
   options: {
@@ -103,6 +111,10 @@ async function runOne(c: EvalCase, n: number, v: Variant): Promise<RunResult> {
   try {
     if (c.domain === 'repo') {
       cloneRepo(v, dir);
+      // what the seed changes is the branch's work
+      commitAll(dir, 'main');
+      execFileSync('git', ['checkout', '-qB', 'main'], { cwd: dir });
+      execFileSync('git', ['checkout', '-qb', 'task'], { cwd: dir });
       execFileSync('pnpm', ['install', '--offline', '--frozen-lockfile'], {
         cwd: dir,
         stdio: 'ignore',
@@ -139,6 +151,7 @@ async function runOne(c: EvalCase, n: number, v: Variant): Promise<RunResult> {
       model,
       effort: o.effort,
       tools: c.domain === 'repo' ? REPO_TOOLS : MCP_TOOLS,
+      read: c.domain === 'repo' ? [gitObjects()] : [v.tree],
       ...(penpot
         ? {
             mcp: {
@@ -165,7 +178,8 @@ async function runOne(c: EvalCase, n: number, v: Variant): Promise<RunResult> {
         return png;
       },
       sh: (cmd, timeout = 120_000) => {
-        const r = spawnSync('bash', ['-c', cmd], { cwd: dir, encoding: 'utf8', timeout });
+        const box = sandboxed(['bash', '-c', cmd], { cwd: dir, read: [gitObjects()] });
+        const r = spawnSync(box.command, box.args, { env: box.env, encoding: 'utf8', timeout });
         return { code: r.status ?? 1, out: `${r.stdout}${r.stderr}` };
       },
       judge: (q, images = []) => ask(q, images, out),
@@ -176,6 +190,7 @@ async function runOne(c: EvalCase, n: number, v: Variant): Promise<RunResult> {
       try {
         r = await k.run(ctx);
       } catch (e) {
+        if (e instanceof NotCounted) t.aborted ??= e.message;
         r = `check failed to run: ${e instanceof Error ? e.message : String(e)}`;
       }
       checks.push({
@@ -239,9 +254,19 @@ if (cases.some((c) => c.domain === 'mcp'))
 let turn = Promise.resolve();
 const roomForOne = () =>
   (turn = turn.then(async () => {
-    while (availableGb() < 5) await sleep(5_000);
+    while (availableGb() < 5 && !stopping) await sleep(5_000);
     await sleep(3_000);
   }));
+let stopping = false;
+for (const signal of ['SIGINT', 'SIGTERM'] as const)
+  process.on(signal, () => {
+    // each run then ends by itself and deletes what it made
+    if (stopping) process.exit(1);
+    stopping = true;
+    console.log('stopping: deleting what the runs made (again to leave at once)');
+    stopAgents();
+  });
+if (cases.some((c) => c.domain === 'mcp')) await (await import('./penpot.ts')).deleteOldFiles();
 const queue = cases.flatMap((c) =>
   Array.from({ length: Number(o.n) }, (_, i) => ({ c, n: i + 1 })),
 );
@@ -249,9 +274,10 @@ const results: RunResult[] = [];
 const total = queue.length;
 await Promise.all(
   Array.from({ length: Math.min(Number(o.jobs), total) }, async () => {
-    for (let job = queue.shift(); job; job = queue.shift()) {
+    for (let job = queue.shift(); job && !stopping; job = queue.shift()) {
       const { c, n } = job;
       await roomForOne();
+      if (stopping) break;
       try {
         const r = await runOne(c, n, v);
         results.push(r);

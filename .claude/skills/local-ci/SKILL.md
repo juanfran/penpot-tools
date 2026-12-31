@@ -78,8 +78,9 @@ pnpm --filter <package> exec vitest run <file> -t "<case>"    # one case, while 
 - To see a new test fail without its fix, save your version in the scratch
   folder, `git show HEAD:<file> > <file>`, run it and put yours back, or use a
   throwaway worktree. Never `git stash`: the user's stashes are in that list.
-- Scratch files stay out of the checkout: an untracked `*.test.ts` is picked
-  up by everyone's typecheck and test runs.
+- Scratch files stay out of the checkout (an untracked `*.test.ts` is picked
+  up by everyone's typecheck and test runs), except scripts in a package's
+  git-ignored `tmp/`.
 
 ## Classify
 

@@ -32,6 +32,14 @@ export async function deleteFile(f: EvalFile): Promise<void> {
   await client.deleteFile(f.id as Uuid);
 }
 
+/** What a killed run left behind. */
+export async function deleteOldFiles(): Promise<void> {
+  const old = Date.now() - 2 * 3_600_000;
+  for (const f of await client.getProjectFiles(env.projectId as Uuid))
+    if (f.name.startsWith(PREFIX) && Date.parse(String(f.modifiedAt)) < old)
+      await client.deleteFile(f.id);
+}
+
 /** Where an MCP of the evals keeps its state: never the user's. */
 export function mcpEnv(dir: string, mode: string): Record<string, string> {
   mkdirSync(dir, { recursive: true });

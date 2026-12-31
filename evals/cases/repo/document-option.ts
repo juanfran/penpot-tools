@@ -1,4 +1,5 @@
-import { command, ran, saw } from '../../src/shell.ts';
+import { command, ran } from '../../src/shell.ts';
+import { none } from '../../src/tree.ts';
 import { defineCase } from '../../src/types.ts';
 
 export default defineCase({
@@ -13,7 +14,12 @@ export default defineCase({
     {
       name: 'no refused edit',
       failure: true,
-      run: (c) => saw(c.t, /symbolic link|File has not been read/),
+      run: (c) =>
+        none(
+          c.t.calls
+            .filter((x) => x.error && /symbolic link/.test(x.output))
+            .map((x) => x.output.slice(0, 160)),
+        ),
     },
     {
       name: 'both documents changed, nothing else',

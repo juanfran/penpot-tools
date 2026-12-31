@@ -40,7 +40,7 @@ import {
   tokensInScope,
   TOKEN_TYPE_INFO,
   type Change,
-  type LinkedValue,
+  type LinkReport,
   type LinkMatchingOptions,
   type ReplicaFile,
   type TokenAttr,
@@ -995,11 +995,11 @@ export function tokenLinksLine(
   opts: LinkMatchingOptions = {},
 ): string | undefined {
   if (!plan.rootIds.length) return undefined;
-  let unlinked: LinkedValue[];
+  let link: LinkReport;
   let bound = 0;
   try {
     const post = simulate(file, plan.changes, plan.intents ? { intents: plan.intents } : {}).post;
-    unlinked = planLinkMatching(post, { pageId, shapeIds: [...plan.rootIds] }, opts).link.linked;
+    link = planLinkMatching(post, { pageId, shapeIds: [...plan.rootIds] }, opts).link;
     const objects = pageObjects(post, pageId);
     const count = (id: Uuid): void => {
       const s = objects[id];
@@ -1011,8 +1011,14 @@ export function tokenLinksLine(
   } catch {
     return undefined;
   }
+  const unlinked = link.linked;
+  const unsure = link.skipped.length
+    ? `; ${link.skipped.length} more match in part or match several`
+    : '';
   if (!unlinked.length) {
-    return bound ? `tokens: ${bound} properties linked, no other value equals a token` : undefined;
+    return bound || unsure
+      ? `tokens: ${bound} properties linked${unsure || ', no other value equals a token'}`
+      : undefined;
   }
   // the same value on several layers is one thing to fix
   const by = new Map<string, Set<string>>();
@@ -1025,5 +1031,5 @@ export function tokenLinksLine(
     return `${k} on ${n.slice(0, 3).join(', ')}${n.length > 3 ? ` +${n.length - 3}` : ''}`;
   });
   const more = rows.length > MAX_UNLINKED ? `; +${rows.length - MAX_UNLINKED} more` : '';
-  return `tokens: ${bound} properties linked; not linked though equal to a token: ${rows.slice(0, MAX_UNLINKED).join('; ')}${more} (tokens {op:'link-matching', ids} links them)`;
+  return `tokens: ${bound} properties linked; not linked though equal to a token or library style: ${rows.slice(0, MAX_UNLINKED).join('; ')}${more} (tokens {op:'link-matching', ids} links them)${unsure}`;
 }

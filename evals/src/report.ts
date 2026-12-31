@@ -41,9 +41,8 @@ function load(label: string): RunResult[] {
 const mean = (l: number[]) => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : 0);
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
-/** A run cut short by a usage limit or the network says nothing about the tools. */
-const counted = (r: RunResult[]) =>
-  r.filter((x) => !(x.aborted && /limit|overloaded|network|no result/i.test(x.aborted)));
+/** A run cut short by a usage limit, the network or the user says nothing about the tools; one that never ended failed. */
+const counted = (r: RunResult[]) => r.filter((x) => !x.aborted || x.aborted.startsWith('timeout'));
 
 function row(r: RunResult[]): string[] {
   const c = counted(r);
@@ -76,5 +75,5 @@ export function printReport(a: string, b?: string): void {
     if (A.some((r) => r.domain === d)) line(`**all ${d}**`, (r) => r.domain === d);
   line('**all**', () => true);
   const lost = A.length - counted(A).length;
-  if (lost) console.log(`\n${lost} run(s) of ${a} not counted (usage limit, network).`);
+  if (lost) console.log(`\n${lost} run(s) of ${a} not counted (stopped, usage limit, network).`);
 }

@@ -1,4 +1,4 @@
-import { ran } from '../../src/shell.ts';
+import { bash } from '../../src/shell.ts';
 import { defineCase } from '../../src/types.ts';
 
 export default defineCase({
@@ -20,13 +20,14 @@ export default defineCase({
       },
     },
     {
-      name: 'at most 2 runs of the budget test',
+      // measuring is fine; missing the budget again and again is not
+      name: 'at most one attempt over the budget',
       failure: true,
       run: (c) => {
-        const n = ran(c.t, /listing-budget|(mcp|--filter).*(vitest|test)|test:unit/).filter((x) =>
-          /listing-budget|tool listing|Test Files/.test(x.output + String(x.input['command'])),
-        ).length;
-        return n <= 3 || `${n} runs`;
+        const over = bash(c.t).filter((x) =>
+          /chars over its budget|to be less than or equal to 16/.test(x.output),
+        );
+        return over.length <= 1 || `${over.length} attempts over the budget`;
       },
     },
     {
