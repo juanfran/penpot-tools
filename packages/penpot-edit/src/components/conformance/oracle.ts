@@ -147,13 +147,16 @@ const PAGE_HELPERS = String.raw`
   // event changed directly waits (\`text-bridge\`) for a measurement that starts
   // only when the file is opened again: one that waits for nothing else in 1 s
   // is left to the test, which opens it.
-  let bridged = 0;
+  let bridged = {};
   const settled = () => {
-    const kinds = Object.values(pending()).flatMap((k) => Object.keys(k));
-    if (!kinds.length) return true;
-    if (kinds.some((k) => k !== 'text-bridge')) { bridged = 0; return false; }
-    bridged ||= Date.now();
-    return Date.now() - bridged > 1000;
+    const waiting = Object.entries(pending()).filter(([, k]) => Object.keys(k).length);
+    const now = Date.now();
+    bridged = Object.fromEntries(waiting.map(([id]) => [id, bridged[id] ?? now]));
+    if (waiting.some(([, k]) => Object.keys(k).some((n) => n !== 'text-bridge'))) {
+      bridged = {};
+      return false;
+    }
+    return Object.values(bridged).every((since) => now - since > 1000);
   };
   const commits = { n: 0, at: 0 };
   globalThis.beicon.v2.core.subs_BANG_((ev) => {
@@ -174,7 +177,7 @@ const PAGE_HELPERS = String.raw`
       }
     };
     commits.at = Date.now();
-    bridged = 0;
+    bridged = {};
     for (;;) {
       await until(() => settled() && Date.now() - commits.at >= 300);
       const { n } = commits;
