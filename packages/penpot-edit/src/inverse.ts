@@ -492,7 +492,7 @@ function groupConsistent(file: ReplicaFile, cref: ContainerRef, id: Uuid): boole
     // content stored by the WASM editor (its own algorithm) is not what
     // `reg-objects` recomputes: restore it as it was
     updateBoolShape(probe, objects, isPenpot221File(file));
-    return sameContent(probe['content'], group['content']);
+    return !keepsItsPlace(file, group) && sameContent(probe['content'], group['content']);
   }
   if (probe.maskedGroup) setMaskSelrect(probe, kids[0]);
   else updateGroupSelrect(probe, kids);
@@ -500,6 +500,10 @@ function groupConsistent(file: ReplicaFile, cref: ContainerRef, id: Uuid): boole
     closeAttrs(a, probe[a], group[a]),
   );
 }
+
+/** A bool without content: Penpot ≥ 2.21 leaves its box where it is, so its children do not tell it. */
+const keepsItsPlace = (file: ReplicaFile, s: ShapeRecord) =>
+  s.type === 'bool' && isPenpot221File(file) && !parsePathContent(s['content'] as never).length;
 
 const attrsOf = (s: ShapeRecord) => (s.type === 'bool' ? BOOL_GEOMETRY_ATTRS : GEOMETRY_ATTRS);
 
@@ -542,6 +546,7 @@ function prepRegObjects(
     if (groupConsistent(original, cref, g)) recomputeAtEnd(cref, g);
     else explicit.add(g);
   }
+  const placed = new Set([...explicit].filter((g) => keepsItsPlace(pre, objects[g]!)));
   const prev = new Map(
     [...explicit].map((g) => [
       g,
@@ -562,6 +567,7 @@ function prepRegObjects(
       }
       if (ops.length) {
         out.push(asChange({ type: 'mod-obj', ...cref, id: g, operations: ops }));
+        if (placed.has(g)) continue;
         inexact.push(
           `group ${String(now.name ?? g)} had geometry not matching its children; undo restores it with mod-obj selrect/points, which the JSON API rejects (needs Transit)`,
         );

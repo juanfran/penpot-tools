@@ -346,25 +346,26 @@ describe.skipIf(!CONF.enabled)('undo of a boolean after reading the file again',
         const objs = (await client.getFile(fileId)).data.pagesIndex[pageId]!.objects;
         return groups.map(([g]) => objs[g!.id]!.type);
       };
-      const plan = planEdit(await store().get(fileId), {
-        pageId,
-        ops: [
-          { op: 'boolean', ids: groups[0]![0]!.id, type: 'intersection' },
-          { op: 'boolean', ids: groups[1]![0]!.id, type: 'union' },
-        ] as never,
-      });
-      const r = await executeWrite({ client, store: store(), fileId, journal, lock, plan });
-      expect(r.status, JSON.stringify(r.warnings)).toBe('written');
+      const write = async (ops: unknown[]) => {
+        const plan = planEdit(await store().get(fileId), { pageId, ops: ops as never });
+        const r = await executeWrite({ client, store: store(), fileId, journal, lock, plan });
+        expect(r.status, JSON.stringify(r.warnings)).toBe('written');
+        return r.writeId!;
+      };
+      const [empty, single] = groups.map(([g]) => g!.id);
+      const writes = [
+        await write([
+          { op: 'boolean', ids: empty, type: 'intersection' },
+          { op: 'boolean', ids: single, type: 'union' },
+        ]),
+        // on 2.21 the box of an empty boolean depends on where it was
+        await write([{ op: 'boolean', ids: empty, type: 'difference' }]),
+      ];
       expect(await types()).toEqual(['bool', 'bool']);
-      const u = await executeUndo({
-        client,
-        store: store(),
-        fileId,
-        journal,
-        lock,
-        writeId: r.writeId!,
-      });
-      expect(u.status, JSON.stringify(u.failedPreconditions ?? u.warnings)).toBe('written');
+      for (const writeId of writes.reverse()) {
+        const u = await executeUndo({ client, store: store(), fileId, journal, lock, writeId });
+        expect(u.status, JSON.stringify(u.failedPreconditions ?? u.warnings)).toBe('written');
+      }
       expect(await types()).toEqual(['group', 'group']);
     } finally {
       await client.deleteFile(fileId).catch(() => undefined);

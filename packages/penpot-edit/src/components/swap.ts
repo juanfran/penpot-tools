@@ -1080,7 +1080,7 @@ function keepTouched(
    * (geometry is not carried): a layer the copy moved, resized or rotated
    * inside itself loses that, said in the warnings.
    */
-  const reshaped = size ? reshapedInside(libs, before, original, base, size) : undefined;
+  const reshaped = size ? reshapedInside(b.file, libs, before, original, base, size) : undefined;
   const geometryLost = (s: ShapeRecord, own: Set<string>) =>
     !!reshaped && s.id !== original.id && own.has('geometry-group') && reshaped(s);
   const GEOMETRY_LOST =
@@ -1456,6 +1456,7 @@ function sizeToKeep(
  * rotated by the copy itself. Compared relative to the copy root.
  */
 function reshapedInside(
+  { migrations }: ReplicaFile,
   libs: Map<Uuid, ReplicaFile>,
   before: Objects,
   original: ShapeRecord,
@@ -1477,6 +1478,7 @@ function reshapedInside(
     revn: 0,
     vern: 0,
     features: [],
+    migrations,
     data: { pages: [pageId], pagesIndex: { [pageId]: { id: pageId, name: 'probe', objects } } },
     tokens: null,
   } as unknown as ReplicaFile);
