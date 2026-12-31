@@ -130,7 +130,7 @@ describe('pageOverviewText', () => {
     expect(lines(out)[0]).toBe('# Page "Page 1" page-1 · file file-1 · revn 7 · 6 layers');
     expect(out).toContain('Types: frame 2, rect 2, text 1, image 1');
     expect(out).toContain('Repeated names: Button ×2');
-    expect(out).toContain('Text styles (font size/weight ×texts): Work Sans ×1');
+    expect(out).toMatch(/Text styles .*: Work Sans ×1 \(Heading\)/);
     expect(out).toContain('Tokens (most used): radius.m (radius) ×1');
     expect(out).toContain('## Layers: 6 of 6');
     expect(lines(out).filter((l) => /^ *- /.test(l))).toEqual([

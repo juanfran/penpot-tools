@@ -33,6 +33,7 @@ pnpm format       # oxfmt --check
 pnpm check        # oxlint --fix-dangerously && oxfmt
 pnpm typecheck    # tsc --noEmit across all packages
 pnpm check:changed      # what a change needs: format, lint, types and unit tests of what it touches (--fix formats it first)
+pnpm evals --list # real agent failures as cases, run with Claude Code (evals/README.md); on demand
 pnpm knip         # detect unused code in converter
 pnpm viewer-dev   # start the viewer app (http://localhost:3000)
 pnpm penpot-to-html ...   # shortcut to the converter CLI (see its README)

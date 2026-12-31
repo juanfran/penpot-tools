@@ -7,7 +7,7 @@ import {
   PATCH_VIEWPORT_WIDTH,
   planMarkupImport,
   planMarkupPatch,
-  tokenizeHint,
+  tokenLinksLine,
   type InstanceReport,
   type MElement,
 } from '@penpot-tools/markup';
@@ -401,10 +401,9 @@ export function registerWriteMarkupTool(server: McpServer): void {
                 },
               ])
             : plan;
-          // Without tokenize: one line on what it would have linked (dry link-matching).
           const hint = args.tokenize
             ? undefined
-            : tokenizeHint(current, pageId as Uuid, plan, { catalog });
+            : tokenLinksLine(current, pageId as Uuid, plan, { catalog });
           images.usedBy(plan.changes);
           return await images.leftover(
             runWrite({
@@ -425,7 +424,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
                 ...created(written),
                 ...(link ? [`tokenize: ${(link as LinkReport).summary}`] : []),
                 ...(hint ? [hint] : []),
-                'next: get_html({shapeId, editable:true}) to read it back for patch edits.',
+                'later changes: edit by id, or get_html({shapeId, editable:true}) and patch.',
               ],
             }),
           );

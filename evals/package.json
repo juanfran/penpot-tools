@@ -1,0 +1,16 @@
+{
+  "name": "@penpot-tools/evals",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MPL-2.0",
+  "type": "module",
+  "scripts": {
+    "evals": "tsx src/run.ts",
+    "test": "vitest run --dir src",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.21.0",
+    "@penpot-tools/penpot-edit": "workspace:*"
+  }
+}

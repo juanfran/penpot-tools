@@ -162,8 +162,8 @@ const topicIndex = (Object.keys(GUIDE_TOPICS) as GuideTopic[])
 
 const WRITE_GUIDE = `# Writing to Penpot (essentials)
 
-This page is enough for most work: write now, and read a topic only for
-something it does not show, or when a refusal names it.
+Enough for most work: write now; read a topic only for what this page does
+not show, or when a refusal names it.
 
 | Intent | Do |
 | --- | --- |
@@ -182,33 +182,33 @@ something it does not show, or when a refusal names it.
 \`\`\`js
 {op:'set', selector:{name:'Buy button'}, props:{fill:'#1f7a4d'}}
 {op:'set', ids:'<text>', props:{text:'New title', fontSize:32, fontWeight:'700', fill:'#111'}}
-{op:'set', ids:'<board>', props:{padding:'16px 24px', gap:'12px', radius:12, opacity:0.9}}
-{op:'set', ids:'<layer>', props:{border:'1px solid #ddd'}}
+{op:'set', ids:'<board>', props:{padding:'16px 24px', gap:'12px', radius:12, border:'1px solid #ddd'}}
 {op:'duplicate', ids:'<item>', name:'Contact'}   // $N = the layers of op N, from 0
-{op:'reorder', ids:'$4', index:-1}               // in a flex board: 0 first, -1 last
+{op:'reorder', ids:'$3', index:-1}               // in a flex board: 0 first, -1 last
 {op:'resize', ids:'<layer>', width:320, height:200}
 {op:'move', ids:'<layer>', x:40, y:80}
 {op:'reparent', ids:'<layer>', parent:'<board>', index:0}
-{op:'rename', ids:'<layer>', name:'Hero'}
-{op:'delete', ids:'<layer>'}
 \`\`\`
 
 ## write_markup import
 
-Inline styles or a \`<style>\` block; no Tailwind, scripts or external CSS. On the page each top-level element with a px width becomes a board; \`target:'<board id>'\` adds them inside one. Flex/grid for structure (\`flex:1\`, \`gap\`, \`padding\`), \`position:absolute\` for overlaps. \`data-name\` on every element. Icons: inline \`<svg>\`. Images: \`<img src>\` (path, URL or data:). Google fonts load.
+Inline styles or a \`<style>\` block; no Tailwind, scripts or external CSS. On the page each top-level element with a px width becomes a board; \`target:'<board id>'\` adds them inside one. Flex/grid for structure, \`position:absolute\` for overlaps. \`data-name\` on every element. Icons: inline \`<svg>\`. Images: \`<img src>\` (path, URL or data:). Google fonts load.
 
 \`\`\`html
 <style>*{box-sizing:border-box}</style>
-<div data-main="Icon / Save" style="display:flex;width:24px;height:24px"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M4 4h16v16H4z" fill="#0af"/></svg></div>
+<div data-main="Icon / Save" style="display:flex;width:24px;height:24px"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M4 4h16v16H4z" fill="var(--color-brand, #0af)"/></svg></div>
 <div data-variants="Button" style="display:flex;gap:16px;padding:16px">
   <div data-main data-variant="Type=Primary, Size=Large" style="display:flex;padding:12px 24px;background:var(--color-brand, #0af)"><span data-name="Label">Save</span></div>
   <div data-main data-variant="Type=Secondary, Size=Large" style="display:flex;padding:12px 24px;border:1px solid #0af"><span data-name="Label">Save</span></div>
 </div>
 <div data-name="Card" style="width:320px;padding:24px;display:flex;flex-direction:column;gap:12px">
+  <h2 data-name="Title" data-typography="Title / M">Coffee</h2>
   <div data-component="Button" data-variant="Type=Primary, Size=Large"><span data-name="Label">Buy</span></div>
 </div>
 \`\`\`
-\`data-main\` makes a component, \`data-variants\` a set, \`data-component\` a copy (its children, by \`data-name\`, override texts and colours).
+\`data-main\` makes a component, \`data-variants\` a set, \`data-component\` a copy: its children, by \`data-name\`, override texts and colours, and a nested \`data-component\` swaps that part.
+
+A design people will edit has colour tokens (icons too), a text style per kind of text (first \`library\` {op:'add-typography', name:'Title / M', fontFamily, fontWeight, fontSize, lineHeight}), and a component for what repeats, with variants for its states (nav item: Active / Inactive).
 
 ## write_markup patch
 
@@ -224,7 +224,7 @@ Send the first line of what you read (\`<!-- penpot … -->\`) and only the elem
 
 ## Every write
 
-Answers \`writeId\` (\`undo({writeId})\` reverts it), a diff and warnings: read them. All its ops or none: a refused one (\`isError\`) wrote nothing and says what to fix. \`dryRun:true\` only plans. Refused because someone else changed what you touch: read it again. Layer ids are shown as their last 8 characters.
+Answers \`writeId\` (\`undo({writeId})\` reverts it), a diff and warnings: read them. All its ops or none: a refused one (\`isError\`) wrote nothing and says what to fix. \`dryRun:true\` only plans. Layer ids are shown as their last 8 characters.
 
 ## Topics, only if needed (\`guide({topic})\`)
 

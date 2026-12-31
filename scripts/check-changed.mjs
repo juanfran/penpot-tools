@@ -56,6 +56,7 @@ const formatAll = ['.oxfmtrc.json', '.gitignore', 'pnpm-lock.yaml'].some((f) =>
 
 const packages = ['apps', 'packages']
   .flatMap((group) => fs.readdirSync(path.join(REPO, group)).map((d) => `${group}/${d}`))
+  .concat('evals')
   .filter((dir) => dir !== 'apps/landing' && fs.existsSync(path.join(REPO, dir, 'package.json')))
   .map((dir) => ({
     dir,
