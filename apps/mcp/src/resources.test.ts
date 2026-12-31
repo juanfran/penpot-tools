@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SET_KEYS } from '@penpot-tools/penpot-edit';
 import { _guides, FULL_TOPICS, GUIDE_TOPICS } from './resources.ts';
 import { recipeFile } from './testing/fixture.ts';
+import { expectWithinBudget, textBlocks } from './testing/text-budget.ts';
 import { OP_SPECS, opNames, type OpsTool } from './tools/write/op-specs.ts';
 
 const { CONVERT_GUIDE: _convert, WRITE_GUIDE, ...topics } = _guides;
@@ -33,8 +34,10 @@ describe('write guide', () => {
   // Agents read the core and the topics it lists before they write, needed or
   // not: detail goes to a `-full` page, or to one read on a refusal.
   it('what agents read first stays short', () => {
-    expect(WRITE_GUIDE.length).toBeLessThanOrEqual(5_300);
-    for (const t of FULL_TOPICS) expect(_guides[t].length, t).toBeLessThanOrEqual(1_900);
+    const within = (uri: string, budget: number, text: string) =>
+      expectWithinBudget(uri, budget, textBlocks(text), text.length);
+    within('penpot://write-guide', 5_300, WRITE_GUIDE);
+    for (const t of FULL_TOPICS) within(`penpot://guide/${t}`, 1_900, _guides[t]);
   });
 
   it('every penpot:// uri the guides name exists', () => {
