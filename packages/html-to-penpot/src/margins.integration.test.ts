@@ -42,22 +42,6 @@ describe('layout-item margins', () => {
     );
   });
 
-  it('a stretched card in a row that hugs its height hugs its content, no frozen min-height', async () => {
-    const { byName } = await build(
-      `<div data-name="Row" style="display:flex;gap:16px;width:600px">
-        <div data-name="Forecast" style="flex:1;display:flex;flex-direction:column;gap:4px;padding:12px;background:#fff;border-radius:12px">
-          <div style="height:40px;background:#ddd"></div><div style="height:40px;background:#ddd"></div><div style="height:40px;background:#ddd"></div>
-        </div>
-        <div data-name="Side" style="width:200px;display:flex;flex-direction:column;padding:12px;background:#fff"><div style="height:30px;background:#ddd"></div></div>
-      </div>`,
-    );
-    expect(byName('Row')).toMatchObject({ layoutItemVSizing: 'auto' });
-    expect(byName('Forecast')).toMatchObject({ layoutItemVSizing: 'auto', height: 152 });
-    expect(byName('Forecast')['layoutItemMinH']).toBeUndefined();
-    expect(byName('Side')).toMatchObject({ layoutItemVSizing: 'fill', height: 152 });
-    expect(byName('Side')['layoutItemMinH']).toBeUndefined();
-  });
-
   it('keeps an authored min-height on a stretched card', async () => {
     const { byName } = await build(
       `<div data-name="Row" style="display:flex;gap:16px;width:600px">

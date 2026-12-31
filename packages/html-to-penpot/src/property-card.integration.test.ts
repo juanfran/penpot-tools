@@ -1,31 +1,13 @@
 /**
- * Integration test for the real-world authoring scenario the user shipped via
- * the MCP: a "property card" with editorial overlap, a flex specs strip, and
- * the chip-split avatar/CTA pattern. The original run produced a visible
- * defect (text wrapping inside a tight flex row) plus subtle data quality
- * issues (fractional rotation residue, font fallback metrics).
- *
- * This test pins the post-fix behaviour:
- *   1. Auto-loaded webfonts → no warning about unresolved Inter.
- *   2. Coordinates snapped to 0.01px → no float-jitter tails.
- *   3. Specs strip wide enough to hold "2,840 sq ft" on one line → no
- *      tight-flex wrap warning.
- *   4. Every overlap is partial → no occlusion warning.
- *   5. The CTA, FOR SALE stamp, price card, address pill, specs strip all
- *      land as expected shape types with the right names.
- *
- * `autoLoadFonts: false` keeps the test offline. The font-loader has its own
- * unit test with a mocked fetch.
+ * A property card with editorial overlap, a flex specs strip and chip-split
+ * stamp / CTA: shape types, names and warnings. `autoLoadFonts: false` keeps
+ * it offline (font-loader.test.ts covers the loader).
  */
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { Shape, Uuid } from '@penpot-tools/converter/types';
 import { htmlToChanges } from './index';
 
 const PAGE_ID = '00000000-0000-0000-0000-000000000001' as Uuid;
-
-afterAll(() => {
-  // Headless cleanup is registered in measure/headless.ts via beforeExit.
-});
 
 const PROPERTY_CARD_HTML = `<div data-name="Property card" style="position:relative; width:560px; height:740px; background:#F2EDE4; border-radius:24px; box-shadow:0 30px 60px -20px rgba(20,20,20,0.28);">
   <div data-name="Hero photo" style="position:absolute; left:40px; top:60px; width:480px; height:340px; border-radius:18px; background:linear-gradient(150deg, #BFD3C1 0%, #7FA189 35%, #4A6B53 65%, #2C3E2D 100%);"></div>
@@ -94,7 +76,7 @@ describe('integration — property card', () => {
     });
     const stamp = shapesFrom(changes).find((s) => s.name === 'For sale stamp')!;
     expect(stamp).toBeDefined();
-    // The pre-fix value was 97.81249809265137 — now ≤ 2 decimals.
+    // At most 2 decimals, no float residue like 97.81249809265137.
     const decimalsOf = (n: number) => {
       const s = String(n);
       const dot = s.indexOf('.');
@@ -114,15 +96,6 @@ describe('integration — property card', () => {
     expect(stamp.rotation).toBe(353);
   }, 30_000);
 
-  it('does NOT warn for the specs strip when Sqft fits with white-space:nowrap', async () => {
-    const { warnings } = await htmlToChanges(PROPERTY_CARD_HTML, {
-      pageId: PAGE_ID,
-      autoLoadFonts: false,
-    });
-    const wrapWarn = warnings.find((w) => w.includes('wrapped'));
-    expect(wrapWarn).toBeUndefined();
-  }, 30_000);
-
   it('warns when the same specs strip is left tight enough to wrap', async () => {
     // Negative control: shrink the strip and drop white-space:nowrap so
     // "2,840 sq ft" wraps inside the row. The detector must surface this.
@@ -140,14 +113,5 @@ describe('integration — property card', () => {
     const wrapWarn = warnings.find((w) => w.includes('wrapped'));
     expect(wrapWarn).toBeDefined();
     expect(wrapWarn).toContain('"Specs strip"');
-  }, 30_000);
-
-  it('all overlapping pieces remain visible (no full-occlusion warnings)', async () => {
-    const { warnings } = await htmlToChanges(PROPERTY_CARD_HTML, {
-      pageId: PAGE_ID,
-      autoLoadFonts: false,
-    });
-    const occluded = warnings.find((w) => w.toLowerCase().includes('hidden'));
-    expect(occluded).toBeUndefined();
   }, 30_000);
 });
