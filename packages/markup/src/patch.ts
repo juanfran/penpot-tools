@@ -78,7 +78,7 @@ import {
   parseTokenList,
   type Sizing,
 } from './dialect.ts';
-import { fillFragments } from './fragment.ts';
+import { fillFragments, keepPlaceInParent } from './fragment.ts';
 import {
   cloneNode,
   parseHtml,
@@ -661,6 +661,11 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   // only the changed layers sent: the rest of the target as it was read
   const fragments = fillFragments(parsed.nodes, baseAst, { pageMode, prune: !!input.prune });
   const nodes = fragments.nodes;
+  for (const { el, base } of fragments.putBack) {
+    const own = await editableNodes({ objects, file }, [el.attrs.get(ATTR.id)!], sopts);
+    const [alone] = parseHtml(printNodes(own, -1)).nodes;
+    if (alone?.type === 'element') keepPlaceInParent(el, alone, base);
+  }
   for (const id of fragments.inPlace)
     warnings.push(
       `"${String(objects[id]?.['name'])}" ${id}: its parent is not in the markup, so it was patched where it is, not moved (to move it: edit reparent)`,
