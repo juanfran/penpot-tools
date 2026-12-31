@@ -297,18 +297,8 @@ export interface FinalizeOptions {
   extraPreconditions?: Precondition[];
 }
 
-/**
- * Validate, simulate (inverse, hazards, structure), diff and capture
- * preconditions. Throws {@link PlanError} with readable messages when the
- * changes are invalid or would damage the file.
- */
-export function finalizePlan(
-  original: ReplicaFile,
-  changes: Change[],
-  warnings: string[],
-  rootIds: Uuid[],
-  opts: FinalizeOptions = {},
-): WritePlan {
+/** Validate and simulate `changes`; throws {@link PlanError} when they are invalid or would damage the file. */
+export function simulateChecked(original: ReplicaFile, changes: Change[]) {
   const lookup = (id: string) => {
     for (const pid of original.data.pages) {
       const s = (original.data.pagesIndex[pid]?.objects as Objects | undefined)?.[id];
@@ -316,8 +306,6 @@ export function finalizePlan(
     }
     return undefined;
   };
-  // copies keep the undeclared attributes their stored source carries
-  noteStoredShapeAttrs(original.data);
   const v = validateChanges(changes, {
     shapeType: (id) => lookup(id)?.type as ShapeType | undefined,
     shapeName: (id) => lookup(id)?.name as string | undefined,
@@ -331,6 +319,24 @@ export function finalizePlan(
       ...sim.structure.slice(0, 10),
     ]);
   }
+  return sim;
+}
+
+/**
+ * Validate, simulate (inverse, hazards, structure), diff and capture
+ * preconditions. Throws {@link PlanError} with readable messages when the
+ * changes are invalid or would damage the file.
+ */
+export function finalizePlan(
+  original: ReplicaFile,
+  changes: Change[],
+  warnings: string[],
+  rootIds: Uuid[],
+  opts: FinalizeOptions = {},
+): WritePlan {
+  // copies keep the undeclared attributes their stored source carries
+  noteStoredShapeAttrs(original.data);
+  const sim = simulateChecked(original, changes);
   const preconditions: Precondition[] = [];
   for (const t of preconditionTargets(original, changes).values()) {
     const attrs = t.attrs.has(ALL_ATTRS) ? [ALL_ATTRS] : [...t.attrs];

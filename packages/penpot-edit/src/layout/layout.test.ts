@@ -11,14 +11,13 @@ import { frame, group, makeFile, objectsOf, rect, seed, uuid } from '../testing/
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
 import { flexOrder, solveFlex } from './flex.ts';
 import { solveGrid } from './grid.ts';
-import { containerProps, itemProps, type ContainerProps } from './props.ts';
 import * as G from '@penpot-tools/penpot-geom';
 import { applyChanges } from '../apply/index.ts';
 import { PlanBuilder } from '../components/builder.ts';
 import { diffOf, mergeDiff } from '../diff.ts';
 import { mayAffectLayout, pruneNoopChanges, reflowBoards, withLayout } from './engine.ts';
 import { calculateFlexParams } from './params.ts';
-import { child, m0, props } from './solver.testing.ts';
+import { child, props } from './solver.testing.ts';
 
 /** The layers of page `p` with the pass's changes applied. */
 function applied(f: ReplicaFile, changes: Change[], p: Uuid) {

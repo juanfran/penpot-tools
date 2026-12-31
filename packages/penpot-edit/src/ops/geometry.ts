@@ -11,8 +11,8 @@
  *     that board (`constraintsH/V`, default left/top for direct children and
  *     scale for shapes inside groups — `default-constraints-h/v` in
  *     `geom/shapes/constraints.cljc`), recursively for nested boards. Flex /
- *     grid children are kept relative to the top-left and reported: layout
- *     positions are recomputed by Penpot, not here.
+ *     grid children are kept relative to the top-left; `executeWrite`'s
+ *     layout pass places them.
  *   - flip: a mirror matrix (Penpot's resize modifier of -1 on one axis
  *     around the selection's centre, `flip-horizontal-selected`); a
  *     flipped board's children are mirrored with it (its mirrored bounds
@@ -30,7 +30,9 @@
  */
 import type { Change } from '@penpot-tools/penpot-model';
 import {
+  applyToPoint,
   applyToVector,
+  around,
   invert,
   isTranslation,
   matrix,
@@ -80,8 +82,6 @@ type Rec = Record<string, unknown>;
 const GEOMETRY_ATTRS = [
   'x',
   'y',
-  'width',
-  'height',
   'selrect',
   'points',
   'transform',
@@ -89,14 +89,12 @@ const GEOMETRY_ATTRS = [
   'rotation',
   'flipX',
   'flipY',
-  'content',
-] as const;
+];
 
 /** Penpot's notion of geometric attrs for `ignoreGeometry` (width/height excluded). */
 function isGeometricAttr(shape: ShapeRecord, attr: string): boolean {
-  if (attr === 'width' || attr === 'height') return false;
   if (attr === 'content') return shape.type === 'path';
-  return (GEOMETRY_ATTRS as readonly string[]).includes(attr);
+  return GEOMETRY_ATTRS.includes(attr);
 }
 
 const ANCHORS: Record<Anchor, [number, number]> = {
@@ -130,7 +128,6 @@ function hasLayout(s: ShapeRecord | undefined): boolean {
 /** Collects geometry patches over the current working state, then emits them at once. */
 export class GeometryEdit {
   private readonly patches = new Map<Uuid, Rec>();
-  private readonly order: Uuid[] = [];
 
   constructor(private readonly ctx: GeometryHost) {}
 
@@ -142,9 +139,7 @@ export class GeometryEdit {
   }
 
   set(id: Uuid, patch: Rec): void {
-    const prev = this.patches.get(id);
-    if (!prev) this.order.push(id);
-    this.patches.set(id, { ...prev, ...patch });
+    this.patches.set(id, { ...this.patches.get(id), ...patch });
   }
 
   /**
@@ -176,12 +171,8 @@ export class GeometryEdit {
       if (pd !== undefined && pd !== null) out['positionData'] = null;
       if (fit) return out;
       const grow = s['growType'];
-      const wChanged = Math.abs(old.width - sr.width) >= 1e-6;
       const hChanged = Math.abs(old.height - sr.height) >= 1e-6;
-      if (
-        (grow === 'auto-width' && (wChanged || hChanged)) ||
-        (grow === 'auto-height' && hChanged)
-      ) {
+      if (grow === 'auto-width' || (grow === 'auto-height' && hChanged)) {
         out['growType'] = 'fixed';
       }
       this.ctx.warn(
@@ -246,7 +237,7 @@ export class GeometryEdit {
     const next = this.current(id);
     if (s.type === 'frame') this.propagateFrame(id, s, next);
     else if (s.type === 'group' || s.type === 'bool') {
-      const m = localMap(s, next, (x0, x1, p0, p1, q0, q1) => scaleAxis(x0, x1, p0, p1, q0, q1));
+      const m = localMap(s, next);
       for (const child of this.ctx.children(id)) this.transformTree(child, m);
     }
   }
@@ -275,11 +266,7 @@ export class GeometryEdit {
             y: pts[0]!.y + fx * (pts[1]!.y - pts[0]!.y) + fy * (pts[3]!.y - pts[0]!.y),
           }
         : { x: sr.x + fx * sr.width, y: sr.y + fy * sr.height };
-    const m = multiply(
-      translate(origin.x, origin.y),
-      matrix(factor, 0, 0, factor, 0, 0),
-      translate(-origin.x, -origin.y),
-    );
+    const m = scale(factor, factor, origin);
     const unbound: string[] = [];
     let unlinked = 0;
     const visit = (sid: Uuid) => {
@@ -432,7 +419,7 @@ export class GeometryEdit {
   /** Emit one mod-obj per patched shape (+ reg-objects for groups and bools, + board guides). */
   commit(): void {
     const ctx = this.ctx;
-    const ids = this.order;
+    const ids = [...this.patches.keys()];
     if (ids.length === 0) return;
     const guideChanges = this.guidesFollowing();
     const changes: Change[] = [];
@@ -464,7 +451,6 @@ export class GeometryEdit {
       changes.push({ type: 'reg-objects', pageId: ctx.pageId, shapes: [...groups] } as Change);
     ctx.emit(...changes, ...guideChanges);
     this.patches.clear();
-    this.order.length = 0;
   }
 
   /**
@@ -473,17 +459,14 @@ export class GeometryEdit {
    */
   private guidesFollowing(): Change[] {
     const guides = Object.values(this.ctx.pageGuides?.() ?? {});
-    if (!guides.length) return [];
     const out: Change[] = [];
     for (const g of guides) {
-      const fid = g.frameId as Uuid | null | undefined;
+      const fid = g.frameId;
       if (!fid || !this.patches.has(fid)) continue;
       const before = this.ctx.need(fid);
       if (before.type !== 'frame') continue;
       const after = this.current(fid);
-      const k = g.axis === 'x' ? 'x' : 'y';
-      const box = (sh: ShapeRecord) => sh.selrect as unknown as { x: number; y: number };
-      const d = box(after)[k] - box(before)[k];
+      const d = after.selrect[g.axis] - before.selrect[g.axis];
       if (Math.abs(d) < 1e-9) continue;
       out.push({
         type: 'set-guide',
@@ -597,10 +580,9 @@ function constraintLocal(
   ch: string,
   cv: string,
 ): Matrix {
-  const pts = ((child.points as Array<{ x: number; y: number }> | undefined) ?? []).map((p) => ({
-    x: rInv.a * p.x + rInv.c * p.y + rInv.e,
-    y: rInv.b * p.x + rInv.d * p.y + rInv.f,
-  }));
+  const pts = ((child.points as Array<{ x: number; y: number }> | undefined) ?? []).map((p) =>
+    applyToPoint(rInv, p),
+  );
   const xs = pts.map((p) => p.x);
   const ys = pts.map((p) => p.y);
   const o = oldF.selrect as unknown as { x: number; y: number; width: number; height: number };
@@ -641,14 +623,7 @@ export function ownMirror(s: ShapeRecord, axis: 'x' | 'y'): Matrix {
   const l = (s.transform as Matrix | undefined) ?? matrix(1, 0, 0, 1, 0, 0);
   const lin = { ...l, e: 0, f: 0 };
   const inv = invert(lin) ?? matrix(1, 0, 0, 1, 0, 0);
-  const c = centerOf(s);
-  return multiply(
-    translate(c.x, c.y),
-    lin,
-    axis === 'x' ? scale(-1, 1) : scale(1, -1),
-    inv,
-    translate(-c.x, -c.y),
-  );
+  return around(multiply(lin, axis === 'x' ? scale(-1, 1) : scale(1, -1), inv), centerOf(s));
 }
 
 /** Centre of the box around every point of `shapes` (Penpot `shapes->rect`). */
@@ -676,15 +651,15 @@ export function selectionCenter(shapes: readonly ShapeRecord[]): { x: number; y:
   return { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
 }
 
-/** Page-space matrix taking shape `a` (old) to `b` (new) with `axis` per local axis. */
-function localMap(a: ShapeRecord, b: ShapeRecord, axis: AxisMap): Matrix {
+/** Page-space matrix taking shape `a` (old) to `b` (new) scaled per local axis. */
+function localMap(a: ShapeRecord, b: ShapeRecord): Matrix {
   const rOld = shapeRenderMatrix(asStored(a));
   const rNew = shapeRenderMatrix(asStored(b));
   const rInv = invert(rOld) ?? matrix(1, 0, 0, 1, 0, 0);
   const o = a.selrect as unknown as { x: number; y: number; width: number; height: number };
   const n = b.selrect as unknown as { x: number; y: number; width: number; height: number };
-  const [sx, tx] = axis(o.x, o.x + o.width, o.x, o.x + o.width, n.x, n.x + n.width);
-  const [sy, ty] = axis(o.y, o.y + o.height, o.y, o.y + o.height, n.y, n.y + n.height);
+  const [sx, tx] = scaleAxis(o.x, o.x + o.width, o.x, o.x + o.width, n.x, n.x + n.width);
+  const [sy, ty] = scaleAxis(o.y, o.y + o.height, o.y, o.y + o.height, n.y, n.y + n.height);
   return multiply(rNew, matrix(sx, 0, 0, sy, tx, ty), rInv);
 }
 

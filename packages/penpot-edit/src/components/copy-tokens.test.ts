@@ -6,8 +6,6 @@
  * copy changes; a token the file does not have keeps the library's value.
  */
 import { describe, expect, it } from 'vitest';
-import type { Change } from '@penpot-tools/penpot-model';
-import { applyChanges } from '../apply/index.ts';
 import { frame, makeFile, objectsOf as rawObjects, rect, seed } from '../testing/index.ts';
 import { textShape, withTokens } from '../tokens/testing.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';

@@ -18,9 +18,7 @@
  * `apps/mcp`. Test-only.
  */
 import { createRequire } from 'node:module';
-import { existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import type { Renderer } from '../../testing/known-diffs.ts';
 
 export class OracleUnavailable extends Error {

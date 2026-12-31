@@ -194,7 +194,7 @@ export function defaultConstraints(
   return { h: 'scale', v: 'scale' };
 }
 
-function isCol(s: ShapeRecord): boolean {
+export function isCol(s: ShapeRecord): boolean {
   return String(s['layoutFlexDir'] ?? 'row').startsWith('column');
 }
 

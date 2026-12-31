@@ -1,7 +1,6 @@
 /** Copy → main (Penpot `generate-sync-shape-inverse`, "Update main component"), same file. */
 import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
-import { applyChanges } from '../apply/index.ts';
 import {
   frame,
   makeFile,

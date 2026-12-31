@@ -6,11 +6,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { applyChanges } from '../apply/index.ts';
-import { compareReplicas } from '../conformance/compare.ts';
-import { simulate } from '../simulate.ts';
 import { planTokens } from '../tokens/index.ts';
 import { frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
-import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import type { ReplicaFile, Shape, Uuid } from '../types.ts';
 import { kids, strokes } from './test-helpers.ts';
 import { appliedChecked as apply } from '../testing/apply-plan.ts';
 import {

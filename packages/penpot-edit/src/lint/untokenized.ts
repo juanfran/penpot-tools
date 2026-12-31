@@ -39,15 +39,7 @@ import { effectiveTokensLib } from '../tokens/source.ts';
 
 type Index = Map<string, string[]>;
 
-export type Kind =
-  | 'color'
-  | 'radius'
-  | 'spacing'
-  | 'strokeWidth'
-  | 'fontSize'
-  | 'fontFamily'
-  | 'fontWeight'
-  | 'typography';
+export type Kind = 'color' | 'radius' | 'spacing' | 'strokeWidth' | 'fontSize' | 'typography';
 
 /** value key → token names, per kind. */
 type TokenIndex = Record<Kind, Index>;
@@ -97,8 +89,6 @@ const KINDS: readonly Kind[] = [
   'spacing',
   'strokeWidth',
   'fontSize',
-  'fontFamily',
-  'fontWeight',
   'typography',
 ];
 
@@ -164,16 +154,6 @@ function indexOf(resolved: Map<string, ResolvedToken>, label: string): ThemeInde
         break;
       case 'font-size':
         if (typeof v === 'number') add('fontSize', num(v), t.name, `${num(v)}px`);
-        break;
-      case 'font-family': {
-        const first = Array.isArray(v) ? v[0] : typeof v === 'string' ? v.split(',')[0] : undefined;
-        if (typeof first !== 'string') break;
-        add('fontFamily', familyKey(first), t.name, first);
-        break;
-      }
-      case 'font-weight':
-        if (typeof v === 'string' || typeof v === 'number')
-          add('fontWeight', weightKey(v), t.name, String(v));
         break;
       case 'typography': {
         const ty = v as ResolvedTypography;
@@ -355,15 +335,13 @@ export function themedHint(themed: readonly string[]): string {
 }
 
 /** `link-matching` `kinds` value for a lint kind (null: it does not link that kind). */
-export const LINK_KIND: Record<Kind, string | null> = {
+export const LINK_KIND: Record<Kind, string> = {
   color: 'color',
   radius: 'radius',
   spacing: 'spacing',
   strokeWidth: 'stroke-width',
   typography: 'typography',
   fontSize: 'font-size',
-  fontFamily: null,
-  fontWeight: null,
 };
 
 /** Report one value. */
@@ -388,7 +366,7 @@ function report(ctx: LintContext, idx: TokenIndexes, site: ValueSite): void {
       {
         attr,
         fix: first,
-        ...(site.whole && pick && LINK_KIND[kind] ? { link: [LINK_KIND[kind]!] } : {}),
+        ...(site.whole && pick ? { link: [LINK_KIND[kind]] } : {}),
       },
     );
     return;

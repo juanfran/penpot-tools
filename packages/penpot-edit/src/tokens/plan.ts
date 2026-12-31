@@ -6,15 +6,14 @@
  */
 import { liveObjects, shareFile } from '../clone-file.ts';
 import { randomUUID } from 'node:crypto';
-import { validateChanges, type Change, type ShapeType } from '@penpot-tools/penpot-model';
+import { type Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
 import { getTokensStatus } from '../apply/tokens.ts';
 import { deepEqual, ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
 import { diffOf } from '../diff.ts';
-import { PlanContext, PlanError, runLabelled } from '../ops/context.ts';
+import { PlanContext, PlanError, runLabelled, simulateChecked } from '../ops/context.ts';
 import { GeometryEdit } from '../ops/geometry.ts';
 import { captureEntityPrecondition, tokenIndex, type TokenIndex } from '../preconditions.ts';
-import { simulate } from '../simulate.ts';
 import type { NoopOp } from '../noop.ts';
 import type { Precondition, PreconditionKind, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 
@@ -228,26 +227,7 @@ export class PlanBuilder {
   finish(): TokenWritePlan {
     const original = this.original;
     const changes = this.changes;
-    const lookup = (id: string) => {
-      for (const pid of original.data.pages) {
-        const s = (original.data.pagesIndex[pid]?.objects as Objects | undefined)?.[id];
-        if (s) return s;
-      }
-      return undefined;
-    };
-    const v = validateChanges(changes, {
-      shapeType: (id) => lookup(id)?.type as ShapeType | undefined,
-      shapeName: (id) => lookup(id)?.name as string | undefined,
-    });
-    if (!v.ok) throw new PlanError(v.errors.map((e) => `invalid change: ${e}`));
-    const sim = simulate(original, changes);
-    if (sim.hazards.length) throw new PlanError(sim.hazards.map((h) => `would lose data: ${h}`));
-    if (sim.structure.length) {
-      throw new PlanError([
-        'internal: the plan would break the layer tree',
-        ...sim.structure.slice(0, 10),
-      ]);
-    }
+    const sim = simulateChecked(original, changes);
     const preconditions: Precondition[] = [
       ...shapeGuards(original, changes),
       ...this.guards.values(),

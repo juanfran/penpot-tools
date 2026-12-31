@@ -48,7 +48,7 @@ import {
   type Matrix,
   type StoredGeometry,
 } from '@penpot-tools/penpot-geom';
-import { getParentIds, ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
+import { getParentIds, type Objects, type ShapeRecord } from '../apply/util.ts';
 import type { Uuid } from '../types.ts';
 import type { EditorRenderer } from '../client/editor-renderer.ts';
 import { flexOrder, MIN_SIZE, solveFlex, type Box, type LayoutResult } from './flex.ts';

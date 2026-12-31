@@ -62,15 +62,13 @@ export const LINK_KINDS: readonly LinkKind[] = [
   'font-size',
 ];
 
-const KIND: Record<Kind, LinkKind | null> = {
+const KIND: Record<Kind, LinkKind> = {
   color: 'color',
   radius: 'radius',
   spacing: 'spacing',
   strokeWidth: 'stroke-width',
   typography: 'typography',
   fontSize: 'font-size',
-  fontFamily: null,
-  fontWeight: null,
 };
 
 export interface LinkMatchingOp {
@@ -267,7 +265,7 @@ export function linkMatchingInto(
       name: name(site.shape),
       what: site.what,
       to: `{${token}}`,
-      ...(KIND[site.kind] ? { kind: KIND[site.kind]! } : {}),
+      kind: KIND[site.kind],
       ...(themed.length && value ? { alsoThemed: { value, tokens: [...themed] } } : {}),
     });
   };
@@ -308,7 +306,7 @@ export function linkMatchingInto(
     if (typoSite && linkedTypo.has(id(site.shape))) continue;
     // A library typography binds more than a font-size token: try it first.
     if (site.attr === 'fontSize' && libraryTypography(site) !== 'none') continue;
-    if (!kind || !kinds.has(kind)) continue;
+    if (!kinds.has(kind)) continue;
     const m = matchToken(idx, site.kind, site.key);
     if (m.stable.length && !site.whole) {
       skip(

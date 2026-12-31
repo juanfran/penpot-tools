@@ -27,7 +27,6 @@ import {
   deepEqual,
   getParentIds,
   inComponentCopy,
-  ROOT_ID,
   type Objects,
   type ShapeRecord,
   opAttrs,

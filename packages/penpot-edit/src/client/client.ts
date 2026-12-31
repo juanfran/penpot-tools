@@ -37,7 +37,7 @@ import {
   type ShapeType,
   type ValidateOptions,
 } from '@penpot-tools/penpot-model';
-import type { FileData, Page, Uuid } from '@penpot-tools/converter/types';
+import type { FileData, Uuid } from '@penpot-tools/converter/types';
 import type { PenpotWriteClient, ReplicaFile, UpdateFileResponse } from '../types.ts';
 import { PenpotApiError, PenpotNetworkError, type PenpotErrorBody } from './errors.ts';
 import { assertDecodedFileData } from './file-data.ts';

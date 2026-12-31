@@ -163,6 +163,36 @@ export const STROKE_CAPS = [
 export const SHADOW_STYLES = ['drop-shadow', 'inner-shadow'] as const;
 export const EXPORT_TYPES = ['png', 'jpeg', 'webp', 'svg', 'pdf'] as const;
 
+export const EVENT_TYPES = [
+  'click',
+  'mouse-press',
+  'mouse-over',
+  'mouse-enter',
+  'mouse-leave',
+  'after-delay',
+] as const;
+export const ACTION_TYPES = [
+  'navigate',
+  'open-overlay',
+  'toggle-overlay',
+  'close-overlay',
+  'prev-screen',
+  'open-url',
+] as const;
+export const OVERLAY_POSITIONS = [
+  'manual',
+  'center',
+  'top-left',
+  'top-right',
+  'top-center',
+  'bottom-left',
+  'bottom-right',
+  'bottom-center',
+] as const;
+export const ANIMATION_TYPES = ['dissolve', 'slide', 'push'] as const;
+export const EASINGS = ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out'] as const;
+export const DIRECTIONS = ['right', 'left', 'up', 'down'] as const;
+
 export const LAYOUT_TYPES = ['flex', 'grid'] as const;
 export const FLEX_DIRECTIONS = ['row', 'row-reverse', 'column', 'column-reverse'] as const;
 export const GRID_DIRECTIONS = ['row', 'column'] as const;
@@ -380,11 +410,11 @@ export const exportSchema = z.looseObject({
 });
 
 const animationSchema = z.looseObject({
-  animationType: oneOf(['dissolve', 'slide', 'push']),
+  animationType: oneOf(ANIMATION_TYPES),
   duration: safeInt,
-  easing: oneOf(['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out']),
+  easing: oneOf(EASINGS),
   way: oneOf(['in', 'out']).optional(),
-  direction: oneOf(['right', 'left', 'up', 'down']).optional(),
+  direction: oneOf(DIRECTIONS).optional(),
   offsetEffect: z.boolean().optional(),
 });
 
@@ -392,38 +422,15 @@ export const interactionSchema = z.looseObject({
   destination: uuid.nullable().optional(),
   positionRelativeTo: uuid.nullable().optional(),
   overlayPosition: pointSchema.optional(),
-  overlayPosType: oneOf([
-    'manual',
-    'center',
-    'top-left',
-    'top-right',
-    'top-center',
-    'bottom-left',
-    'bottom-right',
-    'bottom-center',
-  ]).optional(),
+  overlayPosType: oneOf(OVERLAY_POSITIONS).optional(),
   animation: animationSchema.optional(),
   preserveScroll: z.boolean().optional(),
   closeClickOutside: z.boolean().optional(),
   backgroundOverlay: z.boolean().optional(),
   url: z.string().optional(),
   delay: safeNumber.optional(),
-  eventType: oneOf([
-    'click',
-    'mouse-press',
-    'mouse-over',
-    'mouse-enter',
-    'mouse-leave',
-    'after-delay',
-  ]),
-  actionType: oneOf([
-    'navigate',
-    'open-overlay',
-    'toggle-overlay',
-    'close-overlay',
-    'prev-screen',
-    'open-url',
-  ]),
+  eventType: oneOf(EVENT_TYPES),
+  actionType: oneOf(ACTION_TYPES),
 });
 
 /** Map of token slot (`fill`, `r1`, `rowGap`…) → token name. */

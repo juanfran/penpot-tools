@@ -14,7 +14,6 @@ import {
   uuid,
 } from './testing/fixtures.ts';
 import type { ReplicaFile, Uuid } from './types.ts';
-import { HIDDEN_THEME_ID } from './apply/tokens.ts';
 
 const ch = (c: unknown) => c as Change;
 

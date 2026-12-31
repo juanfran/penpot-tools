@@ -526,7 +526,7 @@ export function duplicate(ctx: PlanContext, ids: Uuid[], args: DuplicateArgs): U
           );
         if (clean !== name && k === 1)
           ctx.warn(`variant set names are stored in path form: "${clean}"`);
-        name = clean!;
+        name = clean;
       }
       const group = place ? (s.parentId as Uuid) : id;
       const prev = last.get(group);
@@ -703,19 +703,19 @@ function cloneTree(
   for (const [mainId, componentId] of newComponent) {
     const comp = getComponent(ctx.work, ctx.need(mainId).componentId as Uuid);
     if (!comp) ctx.fail(`component of variant ${ctx.describe(mainId)} not found`);
-    const renamed = renameSet && comp!.variantId === id;
+    const renamed = renameSet && comp.variantId === id;
     ctx.emit({
       type: 'add-component',
       id: componentId,
-      name: renamed ? setName : comp!.name,
-      path: renamed ? setPath : (comp!.path ?? ''),
+      name: renamed ? setName : comp.name,
+      path: renamed ? setPath : (comp.path ?? ''),
       mainInstanceId: idsMap.get(mainId)!,
       mainInstancePage: ctx.pageId,
-      variantId: idsMap.get(comp!.variantId as Uuid)!,
-      ...(comp!.variantProperties?.length
-        ? { variantProperties: structuredClone(comp!.variantProperties) }
+      variantId: idsMap.get(comp.variantId as Uuid)!,
+      ...(comp.variantProperties?.length
+        ? { variantProperties: structuredClone(comp.variantProperties) }
         : {}),
-      ...(comp!.annotation ? { annotation: comp!.annotation } : {}),
+      ...(comp.annotation ? { annotation: comp.annotation } : {}),
     } as unknown as Change);
   }
   for (const set of all.filter((x) => ctx.shape(x)?.['isVariantContainer'] === true)) {

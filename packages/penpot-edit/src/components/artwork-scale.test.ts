@@ -6,12 +6,11 @@
  * board's layers where they were (they no longer fit) says so.
  */
 import { describe, expect, it } from 'vitest';
-import { applyChanges } from '../apply/index.ts';
 import { layoutFitWarnings } from '../lint/fit.ts';
 import { planEdit } from '../ops/index.ts';
 import { simulate } from '../simulate.ts';
 import { frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
-import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import type { ReplicaFile, Shape, Uuid } from '../types.ts';
 import { applied as apply } from '../testing/apply-plan.ts';
 import { planCreateComponent, planInstantiate, planOverride } from './index.ts';
 

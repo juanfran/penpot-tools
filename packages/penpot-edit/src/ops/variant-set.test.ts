@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { applyChanges } from '../apply/index.ts';
 import {
   planCombineAsVariants,
   planCreateComponent,
@@ -7,7 +6,7 @@ import {
   resolveComponentRef,
   variantComponents,
 } from '../components/index.ts';
-import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import type { ReplicaFile, Uuid } from '../types.ts';
 import { applied as step } from '../testing/apply-plan.ts';
 import { PlanError } from './context.ts';
 import { planEdit } from './plan.ts';

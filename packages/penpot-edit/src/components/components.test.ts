@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { applyChanges } from '../apply/index.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeWrite } from '../execute.ts';
 import { ReplicaStore } from '../replica.ts';
 import { simulate } from '../simulate.ts';
 import { FakePenpotClient } from '../testing/fake-client.ts';
 import { frame, makeFile, objectsOf, rect, ROOT_ID, seed, uuid } from '../testing/index.ts';
-import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import type { ReplicaFile, Shape, Uuid } from '../types.ts';
 import { appliedChecked as apply } from '../testing/apply-plan.ts';
 import {
   componentsOf,
