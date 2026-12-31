@@ -25,9 +25,10 @@
  * - a hugging grid takes its tracks and gaps plus the stored paddings
  *   p1..p4, then is laid out again at that size.
  */
+import type { Sides } from './props.ts';
 import { MIN_SIZE, type Box, type LayoutResult, type Placed } from './flex.ts';
 import type { GridCell, GridChild, GridInput, TrackType } from './grid.ts';
-import { clamp, cljsLayoutMin, withPlaced } from './flex-cljs.ts';
+import { clamp, cljsLayoutMin, ctlMax, ctlMin, withPlaced } from './flex-cljs.ts';
 
 interface Track {
   type: TrackType;
@@ -310,15 +311,13 @@ function place(input: GridInput, box: Box): { placed: Placed[]; data: Data } {
     const m = child.margin;
     let width = child.box.width;
     if (child.hFill) {
-      const min = child.minW !== undefined ? Math.max(MIN_SIZE, child.minW) : MIN_SIZE;
-      const max = child.maxW !== undefined ? Math.max(MIN_SIZE, child.maxW) : Infinity;
-      width = clamp(Math.max(cw - m.left - m.right, MIN_SIZE), min, Math.max(max, MIN_SIZE));
+      const [min, max] = [ctlMin(true, child.minW), ctlMax(true, child.maxW)];
+      width = clamp(Math.max(cw - m.left - m.right, MIN_SIZE), min, max);
     }
     let height = child.box.height;
     if (child.vFill) {
-      const min = child.minH !== undefined ? Math.max(MIN_SIZE, child.minH) : MIN_SIZE;
-      const max = child.maxH !== undefined ? Math.max(MIN_SIZE, child.maxH) : Infinity;
-      height = clamp(Math.max(ch - m.top - m.bottom, MIN_SIZE), min, Math.max(max, MIN_SIZE));
+      const [min, max] = [ctlMin(true, child.minH), ctlMax(true, child.maxH)];
+      height = clamp(Math.max(ch - m.top - m.bottom, MIN_SIZE), min, max);
     }
     const self = (v: string | undefined) => (v && v !== 'auto' ? v : undefined);
     const justify = self(cell.justifySelf) ?? p.justifyItems;
@@ -342,7 +341,7 @@ function place(input: GridInput, box: Box): { placed: Placed[]; data: Data } {
 
 export interface CljsGridInput extends GridInput {
   /** The stored paddings p1..p4 (the hug reads them as stored). */
-  storedPadding: { top: number; right: number; bottom: number; left: number };
+  storedPadding: Sides;
 }
 
 /** `layout-content-bounds`: tracks, gaps and the stored paddings (null without tracks). */

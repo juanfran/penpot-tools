@@ -56,7 +56,7 @@ export function textLeaves(shape: Rec): LeafStyle[] {
   return out;
 }
 
-const BLANK = /[\s\u00a0\u200b]/g;
+export const BLANK = /[\s\u00a0\u200b]/g;
 const TRAILING = /[\s\u00a0]+$/;
 
 export function textOf(shape: Rec): string {

@@ -1,5 +1,5 @@
 /**
- * Design lint (plan P2.22): values not bound to tokens, text that does not
+ * Design lint: values not bound to tokens, text that does not
  * fit its box or is clipped, unintended overlaps, low contrast, default
  * layer names, layers outside / clipped by their board. Read-only; see README.md for every rule.
  *
@@ -43,8 +43,6 @@ export {
   type LintOptions,
   type LintResult,
 } from './types.ts';
-export { isDefaultName } from './unnamed.ts';
-export { contrastRatio } from './color.ts';
 
 const SEVERITY_ORDER: Record<LintIssue['severity'], number> = { error: 0, warning: 1, info: 2 };
 
@@ -135,6 +133,5 @@ export async function lintDesignAsync(
       });
     }
   }
-  const { measure: _m, ...rest } = opts;
-  return { ...run(file, rest, measured), measured: measured.size };
+  return { ...run(file, opts, measured), measured: measured.size };
 }

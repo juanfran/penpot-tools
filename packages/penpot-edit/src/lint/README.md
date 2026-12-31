@@ -1,6 +1,6 @@
 # Design lint (`penpot-edit/src/lint`)
 
-Read-only checks on one page of a `ReplicaFile` (plan P2.22). Meant as the
+Read-only checks on one page of a `ReplicaFile`. Meant as the
 automatic check after a write (MCP `lint`, CLI `penpot-tools lint`).
 
 ```ts

@@ -57,10 +57,9 @@ describe('lint integrity', () => {
     );
   });
 
-  it('a variant main whose own variantId points nowhere', async () => {
+  it('a variant main whose own variantId points nowhere', () => {
     const k = kit();
     const o = objectsOf(k.f, k.f.pageId) as Record<string, Rec>;
-    // a variant set: the Card main inside a container, both ids consistent, then broken
     const main = Object.values(o).find((s) => s['mainInstance'])!;
     main['variantId'] = 'abababab-0000-4000-8000-000000000000';
     expect(codes(k.f, k.f.pageId)).toContain('main-instance-invalid-variant-id');

@@ -124,9 +124,7 @@ export function checkTextCollisions(ctx: LintContext): void {
     if (anc.some((a) => isRotated(a) || ctx.isArtwork(a))) continue;
     const b = glyphBox(s) ?? boxOf(s);
     if (!b || b.width <= 2 || b.height <= 2) continue;
-    // the top-level board (the ancestor right under the page root)
-    const top = anc.length >= 2 ? anc[anc.length - 2]! : s;
-    const k = String(top['id']);
+    const k = String(ctx.topLevel(s)['id']);
     const list = groups.get(k) ?? [];
     if (list.length < MAX_TEXTS) list.push({ s, b });
     groups.set(k, list);

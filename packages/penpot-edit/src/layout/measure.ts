@@ -12,8 +12,9 @@ import {
   measureTexts,
   type FontCatalog,
   type TextMeasurerOptions,
+  type MeasureTextInput,
 } from '@penpot-tools/penpot-text';
-import type { MeasureOutput, TextMeasurer } from './reflow.ts';
+import type { TextMeasurer } from './reflow.ts';
 
 export interface PenpotTextMeasurerOptions extends TextMeasurerOptions {
   /** The catalog of a file's team (builtin + Google + its own fonts), when `catalog` is not given. */
@@ -26,10 +27,10 @@ export function penpotTextMeasurer(opts: PenpotTextMeasurerOptions): TextMeasure
   return async (inputs, o) => {
     const catalog =
       base.catalog ?? (catalogFor && o?.teamId ? await catalogFor(o.teamId) : undefined);
-    return (await measureTexts(inputs as never, {
+    return measureTexts(inputs as MeasureTextInput[], {
       ...base,
       ...(catalog ? { catalog } : {}),
       ...(o?.renderer ? { renderer: o.renderer } : {}),
-    })) as unknown as MeasureOutput[];
+    });
   };
 }

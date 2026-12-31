@@ -460,7 +460,7 @@ describe('set', () => {
   });
 });
 
-describe('bulk edits by selector (P2.21)', () => {
+describe('bulk edits by selector', () => {
   it('every text with #333 inside Card → token content.primary', () => {
     const s = scene();
     const plan = planEdit(s.f, {

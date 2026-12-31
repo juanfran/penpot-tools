@@ -36,6 +36,7 @@
  */
 import { MIN_SIZE, type Box, type FlexChild, type FlexInput, type LayoutResult } from './flex.ts';
 import type { Placed } from './flex.ts';
+import type { Sides } from './props.ts';
 
 /** `mth/close?` precision. */
 const CLOSE = 0.001;
@@ -84,10 +85,10 @@ interface Line {
 }
 
 /** `ctl/child-min-width`: the stored min of a fill child (≥ 0.01), else 0.01. */
-function ctlMin(fill: boolean, v: number | undefined): number {
+export function ctlMin(fill: boolean, v: number | undefined): number {
   return fill && v !== undefined ? Math.max(MIN_SIZE, v) : MIN_SIZE;
 }
-function ctlMax(fill: boolean, v: number | undefined): number {
+export function ctlMax(fill: boolean, v: number | undefined): number {
   return fill && v !== undefined ? Math.max(MIN_SIZE, v) : Infinity;
 }
 
@@ -395,11 +396,7 @@ function place(input: FlexInput, box: Box): { placed: Placed[]; axis: Axis } {
       let sizeC = it.sizeC;
       if (it.fillC) {
         const lc = Math.min(l.lineC, l.toBoundC);
-        sizeC = clamp(
-          Math.max(lc - it.mCs - it.mCe, MIN_SIZE),
-          it.minC,
-          Math.max(it.ctlMaxC, MIN_SIZE),
-        );
+        sizeC = clamp(Math.max(lc - it.mCs - it.mCe, MIN_SIZE), it.minC, it.ctlMaxC);
       }
       // get-child-position
       const mainPos = start + it.mMs + l.marginM;
@@ -439,7 +436,7 @@ function place(input: FlexInput, box: Box): { placed: Placed[]; axis: Axis } {
 export function cljsFlexContentBounds(
   input: FlexInput,
   boxes: ReadonlyMap<string, Box>,
-  stored: { top: number; right: number; bottom: number; left: number },
+  stored: Sides,
   perLine = false,
 ): Box | null {
   const p = input.props;
@@ -535,7 +532,7 @@ export function cljsFlexContentBounds(
 
 export interface CljsFlexInput extends FlexInput {
   /** The stored paddings p1..p4 (the hug reads them as stored, the layout per padding type). */
-  storedPadding: { top: number; right: number; bottom: number; left: number };
+  storedPadding: Sides;
 }
 
 export function solveFlexCljs(input: CljsFlexInput): LayoutResult {

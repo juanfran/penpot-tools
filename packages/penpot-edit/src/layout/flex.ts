@@ -22,7 +22,14 @@
  * - a hugging board sums its children (fill ones at their min size), gaps
  *   and paddings, and keeps its top-left corner.
  */
-import type { AlignContent, AlignItems, AlignSelf, ContainerProps, Justify } from './props.ts';
+import type {
+  AlignContent,
+  AlignItems,
+  AlignSelf,
+  ContainerProps,
+  Justify,
+  Sides,
+} from './props.ts';
 
 export const MIN_SIZE = 0.01;
 
@@ -43,7 +50,7 @@ export interface FlexChild {
   maxW?: number;
   minH?: number;
   maxH?: number;
-  margin: { top: number; right: number; bottom: number; left: number };
+  margin: Sides;
   alignSelf?: AlignSelf;
   /**
    * CLJS solvers only: a fill child that is a flex / grid board, with the

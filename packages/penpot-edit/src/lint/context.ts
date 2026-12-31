@@ -92,6 +92,15 @@ export class LintContext {
     return out;
   }
 
+  /** The layer right under the page root that holds `s` (itself at the top). */
+  topLevel(s: Rec): Rec {
+    return (
+      this.ancestors(s)
+        .filter((a) => a['id'] !== ROOT_ID)
+        .at(-1) ?? s
+    );
+  }
+
   /** Hidden itself or through an ancestor. */
   hidden(s: Rec): boolean {
     if (s['hidden']) return true;

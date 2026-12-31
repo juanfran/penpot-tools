@@ -19,7 +19,8 @@
  * `align-items` aligns nothing (as `stretch`); `align-content` nil is
  * `stretch` as in WASM.
  */
-import type { ShapeRecord } from '../apply/util.ts';
+import { ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
+import type { Uuid } from '../types.ts';
 import type { EditorRenderer } from '../client/editor-renderer.ts';
 
 export type Sizing = 'fix' | 'fill' | 'auto';
@@ -81,6 +82,21 @@ export function layoutKind(s: ShapeRecord | undefined): 'flex' | 'grid' | undefi
   if (!s || s.type !== 'frame') return undefined;
   const l = s['layout'];
   return l === 'flex' || l === 'grid' ? l : undefined;
+}
+
+/** The layout board (through groups) a shape with parent `parentId` sits in, in `objects`. */
+export function layoutAbove(objects: Objects, parentId: Uuid | undefined): Uuid | undefined {
+  let pid = parentId;
+  for (let guard = 0; pid && pid !== ROOT_ID && guard < 200; guard++) {
+    const p = objects[pid];
+    if (!p) return undefined;
+    if (p.type === 'group' || p.type === 'bool') {
+      pid = p.parentId as Uuid | undefined;
+      continue;
+    }
+    return layoutKind(p) ? pid : undefined;
+  }
+  return undefined;
 }
 
 /** The paddings p1..p4 as stored (what the CLJS hug reads, whatever the padding type). */

@@ -23,6 +23,7 @@
 import { liveObjects, shareFile } from '../clone-file.ts';
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
 import {
+  closeValue,
   deepEqual,
   getParentIds,
   inComponentCopy,
@@ -34,7 +35,7 @@ import {
 import { PlanBuilder } from '../components/builder.ts';
 import { layerPath, objectsOf } from '../diff.ts';
 import type { DiffEntry, ReplicaFile, Uuid } from '../types.ts';
-import { CONTAINER_ATTRS, GEOMETRY_ATTRS, ITEM_ATTRS, layoutKind } from './props.ts';
+import { CONTAINER_ATTRS, GEOMETRY_ATTRS, ITEM_ATTRS, layoutAbove, layoutKind } from './props.ts';
 import { assignCellPositions, reorderGridChildren } from './grid-cells.ts';
 import { LayoutWork, type ReflowOptions, type TextMeasurer } from './reflow.ts';
 import type { EditorRenderer } from '../client/editor-renderer.ts';
@@ -101,21 +102,6 @@ export interface LayoutPassResult {
   added: Change[];
   boards: ReflowedBoard[];
   warnings: string[];
-}
-
-/** The layout board (through groups) a shape with parent `parentId` sits in, in `objects`. */
-function layoutAbove(objects: Objects, parentId: Uuid | undefined): Uuid | undefined {
-  let pid = parentId;
-  for (let guard = 0; pid && pid !== ROOT_ID && guard < 200; guard++) {
-    const p = objects[pid];
-    if (!p) return undefined;
-    if (p.type === 'group' || p.type === 'bool') {
-      pid = p.parentId as Uuid | undefined;
-      continue;
-    }
-    return layoutKind(p) ? pid : undefined;
-  }
-  return undefined;
 }
 
 const relevantMod = (attrs: string[]) =>
@@ -538,21 +524,6 @@ export function onlyDrift(before: Rec, after: Rec): boolean {
   return OUT_ATTRS.every((a) => closeValue(before[a], after[a], DRIFT));
 }
 
-function closeValue(a: unknown, b: unknown, tol = 1e-3): boolean {
-  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
-  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < tol;
-  if (Array.isArray(a) && Array.isArray(b))
-    return a.length === b.length && a.every((x, i) => closeValue(x, b[i], tol));
-  if (a && b && typeof a === 'object' && typeof b === 'object') {
-    const ka = Object.keys(a as Rec);
-    const kb = Object.keys(b as Rec);
-    const keys = new Set([...ka, ...kb]);
-    for (const k of keys) if (!closeValue((a as Rec)[k], (b as Rec)[k], tol)) return false;
-    return true;
-  }
-  return a === b;
-}
-
 export interface PruneResult {
   changes: Change[];
   /** Engine changes kept (pruned copies of the originals). */
@@ -607,7 +578,7 @@ export function pruneNoopChanges(
     const ops = (r['operations'] as ObjOperation[]).filter((o) => {
       if (!before || !after || o.type !== 'set' || recreated.has(id)) return true;
       if (planned.has(`${id}|${o.attr}`)) return true;
-      return !closeValue(before[o.attr], after[o.attr]);
+      return !closeValue(before[o.attr], after[o.attr], 1e-3);
     });
     if (!ops.length) continue;
     const next =
@@ -629,7 +600,7 @@ export function effectiveBoards(
   const moved = (pageId: Uuid, id: Uuid) => {
     const a = objectsOf(pre, pageId)[id];
     const b = objectsOf(post, pageId)[id];
-    return !a || !b || !closeValue(a['selrect'], b['selrect']);
+    return !a || !b || !closeValue(a['selrect'], b['selrect'], 1e-3);
   };
   const out: ReflowedBoard[] = [];
   for (const r of boards) {

@@ -2,13 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { frame, group, makeFile, rect, seed, uuid } from '../testing/index.ts';
 import { textShape, withTokens } from '../tokens/testing.ts';
 import type { Shape, Uuid } from '../types.ts';
-import {
-  contrastRatio,
-  isDefaultName,
-  lintDesign,
-  lintDesignAsync,
-  type LintCheck,
-} from './index.ts';
+import { contrastRatio } from './color.ts';
+import { lintDesign, lintDesignAsync, type LintCheck } from './index.ts';
+import { isDefaultName } from './unnamed.ts';
 import { parseHex } from './color.ts';
 
 type Rec = Record<string, unknown>;
@@ -662,7 +658,7 @@ describe('unintended-overlap', () => {
     expect(lint([g, p1, p2], 'unintended-overlap')).toEqual([]);
   });
   it('does not look inside artwork boards (only vector shapes), but checks the board itself', () => {
-    // GPT round 2: an SVG-imported wave board gave ~50 `overlaps "path"` infos.
+    // an SVG-imported wave board gave ~50 `overlaps "path"` infos.
     const card = frame({ name: 'Card', x: 0, y: 0, width: 400, height: 300 });
     const wave = frame({ name: 'Wave', x: 0, y: 0, width: 300, height: 200, parentId: card.id });
     const band = (n: number) =>
@@ -825,8 +821,8 @@ describe('untokenized-value', () => {
   });
 
   it('prefers tokens that match under every theme; a dark-only match has no fix', () => {
-    // The independent run: Dark active, a title coloured #2a211c (Light's
-    // ink) was told to use color.surface — white in Light.
+    // Dark active, a title coloured #2a211c (Light's ink) must not be told
+    // to use color.surface — white in Light.
     const title = text({ name: 'Card title', color: '#2a211c' });
     const card = rect({ name: 'Card', fills: [{ fillColor: '#ff5500', fillOpacity: 1 }] });
     const file = page([title, card]);
@@ -899,7 +895,7 @@ describe('untokenized-value', () => {
   });
 
   it('skips the chrome Penpot gives a variant container, not what the user changed', () => {
-    // Opus round 4: `stroke #bb97d8 not tokenized` and `radius 20px` on every set.
+    // `stroke #bb97d8 not tokenized` and `radius 20px` on every set.
     const chrome = {
       fills: [],
       strokes: [
@@ -953,7 +949,7 @@ describe('untokenized-value', () => {
   });
 
   it('does not report paints that cannot show', () => {
-    // Opus round 4: `#000000 ×5 in artwork "Curve"`: SVG grid lines carry the
+    // `#000000 ×5 in artwork "Curve"`: SVG grid lines carry the
     // default black fill, which a straight line never paints.
     const curve = frame({ name: 'Curve', x: 0, y: 0, width: 300, height: 200, fills: [] });
     const line = (y: number) =>
@@ -1148,7 +1144,7 @@ describe('outside-parent', () => {
   });
 
   it('counts a text by its line boxes and without hanging trailing spaces', () => {
-    // Opus round 2: "Summary" (340 = its board) was 2.45px out because of
+    // "Summary" (340 = its board) was 2.45px out because of
     // the space after "is"; a 40px value at line-height 1.1 was 3.8px out
     // above and below because of the font's content area.
     const col = frame({
@@ -1409,7 +1405,7 @@ describe('broken geometry', () => {
   });
 
   it('collapsed-layer: any visible layer at 0.01, with what took its space', () => {
-    // verifier B5 F1: a flex:1 rect squeezed by fixed siblings after a resize
+    // a flex:1 rect squeezed by fixed siblings after a resize
     const row = frame({
       name: 'MRow',
       x: 0,

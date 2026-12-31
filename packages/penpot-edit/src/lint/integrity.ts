@@ -7,7 +7,8 @@
  * to Penpot.
  */
 import { ROOT_ID } from '../apply/util.ts';
-import { componentsOf } from '../components/model.ts';
+import { componentsOf, parentHeads, type Objects } from '../components/model.ts';
+import type { Uuid } from '../types.ts';
 import type { LintContext, Rec } from './context.ts';
 
 /** What `integrity` does not check: said with its result. */
@@ -118,7 +119,7 @@ export function checkIntegrity(ctx: LintContext): void {
   for (const [id, s] of Object.entries(objects)) {
     if (!scoped(id) || !s['shapeRef'] || s['mainInstance'] === true) continue;
     // the copy it belongs to: the nearest instance head (a nested copy's own)
-    const head = instanceHeadOf(objects, id);
+    const head = parentHeads(objects as unknown as Objects, id as Uuid).at(-1);
     if (!head || head['mainInstance'] === true) continue;
     if (head['componentFile'] !== undefined && head['componentFile'] !== fileId) continue;
     if (!allObjects.has(s['shapeRef'] as string))
@@ -209,18 +210,4 @@ export function checkIntegrity(ctx: LintContext): void {
         `its component is a variant of ${String(c['variantId'])}, which is not its parent variant set`,
       );
   }
-}
-
-/** The nearest layer at or above `id` that is an instance head (it has a `componentId`). */
-function instanceHeadOf(objects: Record<string, Rec>, id: string): Rec | undefined {
-  let cur: Rec | undefined = objects[id];
-  const seen = new Set<string>();
-  while (cur && !seen.has(String(cur['id']))) {
-    seen.add(String(cur['id']));
-    if (cur['componentId']) return cur;
-    const pid = cur['parentId'] as string | undefined;
-    if (!pid || pid === cur['id']) return undefined;
-    cur = objects[pid];
-  }
-  return undefined;
 }

@@ -55,7 +55,7 @@ import { flexOrder, MIN_SIZE, solveFlex, type Box, type LayoutResult } from './f
 import { cljsFlexContentBounds, solveFlexCljs } from './flex-cljs.ts';
 import { solveGrid, type GridCell, type GridInput, type GridTrack } from './grid.ts';
 import { cljsGridContentSize, solveGridCljs } from './grid-cljs.ts';
-import { containerProps, itemProps, layoutKind, storedPadding } from './props.ts';
+import { containerProps, itemProps, layoutAbove, layoutKind, storedPadding } from './props.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -238,8 +238,6 @@ export class LayoutWork {
   >();
   /** CLJS: boards whose content swung or grew: it only grows from then on (this run). */
   private readonly contentFloor = new Map<Uuid, { width: number; height: number }>();
-  /** Debug trace of rounds and measurement phases (tests). */
-  readonly trace: string[] = [];
   private measuredKey = new Map<Uuid, string>();
 
   constructor(
@@ -249,10 +247,6 @@ export class LayoutWork {
 
   warn(msg: string): void {
     if (!this.warnings.includes(msg)) this.warnings.push(msg);
-  }
-
-  shape(id: Uuid): ShapeRecord | undefined {
-    return this.objects[id];
   }
 
   children(id: Uuid): Uuid[] {
@@ -276,19 +270,7 @@ export class LayoutWork {
 
   /** The layout board `id` belongs to as an item (walking up through groups), if any. */
   layoutParentOf(id: Uuid): Uuid | undefined {
-    let cur = this.objects[id];
-    for (let guard = 0; cur && guard < 200; guard++) {
-      const pid = cur.parentId as Uuid | undefined;
-      if (!pid || pid === cur.id || pid === ROOT_ID) return undefined;
-      const p = this.objects[pid];
-      if (!p) return undefined;
-      if (p.type === 'group' || p.type === 'bool') {
-        cur = p;
-        continue;
-      }
-      return layoutKind(p) ? pid : undefined;
-    }
-    return undefined;
+    return layoutAbove(this.objects, this.objects[id]?.parentId as Uuid | undefined);
   }
 
   /** Something about `id` changed its box: lay out the board it sits in. */
@@ -446,10 +428,7 @@ export class LayoutWork {
     const r = renderOf(s);
     const rinv = invOrId(r);
     const b = s.type === 'group' ? this.bounds(id, rinv) : selrectOf(s);
-    const sx = b.width > 1e-9 ? Math.max(width, MIN_SIZE) / b.width : 1;
-    const sy = b.height > 1e-9 ? Math.max(height, MIN_SIZE) / b.height : 1;
-    const local = multiply(translate(b.x, b.y), scaleMatrix(sx, sy), translate(-b.x, -b.y));
-    this.transformTree(id, multiply(r, local, rinv));
+    this.transformTree(id, multiply(r, boxMap(b, { ...b, width, height }), rinv));
   }
 
   // ------------------------------------------------------------------ layout
@@ -848,7 +827,6 @@ export class LayoutWork {
           return true;
         }
         const batch = [...this.dirty].sort((a, b) => this.depth(b) - this.depth(a));
-        this.trace.push(`round ${rounds}: ${batch.map((b) => this.describe(b)).join(' ')}`);
         this.dirty.clear();
         for (const id of batch) this.layoutOnce(id);
       }
@@ -878,7 +856,6 @@ export class LayoutWork {
       this.contentSeen.clear();
       this.contentFloor.clear();
       for (const id of this.laidOut) this.dirty.add(id);
-      this.trace.push(`floor pass ${pass + 1}`);
       stuck = await this.settle();
       if (!this.geometryMoved(before)) break;
     }

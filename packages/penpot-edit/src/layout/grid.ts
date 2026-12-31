@@ -21,8 +21,8 @@
  *   board's align/justify-items; `end` adds the end margin (as the editor
  *   does); fill children take the cell minus margins, clamped to min/max.
  */
-import type { AlignContent, AlignItems, ContainerProps, Justify } from './props.ts';
-import { MIN_SIZE, type Box, type LayoutResult, type Placed } from './flex.ts';
+import type { AlignItems, ContainerProps } from './props.ts';
+import { MIN_SIZE, type Box, type FlexChild, type LayoutResult, type Placed } from './flex.ts';
 
 export type TrackType = 'fixed' | 'percent' | 'flex' | 'auto';
 
@@ -44,19 +44,7 @@ export interface GridCell {
   shapes?: string[];
 }
 
-export interface GridChild {
-  id: string;
-  box: Box;
-  hFill: boolean;
-  vFill: boolean;
-  minW?: number;
-  maxW?: number;
-  minH?: number;
-  maxH?: number;
-  margin: { top: number; right: number; bottom: number; left: number };
-  /** CLJS solver only: see `FlexChild.content`. */
-  content?: { kind: 'flex' | 'grid'; width: number; height: number };
-}
+export type GridChild = Omit<FlexChild, 'alignSelf'>;
 
 export interface GridInput {
   box: Box;
@@ -89,10 +77,6 @@ function span(column: boolean, cell: GridCell): [number, number] {
   return column
     ? [cell.column - 1, cell.column + cell.columnSpan - 1]
     : [cell.row - 1, cell.row + cell.rowSpan - 1];
-}
-
-function justifyToAlign(j: Justify): AlignContent {
-  return j;
 }
 
 function calculateTracks(column: boolean, input: GridInput, byId: Map<string, GridChild>): Track[] {
@@ -242,7 +226,7 @@ function calculateTracks(column: boolean, input: GridInput, byId: Map<string, Gr
     const full = column ? box.width : box.height;
     const padStart = column ? p.padding.left : p.padding.top;
     const padEnd = column ? p.padding.right : p.padding.bottom;
-    const align = column ? justifyToAlign(p.justifyContent) : p.alignContent;
+    const align = column ? p.justifyContent : p.alignContent;
     const totGap = tracks.length ? gap * (tracks.length - 1) : 0;
     const tot = len + totGap;
     const padSize = full - padStart - padEnd;

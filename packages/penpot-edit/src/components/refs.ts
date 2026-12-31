@@ -5,6 +5,7 @@
  */
 import type { ReplicaFile, Uuid } from '../types.ts';
 import {
+  cleanPath,
   childIds,
   ComponentError,
   componentFullName,
@@ -44,8 +45,6 @@ export interface ResolvedComponent {
   variant?: string;
   warnings: string[];
 }
-
-const norm = (s: string) => splitPath(s).join(' / ');
 
 /**
  * The refusal for a name several variant sets / components share: one entry
@@ -120,7 +119,7 @@ export function resolveComponentRef(
     for (const c of Object.values(componentsOf(f))) if (!c.deleted) all.push({ file: f, c });
   }
   const byId = all.find((x) => x.c.id === ref.component);
-  const want = norm(ref.component);
+  const want = cleanPath(ref.component);
   const tiers: Array<(x: { c: ComponentRecord }) => boolean> = [
     (x) => componentFullName(x.c) === want,
     (x) => x.c.name === want,
@@ -262,8 +261,8 @@ function layerEntries(file: ReplicaFile, libraries: Libraries, copyRootId: Uuid)
       const ref = findContentRef(libs, objects as Objects, s, true);
       const mainName = String(ref?.shape.name ?? s.name ?? '');
       const ownName = String(s.name ?? '');
-      const p = [...path, norm(mainName)];
-      const o = [...own, norm(ownName)];
+      const p = [...path, cleanPath(mainName)];
+      const o = [...own, cleanPath(ownName)];
       const e: LayerEntry = {
         id: c,
         depth,
@@ -321,9 +320,9 @@ function matchLayer(entries: LayerEntry[], rootName: string, raw: string): Layer
     ];
     return firstTier(entries, tiers);
   }
-  const n = norm(raw);
+  const n = cleanPath(raw);
   if (splitPath(raw).length > 1) {
-    const root = norm(rootName);
+    const root = cleanPath(rootName);
     const lit = raw.trim();
     const tiers = [
       (e: LayerEntry) =>

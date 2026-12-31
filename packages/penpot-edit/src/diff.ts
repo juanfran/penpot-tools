@@ -1,7 +1,7 @@
 /** Human-sized summary of what a list of shape changes does (`WritePlan.diff`). */
 import { samePathContent, type PathContentInput } from '@penpot-tools/penpot-geom';
 import type { Change } from '@penpot-tools/penpot-model';
-import { getParentIds, opAttrs, ROOT_ID, type Objects } from './apply/util.ts';
+import { closeValue, getParentIds, opAttrs, ROOT_ID, type Objects } from './apply/util.ts';
 import { displayNamespace } from './plugin-data.ts';
 import type { DiffEntry, DiffNote, ReplicaFile, Uuid } from './types.ts';
 
@@ -244,23 +244,7 @@ function sameAttr(attr: string, a: Record<string, unknown>, b: Record<string, un
     (typeof b[attr] === 'string' || Array.isArray(b[attr]))
   )
     return samePathContent(a[attr] as PathContentInput, b[attr] as PathContentInput);
-  return sameFinal(a[attr], b[attr]);
-}
-
-/** Same final value (numbers within 1e-6). */
-function sameFinal(a: unknown, b: unknown): boolean {
-  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
-  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-6;
-  if (Array.isArray(a) && Array.isArray(b))
-    return a.length === b.length && a.every((x, i) => sameFinal(x, b[i]));
-  if (a && b && typeof a === 'object' && typeof b === 'object') {
-    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-    for (const k of keys)
-      if (!sameFinal((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
-        return false;
-    return true;
-  }
-  return a === b;
+  return closeValue(a[attr], b[attr], 1e-6);
 }
 
 /** One entry per layer and kind: merges attrs (plan, sync and layout entries of the same layer). */

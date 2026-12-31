@@ -23,6 +23,7 @@ import type { Change } from '@penpot-tools/penpot-model';
 import { cssFillShares, FILL_SHARES_NOTE } from '@penpot-tools/penpot-geom';
 import type { EditorRenderer } from '../client/editor-renderer.ts';
 import type { ShapeRecord } from '../apply/util.ts';
+import { flexOrder, MIN_SIZE } from '../layout/flex.ts';
 import { containerProps, itemProps, layoutKind } from '../layout/props.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 
@@ -30,7 +31,6 @@ type Rec = Record<string, unknown>;
 type Objects = Record<string, ShapeRecord>;
 
 const TOLERANCE = 1;
-const MIN_SIZE = 0.01;
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 interface Gap {
@@ -56,7 +56,8 @@ function boardGaps(board: ShapeRecord, objects: Objects, renderer: EditorRendere
   const a = row ? 'h' : 'v';
   if (board[row ? 'layoutItemHSizing' : 'layoutItemVSizing'] === 'auto') return [];
   const order = ((board['shapes'] as Uuid[] | undefined) ?? []).filter((id) => objects[id]);
-  const flow = c.dir.endsWith('-reverse') ? order : [...order].reverse();
+  const back = c.dir.endsWith('-reverse');
+  const flow = flexOrder(order, back);
   const items = flow
     .map((id) => objects[id]!)
     .filter((s) => s['layoutItemAbsolute'] !== true && s['hidden'] !== true);
@@ -73,7 +74,6 @@ function boardGaps(board: ShapeRecord, objects: Objects, renderer: EditorRendere
   const pad = c.padding;
   const content = box(board, a).size - (row ? pad.left + pad.right : pad.top + pad.bottom);
   const gap = row ? c.columnGap : c.rowGap;
-  const back = c.dir.endsWith('-reverse');
 
   // the stored lines (Penpot's): an item that does not continue the flow starts one
   const lines: ShapeRecord[][] = [];

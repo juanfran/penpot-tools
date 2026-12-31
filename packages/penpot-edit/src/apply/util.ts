@@ -136,3 +136,21 @@ export function sameValue(a: unknown, b: unknown): boolean {
 export function clone<T>(value: T): T {
   return value === undefined ? value : structuredClone(value);
 }
+
+/** Deep equality with numbers within `tol`; null, undefined and missing are the same. */
+export function closeValue(a: unknown, b: unknown, tol: number): boolean {
+  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < tol;
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length && a.every((x, i) => closeValue(x, b[i], tol));
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const ka = Object.keys(a as Record<string, unknown>);
+    const kb = Object.keys(b as Record<string, unknown>);
+    const keys = new Set([...ka, ...kb]);
+    for (const k of keys)
+      if (!closeValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], tol))
+        return false;
+    return true;
+  }
+  return a === b;
+}

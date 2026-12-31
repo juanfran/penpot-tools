@@ -1,9 +1,9 @@
 /**
- * Fill children in a board that hugs them (design feedback: "Grabado" card
- * mirrored). A row hugging its content collapses fill children to their min
- * size (0.01); a padded card that small has a negative inner width, and its
- * own fill children used to be resized to it: a negative size is a flip
- * (`transform` a = -1), so the card's contents came out mirrored.
+ * Fill children in a board that hugs them. A row hugging its content
+ * collapses fill children to their min size (0.01); a padded card that small
+ * has a negative inner width, and its own fill children must not be resized
+ * to it: a negative size is a flip (`transform` a = -1), so the card's
+ * contents come out mirrored.
  *   - `edit set` does what the editor's `update-layout-child` does: a parent
  *     that hugs on the axis a child now fills becomes fixed at its current
  *     size (`fix-parent-sizing`), and fill children of a board that now hugs

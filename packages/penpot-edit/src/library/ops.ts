@@ -306,14 +306,7 @@ function unapply(b: PlanBuilder, pageId: Uuid, id: Uuid, attrs: readonly string[
   b.mod(pageId, id, { appliedTokens: Object.keys(next).length ? next : null });
 }
 
-function setTextFill(
-  b: PlanBuilder,
-  pageId: Uuid,
-  id: Uuid,
-  index: number,
-  fill: Rec,
-  ignoreTouched: boolean,
-): void {
+function setTextFill(b: PlanBuilder, pageId: Uuid, id: Uuid, index: number, fill: Rec): void {
   const s = b.shape(pageId, id)!;
   const content = mapTextNodes(s['content'], (node) => {
     const fills = Array.isArray(node['fills']) ? [...(node['fills'] as Rec[])] : [];
@@ -330,7 +323,7 @@ function setTextFill(
       return { ...e, fills };
     });
   }
-  b.mod(pageId, id, attrs, ignoreTouched ? { ignoreTouched: true } : {});
+  b.mod(pageId, id, attrs);
 }
 
 function applyColor(b: PlanBuilder, op: Extract<LibraryOp, { op: 'apply-color' }>): void {
@@ -349,7 +342,7 @@ function applyColor(b: PlanBuilder, op: Extract<LibraryOp, { op: 'apply-color' }
       b.mod(t.pageId, t.id, { strokes });
     } else {
       if (index === 0) unapply(b, t.pageId, t.id, ['fill']);
-      if (s.type === 'text') setTextFill(b, t.pageId, t.id, index, fillOf(c, b.work.id), false);
+      if (s.type === 'text') setTextFill(b, t.pageId, t.id, index, fillOf(c, b.work.id));
       else {
         const fills = Array.isArray(s['fills']) ? [...(s['fills'] as Rec[])] : [];
         fills[Math.min(index, fills.length)] = fillOf(c, b.work.id);
@@ -374,20 +367,24 @@ function syncColor(b: PlanBuilder, c: LibraryColor): void {
   const fileId = b.work.id;
   const isRef = (id: unknown, file: unknown) =>
     id === c.id && (file === fileId || file === undefined || file === null);
+  const swap = (node: Rec) => {
+    const fl = node['fills'] as Rec[] | undefined;
+    if (!Array.isArray(fl) || !fl.some((f) => isRef(f['fillColorRefId'], f['fillColorRefFile'])))
+      return node;
+    return {
+      ...node,
+      fills: fl.map((f) =>
+        isRef(f['fillColorRefId'], f['fillColorRefFile'])
+          ? { ...stripFill(f), ...fillOf(c, fileId) }
+          : f,
+      ),
+    };
+  };
   for (const pageId of b.work.data.pages) {
     for (const [id, s] of Object.entries(b.objects(pageId))) {
       const patch: Rec = {};
-      const fills = s['fills'] as Rec[] | undefined;
-      if (
-        Array.isArray(fills) &&
-        fills.some((f) => isRef(f['fillColorRefId'], f['fillColorRefFile']))
-      ) {
-        patch['fills'] = fills.map((f) =>
-          isRef(f['fillColorRefId'], f['fillColorRefFile'])
-            ? { ...stripFill(f), ...fillOf(c, fileId) }
-            : f,
-        );
-      }
+      const own = swap(s as Rec);
+      if (own !== s) patch['fills'] = own['fills'];
       const strokes = s['strokes'] as Rec[] | undefined;
       if (
         Array.isArray(strokes) &&
@@ -417,22 +414,6 @@ function syncColor(b: PlanBuilder, c: LibraryColor): void {
         }
       }
       if (s.type === 'text' && JSON.stringify(s['content'] ?? '').includes(c.id)) {
-        const swap = (node: Rec) => {
-          const fl = node['fills'] as Rec[] | undefined;
-          if (
-            !Array.isArray(fl) ||
-            !fl.some((f) => isRef(f['fillColorRefId'], f['fillColorRefFile']))
-          )
-            return node;
-          return {
-            ...node,
-            fills: fl.map((f) =>
-              isRef(f['fillColorRefId'], f['fillColorRefFile'])
-                ? { ...stripFill(f), ...fillOf(c, fileId) }
-                : f,
-            ),
-          };
-        };
         patch['content'] = mapTextNodes(s['content'], swap);
         const pd = s['positionData'];
         if (Array.isArray(pd)) patch['positionData'] = (pd as unknown as Rec[]).map(swap);
