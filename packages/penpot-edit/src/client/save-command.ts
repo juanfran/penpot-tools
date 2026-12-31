@@ -37,18 +37,32 @@ export function commandAfter(refused: SaveCommand, e: unknown): SaveCommand | un
   return e.status === 404 && !e.code ? 'update-file' : undefined;
 }
 
+/** The parameters of `update-file-v2` around the changes (`schema:update-file-v2`). */
+const ENVELOPE = new Set([
+  'session-id',
+  'revn',
+  'vern',
+  'features',
+  'commits',
+  'commit-id',
+  'base-revn',
+  'undo-group',
+  'tags',
+]);
+
 /**
  * Penpot does not take what we send with `command`, whatever the changes: the
- * command itself, or its envelope (`update-file-v2`'s schema is closed, and
- * the changes were validated before sending).
+ * command itself, or its envelope. `update-file-v2` says what is wrong only by
+ * the last name of its path in the hint (`invalid params for update-file-v2
+ * (tags)`, none for an unknown parameter): any other name is in a change.
  */
 export function isContractRefusal(command: SaveCommand, e: unknown): boolean {
   if (commandAfter(command, e)) return true;
   if (!(e instanceof PenpotApiError) || !e.code) return false;
-  return (
-    /^update-file-.*required$/.test(e.code) ||
-    (command === 'update-file-v2' && e.code === 'params-validation')
-  );
+  if (/^update-file-.*required$/.test(e.code)) return true;
+  if (command !== 'update-file-v2' || e.code !== 'params-validation') return false;
+  const wrong = /\(([^()]+)\)$/.exec(e.hint ?? '')?.[1];
+  return !wrong || ENVELOPE.has(wrong);
 }
 
 /** The instance does not take our saves: it is newer than this penpot-tools knows. */

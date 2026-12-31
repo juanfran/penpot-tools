@@ -332,6 +332,21 @@ describe('instantiate', () => {
   });
 });
 
+it('instantiate refuses a parent inside a component copy, also by sibling', () => {
+  const k = kit();
+  const copy = planInstantiate(k.file, null, k.ids['cardComp']!, {
+    pageId: k.pageId,
+    x: 50,
+    y: 650,
+  });
+  const file = apply(k.file, copy);
+  const nested = (objectsOf(file, k.pageId)[copy.copyId]!['shapes'] as Uuid[])[1]!;
+  for (const place of [{ parentId: copy.copyId }, { parentId: nested }, { above: nested }])
+    expect(() =>
+      planInstantiate(file, null, k.ids['otherComp']!, { pageId: k.pageId, x: 0, y: 0, ...place }),
+    ).toThrow(/inside a component copy: its structure cannot change/);
+});
+
 describe('overrides, reset, detach', () => {
   function withCopy() {
     const k = kit();

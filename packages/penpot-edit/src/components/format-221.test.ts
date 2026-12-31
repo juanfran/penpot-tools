@@ -107,6 +107,8 @@ const kids = (k: Kit, f: ReplicaFile, id: Uuid): Rec[] =>
   (all(k, f)[id]!['shapes'] as Uuid[]).map((c) => all(k, f)[c]!);
 /** The only nested copy under `id`. */
 const nested = (k: Kit, f: ReplicaFile, id: Uuid): Rec => kids(k, f, id)[0]!;
+const setAll = (k: Kit, f: ReplicaFile, id: Uuid, props: Rec): WritePlan =>
+  planEdit(f, { pageId: k.pageId, ops: [{ op: 'set', ids: id, props }] }) as WritePlan;
 const set = (k: Kit, f: ReplicaFile, id: Uuid, attr: string, val: unknown): WritePlan => {
   const p = planEdit(f, {
     pageId: k.pageId,
@@ -139,6 +141,31 @@ describe('2.21 format: swaps', () => {
     expect(again['touched']).toBeUndefined();
     expect(again['shapeRef']).toBe(k.mainBtn);
     expect(nested(k, back, again['id'])['shapeRef']).toBe(nested(k, back, k.mainBtn)['id']);
+  });
+
+  it('takes the constraints of its position, in the swap and in each sync', () => {
+    const k = kit();
+    const own = nested(k, k.file, k.cardCopy)['id'];
+    const constraints = (f: ReplicaFile) => {
+      const s = all(k, f)[own]!;
+      return [s['constraintsH'], s['constraintsV'], !!s['fixedScroll']];
+    };
+    const pin = { constraintsH: 'right', constraintsV: 'bottom', fixedScroll: true };
+    let f = step(k.file, setAll(k, k.file, k.mainBtn, pin));
+    f = step(f, planSwap(f, [], own, k.comp['Icon']!));
+    expect(constraints(f)).toEqual(['right', 'bottom', true]);
+    f = step(f, set(k, f, k.mainBtn, 'constraintsH', 'center'));
+    expect(constraints(f)).toEqual(['center', 'bottom', true]);
+    // the sync from its own component leaves them
+    f = step(f, set(k, f, k.main['Icon']!, 'constraintsH', 'scale'));
+    expect(constraints(f)).toEqual(['center', 'bottom', true]);
+    // its own stay
+    f = step(f, set(k, f, own, 'constraintsH', 'left'));
+    f = step(f, set(k, f, k.mainBtn, 'constraintsV', 'top'));
+    expect(constraints(f)).toEqual(['left', 'bottom', true]);
+    f = step(f, planSwap(f, [], own, k.comp['Star']!));
+    expect(constraints(f)).toEqual(['left', 'bottom', true]);
+    expect(all(k, f)[own]!['touched']).toContain('constraints-group');
   });
 
   it('in a main: a plain copy; plain copies follow, swapped ones stay', () => {

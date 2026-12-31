@@ -18,6 +18,8 @@ import {
 const sameComponent = (a: ShapeRecord | undefined, b: ShapeRecord | undefined) =>
   a?.componentId === b?.componentId && a?.componentFile === b?.componentFile;
 
+export const CONSTRAINT_ATTRS: readonly string[] = ['constraintsH', 'constraintsV', 'fixedScroll'];
+
 /** Points `id` at `ref`, as a swapped copy or as a plain copy of it. */
 export function setSwapRef(
   b: PlanBuilder,
@@ -71,4 +73,20 @@ export function takePosition(
     const to = under.get(s.shapeRef);
     if (to) setSwapRef(b, pageId, id, to.id as Uuid, hasSwapGroup(s) && !sameComponent(s, to));
   }
+}
+
+/**
+ * The constraints of a nested copy are the ones of its position: its own
+ * component's main says nothing about where it sits (Penpot 2.21
+ * `generate-sync-swap-constraints`, `generate-take-placement`).
+ */
+export function takeConstraints(
+  b: PlanBuilder,
+  pageId: Uuid,
+  id: Uuid,
+  position: ShapeRecord,
+): void {
+  if (touchedOf(b.shape(pageId, id)).includes('constraints-group')) return;
+  const attrs = CONSTRAINT_ATTRS.map((k) => [k, position[k]]);
+  b.setAttrs(pageId, id, Object.fromEntries(attrs), { ignoreTouched: true });
 }

@@ -497,7 +497,7 @@ export class GeometryEdit {
     return out;
   }
 
-  /** Penpot `check-delta`: same position (±1px), size and orientation relative to the copy root. */
+  /** Penpot `check-delta` (2.19 to 2.21): same position (±1px), size and orientation in the copy. */
   private keepsPlaceInCopy(id: Uuid): boolean {
     const ctx = this.ctx;
     const rootId = [id, ...ctx.ancestors(id)].find((a) => {
@@ -505,33 +505,16 @@ export class GeometryEdit {
       return !!s && s.componentRoot === true;
     });
     if (!rootId) return false;
-    const b = ctx.need(id);
-    const a = this.current(id);
-    const rb = ctx.need(rootId);
-    const ra = this.current(rootId);
-    if (ctx.v221) return samePlace221(b, a, rb, ra);
-    const sel = (s: ShapeRecord) =>
-      s.selrect as unknown as { x: number; y: number; width: number; height: number };
-    const dx = sel(a).x - sel(ra).x - (sel(b).x - sel(rb).x);
-    const dy = sel(a).y - sel(ra).y - (sel(b).y - sel(rb).y);
-    const rot = (s: ShapeRecord) => Number(s.rotation ?? 0);
-    return (
-      Math.abs(dx) < 1 &&
-      Math.abs(dy) < 1 &&
-      Math.abs(sel(a).width - sel(b).width) < 1e-6 &&
-      Math.abs(sel(a).height - sel(b).height) < 1e-6 &&
-      Math.abs(rot(a) - rot(ra) - (rot(b) - rot(rb))) < 1e-6
-    );
+    return samePlace(ctx.need(id), this.current(id), ctx.need(rootId), this.current(rootId));
   }
 }
 
 /**
- * `keepsPlaceInCopy` in 2.21: position and orientation are read on the copy
- * root's own axes, so a copy turned or flipped whole leaves its layers alone;
- * the turn or flip of the root itself is an override (Penpot 2.21
- * `check-delta`, logic/placement.cljc).
+ * Position and orientation are read on the copy root's own axes: a copy turned
+ * or flipped whole leaves its layers alone, and the turn or flip of a layer,
+ * the root too, is an override.
  */
-function samePlace221(
+function samePlace(
   before: ShapeRecord,
   after: ShapeRecord,
   rootBefore: ShapeRecord,

@@ -319,6 +319,34 @@ describe('an instance that changes version while in use', () => {
   });
 });
 
+it.each([
+  ['commits', true],
+  ['tags', true],
+  ['base-revn', true],
+  [undefined, true],
+  ['fill-color', false],
+  ['frame-id', false],
+  ['changes', false],
+])('params-validation on %s: too new is %s', async (name, tooNew) => {
+  const { c, server } = v221();
+  const hint = `invalid params for update-file-v2${name ? ` (${name})` : ''}`;
+  server.handle = (method) =>
+    new Response(
+      JSON.stringify({
+        type: 'validation',
+        ...(method === 'update-file'
+          ? { code: 'update-file-v2-required' }
+          : { code: 'params-validation', hint }),
+      }),
+      { status: 400, headers: { 'content-type': 'application/json' } },
+    );
+  const err = (await c
+    .updateFile({ ...args, changes: [rename('A')] })
+    .catch((e: unknown) => e)) as Error;
+  expect(err instanceof PenpotTooNewError).toBe(tooNew);
+  expect(err.message).toContain(hint);
+});
+
 it('rawSave (live checks without the client) saves on 2.21, and throws a rejection', async () => {
   const save = (server: FakeSaveV2) =>
     rawSave(

@@ -76,7 +76,7 @@ import {
   type Rec,
   type ShapeRecord,
 } from './model.ts';
-import { takePosition } from './swap-position.ts';
+import { CONSTRAINT_ATTRS, takeConstraints, takePosition } from './swap-position.ts';
 import { tokenAttrsOf, updatableAttrs } from './sync.ts';
 import { copyAttrsKeys, copyTextKeys, equalAttrs, firstParagraphAttrs } from './text.ts';
 
@@ -146,6 +146,9 @@ export function swapInto(
   const index = childIds(parent).indexOf(shape.id as Uuid);
   const keepProps: Rec = {};
   for (const k of SWAP_KEEP_ATTRS) if (shape[k] !== undefined) keepProps[k] = shape[k];
+  // 2.21 `get-kept-values`; with `keepTouched` they go with the other overrides
+  if (b.v221 && !opts.keepTouched && touchedOf(shape).includes('constraints-group'))
+    for (const k of CONSTRAINT_ATTRS) keepProps[k] = shape[k] ?? null;
   const insideComp = inAnyComponent(pre, parent);
   const cellBefore = gridCellOf(parent, shape.id as Uuid);
   const slot = insideComp && !b.v221 ? findSwapSlot(libs, pre, shape) : undefined;
@@ -226,6 +229,8 @@ export function swapInto(
       where,
       recolored: opts.recolored === true,
     });
+  // after the overrides it carries: constraints of its own stay
+  if (position) takeConstraints(b, pageId, rootId, position.shape);
   // Penpot names the new copy after its main (the layer name is not a swap
   // keep-attr): say so, selectors by the old name stop matching.
   const newName = String(b.shape(pageId, rootId)?.name ?? '');
@@ -1563,6 +1568,7 @@ function keepSwappedItem(
   if (b.v221 && related.shapeRef) {
     const at = findRefShape(libs, b.objects(pageId), related);
     takePosition(b, libs, pageId, s.id as Uuid, related.shapeRef as Uuid, at);
+    if (at) takeConstraints(b, pageId, s.id as Uuid, at.shape);
   } else if (getSwapSlot(s) === origRefId && related.shapeRef) {
     const t = touchedOf(now).filter((x) => !x.startsWith(SWAP_SLOT_PREFIX));
     t.push(`${SWAP_SLOT_PREFIX}${String(related.shapeRef)}`);
