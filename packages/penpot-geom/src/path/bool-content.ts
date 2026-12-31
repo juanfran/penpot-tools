@@ -15,7 +15,8 @@
  * Clojure's, so near-duplicates are found or missed as there.
  */
 import type { BoolType } from '../bool.ts';
-import type { Point } from '../types.ts';
+import { makeSelrect } from '../rect.ts';
+import type { Point, Rect } from '../types.ts';
 import type { PathSegment } from './types.ts';
 
 type BoolKind = BoolType;
@@ -43,13 +44,6 @@ type Line = [Point, Point];
 /** `[start end h1 h2]`, Penpot's bezier order. */
 type Bezier = [Point, Point, Point, Point];
 
-interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 // ---------------------------------------------------------------------------
 // math / geom helpers (common/math.cljc, geom/point.cljc, geom/rect.cljc)
 // ---------------------------------------------------------------------------
@@ -69,11 +63,6 @@ const precision = (v: number, n: number) => {
 };
 const cubicroot = (v: number) => (v > 0 ? v ** (1 / 3) : -((-v) ** (1 / 3)));
 
-/** `grc/make-rect` (sizes clamped to 0.01). */
-function makeRect(x: number, y: number, w: number, h: number): Rect {
-  return { x, y, width: Math.max(w, 0.01), height: Math.max(h, 0.01) };
-}
-
 function pointsToRect(points: readonly Point[]): Rect | null {
   if (points.length === 0) return null;
   let minx = Infinity;
@@ -87,7 +76,7 @@ function pointsToRect(points: readonly Point[]): Rect | null {
     maxy = Math.max(maxy, p.y);
   }
   if (![minx, miny, maxx, maxy].every(Number.isFinite)) return null;
-  return makeRect(minx, miny, maxx - minx, maxy - miny);
+  return makeSelrect(minx, miny, maxx - minx, maxy - miny);
 }
 
 function overlapsRects(a: Rect, b: Rect): boolean {
@@ -870,12 +859,8 @@ function removeDuplicatedSegments(content: readonly Seg[]): Seg[] {
   return out;
 }
 
-function closeContent(content: readonly Seg[]): Seg[] {
-  return getSubpaths(closeSubpaths(content)).flatMap((sp) => sp.data);
-}
-
 function geomData(content: readonly Seg[]): GeomData[] {
-  return closeContent(content)
+  return closeSubpaths(content)
     .filter((seg) => seg.command === 'line-to' || seg.command === 'curve-to')
     .map((seg) => ({
       command: seg.command as 'line-to' | 'curve-to',
@@ -912,7 +897,7 @@ function contentSelrect(content: readonly Seg[]): Rect {
     }
   }
   if (pts.length === 0) for (const sg of content) if (segPoint(sg)) pts.push(segPoint(sg)!);
-  return pointsToRect(pts) ?? makeRect(0, 0, 0.01, 0.01);
+  return pointsToRect(pts) ?? makeSelrect(0, 0, 0.01, 0.01);
 }
 
 function createUnion(a: Seg[], aSplit: Seg[], b: Seg[], bSplit: Seg[], srA: Rect, srB: Rect) {

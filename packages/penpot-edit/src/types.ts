@@ -211,8 +211,8 @@ export interface WritePlan {
   /**
    * Set when the engine re-laid out flex / grid boards after the plan (what
    * the editor does after an edit): how many boards and layers it moved.
+   * `renderer`: set when the layout followed the editor's CLJS (SVG renderer) layout.
    */
-  /** `renderer`: set when the layout followed the editor's CLJS (SVG renderer) layout. */
   layout?: { boards: number; layers: number; renderer?: 'svg' };
   /** Data removals the plan intends (see {@link PlanIntent}); honoured by the hazard check. */
   intents?: PlanIntent[];

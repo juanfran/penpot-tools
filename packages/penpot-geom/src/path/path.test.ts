@@ -4,7 +4,7 @@ import { rotate, translate } from '../matrix.ts';
 import { pathExtremities, pathSelrect } from './bounds.ts';
 import { arcToCurves, parsePathContent, parsePathData } from './parse.ts';
 import { serializePathData } from './serialize.ts';
-import { toFloat32Content, transformPathContent, translatePathContent } from './transform.ts';
+import { toFloat32Content, transformPathContent } from './transform.ts';
 import type { PathSegment } from './types.ts';
 
 const M = (x: number, y: number): PathSegment => ({ command: 'move-to', params: { x, y } });
@@ -137,8 +137,8 @@ describe('serializePathData', () => {
     expect(parsePathData(serializePathData(segs))).toEqual(segs);
   });
 
-  it('optional precision and no negative zero', () => {
-    expect(serializePathData([M(1 / 3, -0)], { precision: 3 })).toBe('M0.333,0');
+  it('no negative zero', () => {
+    expect(serializePathData([M(5, -0)])).toBe('M5,0');
   });
 });
 
@@ -150,7 +150,6 @@ describe('transform', () => {
       command: 'curve-to',
       params: { c1x: 15, c1y: 1, c2x: 15, c2y: 11, x: 5, y: 11 },
     });
-    expect(translatePathContent(segs, 5, 1)).toEqual(r);
     const back = transformPathContent(transformPathContent(segs, rotate(33)), rotate(-33));
     expect(maxDiff(back, segs)).toBeLessThan(1e-12);
   });
@@ -174,9 +173,10 @@ describe('bounds', () => {
     });
   });
 
-  it('ignores a trailing move-to and counts close-path', () => {
+  it('ignores a trailing move-to', () => {
     const pts = pathExtremities([M(0, 0), L(10, 0), Z, M(500, 500)]);
     expect(pts.some((p) => p.x === 500)).toBe(false);
+    expect(Math.max(...pts.map((p) => p.x))).toBe(10);
   });
 
   it('exact mode includes extrema next to the endpoints', () => {

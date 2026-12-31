@@ -12,6 +12,7 @@ import {
   resolveFont,
   type FontCatalog,
   type FontStyle,
+  type ResolvedFont,
 } from '@penpot-tools/penpot-text';
 import { deepEqual } from '../apply/util.ts';
 
@@ -105,14 +106,6 @@ export function writeTextFill(content: unknown, fill: Rec): TextWriteResult {
   return { content: next, layoutChanged: false, changed };
 }
 
-export interface FontPick {
-  fontId: string;
-  fontFamily: string;
-  fontVariantId: string;
-  fontWeight: string;
-  fontStyle: string;
-}
-
 /**
  * The font a font-family token puts on `node`: the first family of the list
  * the catalog knows, with the variant closest to the node's weight / style.
@@ -123,7 +116,10 @@ export function pickFamily(
   node: Rec,
   catalog: FontCatalog = penpotFontCatalog(),
   warn: (m: string) => void = () => {},
-): FontPick | null {
+): Pick<
+  ResolvedFont,
+  'fontId' | 'fontFamily' | 'fontVariantId' | 'fontWeight' | 'fontStyle'
+> | null {
   const r = resolveFont(
     {
       family: families.map((f) => (/[,'"]/.test(f) ? f : `"${f}"`)).join(', '),

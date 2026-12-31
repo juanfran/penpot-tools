@@ -280,6 +280,7 @@ describe('svg gradients → Penpot gradient fills', () => {
         <g fill="url(#g)"><rect width="10" height="10"/><rect x="10" width="10" height="10"/></g></svg>`;
     const { specs } = svgToShapeSpecs(svg, { x: 0, y: 0, width: 20, height: 10 });
     const rects = specs.flatMap(flat).filter((s) => s.kind === 'rect');
+    expect(rects).toHaveLength(2);
     for (const r of rects)
       expect(gradientOf(r.fills[0])).toMatchObject({ startX: 0, endX: 1, startY: 0, endY: 0 });
   });

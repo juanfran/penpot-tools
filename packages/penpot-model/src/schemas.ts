@@ -780,18 +780,11 @@ export const anyShapeSchema = wire(z.looseObject({ type: oneOf(SHAPE_TYPES) }), 
   kind: 'shape',
 });
 
-/** Every attribute any shape type declares, with its schema (for `mod-obj`). */
-const contentByType: Partial<Record<ShapeType, z.ZodType>> = {
-  text: textContentSchema.nullable(),
-  path: pathContentSchema,
-  bool: pathContentSchema,
-  'svg-raw': svgRawContent,
-};
-
 function unwrapOptional(s: z.ZodType): z.ZodType {
   return s instanceof z.ZodOptional ? (s.unwrap() as z.ZodType) : s;
 }
 
+/** Every attribute any shape type declares, with its schema (for `mod-obj`). */
 export const shapeAttrSchemas: Record<string, z.ZodType> = (() => {
   const out: Record<string, z.ZodType> = {};
   for (const type of SHAPE_TYPES) {
@@ -805,10 +798,11 @@ export const shapeAttrSchemas: Record<string, z.ZodType> = (() => {
 })();
 
 export function attrSchemaFor(attr: string, type: ShapeType | undefined): z.ZodType | undefined {
-  if (attr === 'content' && type) return contentByType[type] ?? z.undefined();
   if (type && attr in shapeSchemas[type].shape) {
     return unwrapOptional(shapeSchemas[type].shape[attr] as z.ZodType);
   }
+  // the types without content take none
+  if (attr === 'content' && type) return z.undefined();
   return shapeAttrSchemas[attr];
 }
 

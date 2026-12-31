@@ -26,14 +26,6 @@ export function transformPathContent(segments: readonly PathSegment[], m: Matrix
   });
 }
 
-export function translatePathContent(
-  segments: readonly PathSegment[],
-  dx: number,
-  dy: number,
-): PathSegment[] {
-  return transformPathContent(segments, { a: 1, b: 0, c: 0, d: 1, e: dx, f: dy });
-}
-
 /**
  * Round every coordinate to float32. Penpot stores path content as 32-bit
  * floats (`fdata/path-data`, 28-byte segments in `types/path/impl.cljc`), so

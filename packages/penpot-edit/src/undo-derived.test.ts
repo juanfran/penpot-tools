@@ -78,31 +78,36 @@ function env(f: ReplicaFile & { pageId: Uuid }) {
   return { client, common, objects };
 }
 
+/** A row holding A (x 10) and B (x 60), both 40×40. */
+function twoInRow() {
+  const f = makeFile();
+  const p = f.pageId;
+  const board = row();
+  const a = rect({
+    name: 'A',
+    x: 10,
+    y: 10,
+    width: 40,
+    height: 40,
+    parentId: board.id,
+    frameId: board.id,
+  });
+  const b = rect({
+    name: 'B',
+    x: 60,
+    y: 10,
+    width: 40,
+    height: 40,
+    parentId: board.id,
+    frameId: board.id,
+  });
+  seed(f, p, [board, b, a]);
+  return { p, board, a, b, ...env(f) };
+}
+
 describe('undo with derived changes since the write', () => {
   it('fix → fill, then the row grows: undo restores the fixed width', async () => {
-    const f = makeFile();
-    const p = f.pageId;
-    const board = row();
-    const a = rect({
-      name: 'A',
-      x: 10,
-      y: 10,
-      width: 40,
-      height: 40,
-      parentId: board.id,
-      frameId: board.id,
-    });
-    const b = rect({
-      name: 'B',
-      x: 60,
-      y: 10,
-      width: 40,
-      height: 40,
-      parentId: board.id,
-      frameId: board.id,
-    });
-    seed(f, p, [board, b, a]);
-    const { common, objects } = env(f);
+    const { p, board, a, b, common, objects } = twoInRow();
     const w1 = await executeWrite({
       ...common,
       plan: plan([mod(p, a.id, { layoutItemHSizing: 'fill' })]),
@@ -162,29 +167,7 @@ describe('undo with derived changes since the write', () => {
   });
 
   it('fix → hug, then a child grows: undo restores the board size', async () => {
-    const f = makeFile();
-    const p = f.pageId;
-    const board = row();
-    const a = rect({
-      name: 'A',
-      x: 10,
-      y: 10,
-      width: 40,
-      height: 40,
-      parentId: board.id,
-      frameId: board.id,
-    });
-    const b = rect({
-      name: 'B',
-      x: 60,
-      y: 10,
-      width: 40,
-      height: 40,
-      parentId: board.id,
-      frameId: board.id,
-    });
-    seed(f, p, [board, b, a]);
-    const { common, objects } = env(f);
+    const { p, board, a, b, common, objects } = twoInRow();
     const w1 = await executeWrite({
       ...common,
       plan: plan([mod(p, board.id, { layoutItemHSizing: 'auto' })]),
@@ -238,29 +221,7 @@ describe('undo with derived changes since the write', () => {
   });
 
   it('a value still derived after the undo keeps the layout one', async () => {
-    const f = makeFile();
-    const p = f.pageId;
-    const board = row();
-    const a = rect({
-      name: 'A',
-      x: 10,
-      y: 10,
-      width: 40,
-      height: 40,
-      parentId: board.id,
-      frameId: board.id,
-    });
-    const b = rect({
-      name: 'B',
-      x: 60,
-      y: 10,
-      width: 40,
-      height: 40,
-      parentId: board.id,
-      frameId: board.id,
-    });
-    seed(f, p, [board, b, a]);
-    const { common, objects } = env(f);
+    const { p, board, a, b, common, objects } = twoInRow();
     // W1 fills B; W2 grows A, which narrows B and moves it; undo W1
     const w1 = await executeWrite({
       ...common,

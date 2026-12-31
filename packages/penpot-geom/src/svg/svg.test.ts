@@ -31,8 +31,11 @@ describe('parseXml', () => {
   it('repairs unclosed and stray tags with warnings', () => {
     const w: string[] = [];
     const doc = parseXml('<svg><g><path d="M0 0"></svg></g>', w);
-    expect(doc.children[0]).toMatchObject({ name: 'svg' });
-    expect(w.length).toBeGreaterThan(0);
+    expect(doc.children[0]).toMatchObject({
+      name: 'svg',
+      children: [{ name: 'g', children: [{ name: 'path' }] }],
+    });
+    expect(w).toEqual(['xml: unclosed <path> closed by </svg>', 'xml: stray </g> ignored']);
   });
 });
 
@@ -128,16 +131,10 @@ describe('svgToShapeSpecs', () => {
     });
   });
 
-  it('honours preserveAspectRatio (meet centres, none stretches)', () => {
+  it('honours preserveAspectRatio (meet centres, slice overflows)', () => {
     const svg = '<svg viewBox="0 0 10 20"><rect width="10" height="20"/></svg>';
     const meet = svgToShapeSpecs(svg, { x: 0, y: 0, width: 100, height: 100 });
     expect(meet.specs[0]!.geometry.selrect).toMatchObject({ x: 25, y: 0, width: 50, height: 100 });
-    const none = svgToShapeSpecs(
-      svg,
-      { x: 0, y: 0, width: 100, height: 100 },
-      { preserveAspectRatio: 'none' },
-    );
-    expect(none.specs[0]!.geometry.selrect).toMatchObject({ x: 0, y: 0, width: 100, height: 100 });
     const minSlice = svgToShapeSpecs(
       svg.replace('<svg', '<svg preserveAspectRatio="xMinYMin slice"'),
       { x: 0, y: 0, width: 100, height: 100 },

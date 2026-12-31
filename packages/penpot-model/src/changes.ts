@@ -15,6 +15,7 @@ import type {
   Typography,
   Uuid,
 } from '@penpot-tools/converter/types';
+import type { TOKEN_TYPES } from './schemas.ts';
 
 // ---------------------------------------------------------------------------
 // mod-obj operations
@@ -251,27 +252,7 @@ export interface RestoreComponentChange {
  * `common/src/app/common/types/token.cljc`). `line-height` is NOT one of
  * them: it only exists inside a composite typography value.
  */
-export type TokenType =
-  | 'boolean'
-  | 'border-radius'
-  | 'color'
-  | 'dimensions'
-  | 'font-family'
-  | 'font-size'
-  | 'font-weight'
-  | 'letter-spacing'
-  | 'number'
-  | 'opacity'
-  | 'other'
-  | 'rotation'
-  | 'shadow'
-  | 'sizing'
-  | 'spacing'
-  | 'string'
-  | 'stroke-width'
-  | 'text-case'
-  | 'text-decoration'
-  | 'typography';
+export type TokenType = (typeof TOKEN_TYPES)[number];
 
 export interface TokenAttrs {
   id: Uuid;

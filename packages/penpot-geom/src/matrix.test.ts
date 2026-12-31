@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyToPoint,
-  around,
   cleanMatrix,
   determinant,
   identity,
@@ -41,11 +40,6 @@ describe('matrix', () => {
     const m = multiply(translate(3, -7), rotate(33), scale(2, 0.5), skew(10, 0));
     expect(matrixEquals(multiply(m, invert(m)!), identity(), 1e-12)).toBe(true);
     expect(invert(scale(0, 1))).toBeNull();
-  });
-
-  it('around = T(c)·m·T(-c)', () => {
-    const c = { x: 3, y: 4 };
-    expect(matrixEquals(around(rotate(30), c), rotate(30, c), 1e-12)).toBe(true);
   });
 
   it('determinant sign reveals a mirror', () => {

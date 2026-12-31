@@ -47,18 +47,18 @@ shapeRenderMatrix(shape) / localToPage(shape, p)
 parsePathData(d, warnings?): PathSegment[]          // any SVG d → move-to/line-to/curve-to/close-path
 parsePathContent(content: string | PathSegment[] | null, warnings?): PathSegment[]
 arcToCurves(x1, y1, rx, ry, phiDeg, largeArc, sweep, x2, y2): CurveTo[]
-serializePathData(segments, { precision? }): string // "M x,y L x,y C … Z", Penpot's form
-transformPathContent(segments, m) / translatePathContent(segments, dx, dy) / toFloat32Content(segments)
+serializePathData(segments): string // "M x,y L x,y C … Z", Penpot's form
+transformPathContent(segments, m) / toFloat32Content(segments)
 pathSelrect(segments, { exact? }): Selrect / pathExtremities(segments, { exact? }): Point[]
 
 // svg/
-svgToShapeSpecs(svg: string, target: { x, y, width?, height? }, { currentColor?, name?, preserveAspectRatio?, resolveVar?, clips? })
+svgToShapeSpecs(svg: string, target: { x, y, width?, height? }, { currentColor?, name?, resolveVar?, clips? })
   // → { root: GroupSpec, specs: ShapeSpec[], viewport, matrix, warnings: string[], viewBox, fit? }
   // resolveVar(name) → value of `--name`: var() in paints resolves through it (else its
   // fallback, warned); a solid fill/stroke painted by one lists it in spec.tokens,
   // unless fill-/stroke-opacity makes its alpha differ from the token's (a colour
   // token sets the paint's opacity: not listed, warned `translucent, not linked`)
-parseXml / parseCssColor / parsePaint / parseTransformAttr
+parseCssColor
 
 // gradient.ts — Penpot gradient ⇄ page space (see Gradients)
 gradientToPage(g, frame: { selrect, transform? }): PageGradient   // { type, matrix, stops }
