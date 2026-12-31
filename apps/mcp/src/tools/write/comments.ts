@@ -82,7 +82,7 @@ export function registerCommentsTool(server: McpServer): void {
     {
       title: 'Comment threads',
       description:
-        "Comment threads people read (posted as the token's profile): create (pinned on a layer by shapeId/selector, or at x,y), reply, resolve, reopen, edit/delete own. Refs as get_comments prints them. undo({writeId}) reverts. Fields: penpot://ops/comments.",
+        "Comment threads people read (posted as the token's profile): create (pinned on a layer by shapeId/selector, or at x,y), reply, resolve, reopen, edit/delete own. Fields: penpot://ops/comments.",
       inputSchema: {
         ops: z.array(opSchema(COMMENT_OPS)).min(1).max(50),
         fileId: writeCommon.fileId,

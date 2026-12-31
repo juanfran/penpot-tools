@@ -42,8 +42,12 @@ export function expectError(
   index: number,
   op: GuardOp,
   targets: readonly string[],
+  /** A replace: the copy layers that only follow their main. */
+  followed?: number,
 ): string | undefined {
   if (op.expect === undefined || targets.length === op.expect) return undefined;
+  if (followed !== undefined)
+    return `op #${index} ${op.op}: expect ${String(op.expect)} layer(s), but it changes ${targets.length}${targets.length ? ` (${firstOfElided(targets, 5)})` : ''}${followed ? `, and ${followed} more in component copies follow their mains (not counted)` : ''}: fix expect or where it looks`;
   const by = op.selector !== undefined ? 'its selector matched' : 'it reached';
   return `op #${index} ${op.op}: expect ${String(op.expect)} layer(s), but ${by} ${targets.length}${targets.length ? ` (${firstOfElided(targets, 5)})` : ''}: narrow the ${op.selector !== undefined ? 'selector' : 'ids'} (find lists the matches) or fix expect`;
 }

@@ -4,18 +4,21 @@
  * first, parents before children).
  */
 import { editDistance } from '@penpot-tools/penpot-model';
+import { PENPOT_TEXT_DEFAULTS, penpotFontCatalog } from '@penpot-tools/penpot-text';
 import { inComponentCopy, ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
 import { mergePathItem } from '../components/model.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import {
   checkSelector,
   colorMatcher,
+  compileFontPattern,
   compileNamePattern,
   compilePathPattern,
   compilePattern,
   compileTextPattern,
   normalizeKind,
   SEG_SEP,
+  sizeMatcher,
   type Selector,
 } from './selector.ts';
 
@@ -366,6 +369,11 @@ export class PageQuery {
       const p = compileTextPattern(sel.text);
       tests.push((id, s) => s.type === 'text' && p(this.text(id)));
     }
+    if (sel.font !== undefined || sel.fontSize !== undefined) {
+      const font = sel.font !== undefined ? compileFontPattern(sel.font) : () => true;
+      const size = (sel.fontSize !== undefined && sizeMatcher(sel.fontSize)) || (() => true);
+      tests.push((_, s) => runFonts(s).some((r) => size(r.size) && font(r.names)));
+    }
     if (sel.token !== undefined || sel.tokenAttr !== undefined) {
       const p = sel.token !== undefined ? compilePattern(sel.token) : () => true;
       const attr = sel.tokenAttr;
@@ -483,6 +491,25 @@ export function shapeText(s: ShapeRecord | undefined): string {
     }
   }
   return paras.join('\n');
+}
+
+/** The font (every name it goes by) and size of each run of a text; an empty run only when all are. */
+function runFonts(s: ShapeRecord): Array<{ names: string[]; size: number }> {
+  if (s.type !== 'text') return [];
+  const root = s['content'] as AnyNode | null | undefined;
+  const runs = (root?.children ?? [])
+    .flatMap((set) => set.children ?? [])
+    .flatMap((p) => (p.children ?? []).map((l) => ({ p, l })));
+  const written = runs.filter(({ l }) => l['text']);
+  return (written.length ? written : runs).map(({ p, l }) => {
+    const get = (k: 'fontFamily' | 'fontId' | 'fontSize') =>
+      String(l[k] ?? p[k] ?? PENPOT_TEXT_DEFAULTS[k]);
+    const name = penpotFontCatalog().byId.get(get('fontId'))?.name;
+    return {
+      names: [get('fontFamily'), get('fontId'), ...(name ? [name] : [])],
+      size: Number(get('fontSize')),
+    };
+  });
 }
 
 function colorsOf(list: unknown, key: 'fillColor' | 'strokeColor'): string[] {

@@ -442,3 +442,51 @@ describe('findShapes', () => {
     }
   });
 });
+
+describe('font and fontSize', () => {
+  const sample = () => {
+    const f = makeFile();
+    const inter = text({ name: 'Inter 16', text: 'a' });
+    const mixed = text({ name: 'Mixed', text: 'b' });
+    const plain = text({ name: 'Default', text: 'c' });
+    const leaf = (s: unknown) =>
+      (s as { content: { children: any[] } }).content.children[0].children[0].children;
+    Object.assign(leaf(inter)[0], { fontId: 'gfont-inter', fontFamily: 'Inter', fontSize: '16' });
+    leaf(mixed).push({ ...leaf(mixed)[0], text: 'B', fontId: 'gfont-inter', fontFamily: 'Inter' });
+    Object.assign(leaf(mixed)[0], { fontSize: '24' });
+    // no font of its own: Penpot's default
+    const bare = leaf(plain)[0];
+    for (const k of ['fontId', 'fontFamily', 'fontSize']) delete bare[k];
+    const para = (plain as any).content.children[0].children[0];
+    for (const k of ['fontId', 'fontFamily', 'fontSize']) delete para[k];
+    seed(f, f.pageId, [inter, mixed, plain, rect({ name: 'Box' })]);
+    return (selector: Selector) => names(findShapes(f, { selector })).sort();
+  };
+
+  it('by family, id or display name, any case, glob or regex', () => {
+    const by = sample();
+    expect(by({ font: 'inter' })).toEqual(['Inter 16', 'Mixed']);
+    expect(by({ font: 'gfont-inter' })).toEqual(['Inter 16', 'Mixed']);
+    expect(by({ font: 'Source Sans Pro' })).toEqual(['Default', 'Mixed']);
+    expect(by({ font: 'source*' })).toEqual(['Default', 'Mixed']);
+    expect(by({ font: '/^Int/' })).toEqual(['Inter 16', 'Mixed']);
+    expect(by({ font: 'Roboto' })).toEqual([]);
+  });
+
+  it('by size, exact or a range; with a font, on the same run', () => {
+    const by = sample();
+    expect(by({ fontSize: 16 })).toEqual(['Inter 16']);
+    expect(by({ fontSize: '14px' })).toEqual(['Default', 'Mixed']);
+    expect(by({ fontSize: { min: 16 } })).toEqual(['Inter 16', 'Mixed']);
+    expect(by({ fontSize: { min: 15, max: 20 } })).toEqual(['Inter 16']);
+    expect(by({ font: 'Inter', fontSize: 24 })).toEqual([]);
+    expect(by({ font: 'Inter', fontSize: 14 })).toEqual(['Mixed']);
+  });
+
+  it('refuses what is no size or font', () => {
+    const by = sample();
+    for (const bad of ['big', {}, { min: '3' }, { from: 3 }, ''])
+      expect(() => by({ fontSize: bad as never })).toThrow(/fontSize: expected px/);
+    expect(() => by({ font: 3 as never })).toThrow(/font: expected a string/);
+  });
+});

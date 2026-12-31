@@ -6,6 +6,7 @@
 import { checkSelector, resolveSelectorRefs } from '../find/selector.ts';
 import { byLastSegment, didYouMean, PageQuery, suggestShapes } from '../find/find.ts';
 import { ROOT_ID } from '../apply/util.ts';
+import { withComponentSync } from '../components/sync.ts';
 import { ALL_NOOP, noopOpsWarning, targetsLabel, type NoopOp } from '../noop.ts';
 import type { GridCellPlace } from './tree.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
@@ -32,6 +33,7 @@ import {
   type InteractionInput,
 } from './prototype.ts';
 import { applySetProps, checkSetProps, renameShapes, setFlag } from './props.ts';
+import { replaceColor, replaceText, type ReplaceScope } from './replace.ts';
 import { resizeLayer } from './resize.ts';
 import {
   deleteShapes,
@@ -44,7 +46,16 @@ import {
   wrapInBoard,
 } from './structure.ts';
 import { cleanLoops, gridCellProblem, hasLayout, isFlex, isGrid, moveChange } from './tree.ts';
-import type { AlignOp, EditOp, OpResult, PlanEditInput, PlanEditOptions, Target } from './types.ts';
+import type {
+  AlignOp,
+  EditOp,
+  OpResult,
+  PlanEditInput,
+  PlanEditOptions,
+  ReplaceColorOp,
+  ReplaceTextOp,
+  Target,
+} from './types.ts';
 
 const OP_KINDS = new Set([
   'move-to-page',
@@ -81,6 +92,8 @@ const OP_KINDS = new Set([
   'add-export',
   'remove-export',
   'set',
+  'replace-color',
+  'replace-text',
   'remeasure',
 ]);
 
@@ -130,6 +143,10 @@ export function planEdit(
     if (!op || typeof op !== 'object' || !OP_KINDS.has(op.op)) {
       ctx.fail(`unknown op; expected one of ${[...OP_KINDS].join(', ')}`);
     }
+    if (op.op === 'replace-color' || op.op === 'replace-text') {
+      planReplace(op, i);
+      return;
+    }
     const targets = resolveTargets(ctx, op, results);
     // measured and re-laid out by `executeWrite`, after the other ops
     if (op.op === 'remeasure')
@@ -148,6 +165,32 @@ export function planEdit(
       });
     results.push({ op: op.op, targets, created, ...(page ? { page } : {}) });
     ctx.rootIds.push(...(created.length ? created : targets.filter((t) => ctx.shape(t))));
+  }
+  function planReplace(op: ReplaceColorOp | ReplaceTextOp, i: number): void {
+    // what earlier ops did to a main reaches its copies first: read before it, a copy
+    // still has the old value, and writing that would keep it from following
+    if (ctx.changes.length) ctx.emit(...withComponentSync(file, ctx.changes).added);
+    const before = ctx.changes.length;
+    const limited = op.ids !== undefined || op.selector !== undefined;
+    const scopes = replaceScopes(ctx, op, results);
+    const r =
+      op.op === 'replace-color'
+        ? replaceColor(scopes, op, limited)
+        : replaceText(scopes, op, limited);
+    if (ctx.changes.length === before)
+      noops.push({
+        index: i,
+        label: `${op.op} ${op.op === 'replace-color' ? op.from : JSON.stringify(op.find)}`,
+      });
+    results.push({
+      op: op.op,
+      targets: r.changed,
+      created: [],
+      note: r.note,
+      pages: r.pages,
+      followed: r.followed,
+    });
+    ctx.rootIds.push(...r.changed);
   }
   ctx.label = '';
   const extra = {
@@ -308,6 +351,40 @@ function resolveTargets(
     );
   }
   return ids;
+}
+
+/** The pages (and subtrees) a replace looks in. */
+function replaceScopes(
+  ctx: PlanContext,
+  op: ReplaceColorOp | ReplaceTextOp,
+  results: OpResult[],
+): ReplaceScope[] {
+  if (op.ids === undefined && op.selector === undefined)
+    return (op.allPages ? ctx.original.data.pages : [ctx.pageId]).map((p) => ({
+      ctx: ctx.forPage(p),
+    }));
+  if (!op.allPages) return [{ ctx, roots: resolveTargets(ctx, op, results) }];
+  if (op.ids !== undefined)
+    ctx.fail('give ids (layers of this page) or allPages: true, not both; a selector goes with it');
+  const errors = checkSelector(op.selector, 'selector');
+  if (errors.length) ctx.fail(errors.join('; '));
+  const selector = resolveSelectorRefs(op.selector!, (r) => resolveRef(ctx, r, results));
+  // `limit` counts over the file, as in `find`
+  let left = selector.limit ?? Infinity;
+  const scopes = ctx.original.data.pages
+    .map((p) => {
+      const roots = new PageQuery(ctx.work, p).select(selector).slice(0, left);
+      left -= roots.length;
+      return { ctx: ctx.forPage(p), roots };
+    })
+    .filter((s) => s.roots.length);
+  if (!scopes.length) {
+    const hint = didYouMean(suggestShapes(ctx.work, selector));
+    ctx.fail(
+      `selector ${JSON.stringify(op.selector)} matched no shape on any page${hint ? `; ${hint}` : ''}`,
+    );
+  }
+  return scopes;
 }
 
 function num(ctx: PlanContext, v: unknown, what: string): number | undefined {
@@ -506,6 +583,9 @@ function runOp(
       }
       return [];
     }
+    case 'replace-color':
+    case 'replace-text':
+      return ctx.fail('internal: planned by planReplace');
     case 'remeasure':
       return [];
   }

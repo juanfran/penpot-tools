@@ -376,6 +376,48 @@ export interface RemeasureOp extends Target {
   op: 'remeasure';
 }
 
+/**
+ * Where a replace looks: the page (no target), the subtrees of `ids` or of
+ * what `selector` matches, or with `allPages` every page (whole, or what the
+ * selector matches on each).
+ */
+export interface ReplaceTarget extends Target {
+  allPages?: boolean;
+}
+
+/**
+ * A colour for another wherever it paints: fills, strokes, shadows, text runs
+ * and gradient stops (Penpot's "Selected colors"). A paint keeps its opacity
+ * unless `to` has its own.
+ */
+export interface ReplaceColorOp extends ReplaceTarget {
+  op: 'replace-color';
+  /** CSS colour (its opacity is not compared). */
+  from: string;
+  to: string;
+  /** Also colours this close to `from` (RGB distance, 0–441). Default 0. */
+  tolerance?: number;
+  /**
+   * Also where a token or library colour gives it: written by value and
+   * unlinked. Default false: left, and named in a warning.
+   */
+  linked?: boolean;
+}
+
+/**
+ * A piece of text for another in every text (Penpot's "Find and replace"),
+ * the style of each run kept. Any case unless `matchCase`.
+ */
+export interface ReplaceTextOp extends ReplaceTarget {
+  op: 'replace-text';
+  /** Text, or `/regex/flags`. */
+  find: string;
+  /** `\n` starts a paragraph; with a regex, `$1` is its first group. */
+  replace: string;
+  matchCase?: boolean;
+  wholeWord?: boolean;
+}
+
 /** Where `move-to-page` / `copy-to-page` / `copy-to-file` put the layers on the target page. */
 export interface TransferFields extends Placement {
   /** A board or group of the target page, or `root` (default: the page root, on top). */
@@ -447,6 +489,8 @@ export type EditOp =
   | AddExportOp
   | RemoveExportOp
   | SetOp
+  | ReplaceColorOp
+  | ReplaceTextOp
   | RemeasureOp;
 
 export type EditOpKind = EditOp['op'];
@@ -480,6 +524,12 @@ export interface OpResult {
   op: EditOpKind;
   targets: Uuid[];
   created: Uuid[];
+  /** replace-color / replace-text: what was replaced and where. */
+  note?: string;
+  /** replace-color / replace-text: the pages with a layer changed. */
+  pages?: Uuid[];
+  /** replace-color / replace-text: copy layers left to follow their changed main. */
+  followed?: number;
   /** move-to-page / copy-to-page / copy-to-file: the page the layers landed on. */
   page?: Uuid;
 }
