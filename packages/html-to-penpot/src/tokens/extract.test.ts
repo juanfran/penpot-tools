@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tokenClaimsInInlineStyle, tokenClaimsOfCascade } from './extract';
+import { tokenClaimsOfCascade } from './extract';
 import { TokenLinker, type CatalogToken, type LinkTarget } from './link';
 
 const COLOR = ['fill', 'strokeColor'];
@@ -30,6 +30,8 @@ const frame: LinkTarget = {
   parentHasLayout: true,
   hasBorder: false,
 };
+
+const tokenClaimsInInlineStyle = (style: string) => tokenClaimsOfCascade(undefined, style);
 
 /** Box claims of `style` linked without a catalog (CSS name = token name). */
 function legacy(style: string, target: LinkTarget = frame) {
@@ -99,6 +101,15 @@ describe('tokenClaimsInInlineStyle (no catalog)', () => {
       p1: 's',
       p2: 's',
       p3: 's',
+    });
+  });
+
+  it('keeps an !important token over a later normal declaration', () => {
+    expect(legacy('padding: var(--s) !important; padding: 4px').applied).toEqual({
+      p1: 's',
+      p2: 's',
+      p3: 's',
+      p4: 's',
     });
   });
 
