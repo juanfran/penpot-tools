@@ -534,15 +534,14 @@ export function explainPenpotError(args: { method: string; status: number; body:
     return {
       reason: 'no-edit-permission',
       message:
-        `${prefix}: the file does not exist, or the token's profile cannot edit it (Viewer role ` +
-        "in its team, or not a member). Penpot doesn't say which; check the file id and the " +
-        "profile's role in the team.",
+        `${prefix}: the connected account cannot edit it: a Viewer role in its team, or it ` +
+        "belongs to another account or team (Penpot doesn't say which).",
     };
   }
   if (status === 404 && code === 'object-not-found') {
     return {
       reason: 'not-found',
-      message: `${prefix}: not found, or the token's profile has no access to it.`,
+      message: `${prefix}: the connected account cannot open it; it may belong to another account or team.`,
     };
   }
   if (status === 403) {
@@ -552,6 +551,14 @@ export function explainPenpotError(args: { method: string; status: number; body:
     };
   }
   return { reason: 'other', message: `${prefix}.` };
+}
+
+/** `"Ana" <ana@x.org> on https://penpot.example`: the account connected, for a 404 (else the instance alone). */
+export async function connectedAs(): Promise<string> {
+  const info = await getTokenInfo().catch(() => null);
+  const p = info?.profile;
+  const who = [p?.fullname && `"${p.fullname}"`, p?.email && `<${p.email}>`].filter(Boolean);
+  return `${who.length ? `${who.join(' ')} on ` : ''}${info?.baseUrl ?? getStateBaseUrl()}`;
 }
 
 /** Remember what an error answer revealed about the token, so later calls fail fast. */

@@ -21,7 +21,7 @@ import { seeLine } from '../resources.ts';
 import { shortIdsEnabled } from '../runtime.ts';
 import { fileNotFound } from '../session.ts';
 import { expandShortIds, hasShortIds, shortenIds } from '../short-ids.ts';
-import { explainPenpotError, noteTokenAnswer, PenpotAccessError } from '../state.ts';
+import { connectedAs, explainPenpotError, noteTokenAnswer, PenpotAccessError } from '../state.ts';
 import { fileOfIds, namingPages, resolvePageNames } from './target.ts';
 
 export interface ToolResult {
@@ -46,7 +46,6 @@ function issuesOf(err: unknown): string[] | undefined {
   return undefined;
 }
 
-/** Appended to every Penpot 404 (a deleted file, a stale viewer selection, a wrong id). */
 /** `a, b, c +N more`: the first `max` items. */
 export const firstOf = (items: readonly string[], max: number) =>
   items.slice(0, max).join(', ') + (items.length > max ? ` +${items.length - max} more` : '');
@@ -55,8 +54,9 @@ export const firstOf = (items: readonly string[], max: number) =>
 export const firstOfElided = (items: readonly string[], max: number) =>
   items.slice(0, max).join(', ') + (items.length > max ? ', …' : '');
 
-export const LIST_FILES_HINT =
-  'If the file was deleted or the viewer selection is stale, list_files lists the files this token can open (pass fileId/pageId).';
+/** Appended to every Penpot 404 (another account's file, a deleted one, a wrong id). */
+const accessHint = (account: string | undefined) =>
+  `${account ? `Connected as ${account}. ` : ''}To use another account call connect; list_files lists the files this one can open.`;
 
 /** The guide topic of each write tool's refusals (`penpot://guide/<topic>`). */
 const TOOL_TOPIC: Record<string, string> = { ...OPS_TOPIC, write_markup: 'markup' };
@@ -80,7 +80,8 @@ export function seeAlso(tool: string, err: unknown, text: string): string {
   return refs.length ? `\n${seeLine(refs)}` : '';
 }
 
-export function errorText(err: unknown, tool: string): string {
+/** `account`: who is connected (`connectedAs`), told on a 404. */
+export function errorText(err: unknown, tool: string, account?: string): string {
   if (err instanceof PenpotAccessError) return `${tool}: ${err.message}`;
   if (err instanceof PenpotApiError) {
     const explained = explainPenpotError({
@@ -89,7 +90,7 @@ export function errorText(err: unknown, tool: string): string {
       body: err.body ?? { type: err.type, code: err.code, hint: err.hint },
     });
     const hint = err.hint && !explained.message.includes(err.hint) ? ` (${err.hint})` : '';
-    const missing = err.status === 404 && tool !== 'list_files' ? ` ${LIST_FILES_HINT}` : '';
+    const missing = err.status === 404 && tool !== 'list_files' ? ` ${accessHint(account)}` : '';
     return `${tool}: ${explained.message}${hint}${missing}`;
   }
   if (err instanceof PenpotNetworkError) return `${tool}: ${err.message}`;
@@ -159,7 +160,9 @@ export function guard<A>(
           // the session's file, when Penpot says that file is not there
           if (err.status === 404) fileNotFound(err.fileId);
         }
-        result = fail(withTarget(errorText(err, tool)));
+        const account =
+          err instanceof PenpotApiError && err.status === 404 ? await connectedAs() : undefined;
+        result = fail(withTarget(errorText(err, tool, account)));
       }
       return withShortIds(withNotices(result, takeCallNotices()));
     });

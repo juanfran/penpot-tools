@@ -212,14 +212,15 @@ describe('explainPenpotError', () => {
     expect(r.message).toMatch(/^Penpot refused update-file \(HTTP 403 token-auth-required\)/);
   });
 
-  it('explains a write 404 as a missing file or missing edit rights', () => {
+  it('explains a write 404 as missing edit rights, or another account’s file', () => {
     const r = explainPenpotError({
       method: 'update-file',
       status: 404,
       body: { type: 'not-found', code: 'object-not-found' },
     });
     expect(r.reason).toBe('no-edit-permission');
-    expect(r.message).toMatch(/Viewer role/);
+    expect(r.message).toMatch(/Viewer role.*another account or team/);
+    expect(r.message).not.toMatch(/not exist/);
   });
 
   it('explains a bare 403 as the x-client header check', () => {
