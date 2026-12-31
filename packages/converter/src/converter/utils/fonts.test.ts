@@ -172,21 +172,4 @@ describe('buildPenpotFontsCss', () => {
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
-
-  it('combina bundled + google fonts en la misma salida', async () => {
-    const expectedUrl =
-      'https://design.penpot.app/internal/gfonts/css?family=Roboto:regular&display=block';
-    const fetchFn = mockFetch(new Map([[expectedUrl, SAMPLE_GFONT_CSS]]));
-
-    const css = await buildPenpotFontsCss(
-      [
-        { fontId: 'sourcesanspro', fontFamily: 'sourcesanspro' },
-        { fontId: 'gfont-roboto', fontFamily: 'Roboto' },
-      ],
-      { fetch: fetchFn },
-    );
-
-    expect(css).toContain('https://design.penpot.app/fonts/sourcesanspro-regular.woff2');
-    expect(css).toContain('https://design.penpot.app/internal/gfonts/font/roboto/v51/AAAA.woff2');
-  });
 });

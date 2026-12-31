@@ -2,16 +2,14 @@ import type { ShapeCommon, FrameShape, LayoutItemAlignSelf } from '../../penpot.
 import { mergeStyles } from '../utils/style';
 import { decl } from '../decl';
 import { shapeBox } from '../utils/geometry';
+import { isRowFlex } from './flex';
 
 export function layoutItemSizingStyle(
   shape: ShapeCommon,
   parent: FrameShape,
   parentWraps = false,
 ): string {
-  const isRowDir =
-    parent.layoutFlexDir === 'row' ||
-    parent.layoutFlexDir === 'row-reverse' ||
-    parent.layoutFlexDir === undefined;
+  const isRowDir = isRowFlex(parent);
 
   const hSizing = shape.layoutItemHSizing;
   const vSizing = shape.layoutItemVSizing;

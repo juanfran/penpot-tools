@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { renderShape } from './render';
+import { renderShape } from './shapes/dispatch';
 import { convertShape } from './index';
 import type { Shape, RectShape, Uuid, HexColor } from '../penpot.types';
 import type { ConverterContext } from './types';
@@ -31,12 +31,6 @@ describe('renderShape', () => {
     const html = renderShape(makeRect(), {}, ctx);
     expect(html).toContain('data-id="rect-1"');
     expect(html).toContain('background-color: #aabbcc;');
-  });
-
-  it('accepts a parent parameter without changing output', () => {
-    makeRect({ id: 'parent' as Uuid });
-    const html = renderShape(makeRect(), {}, ctx);
-    expect(html).toContain('data-id="rect-1"');
   });
 
   it('returns empty string for unknown shape type', () => {
@@ -71,12 +65,6 @@ describe('renderShape', () => {
     expect(html).toContain('data-name="a &quot;quoted&quot; &lt;name&gt;"');
   });
 
-  it('does not add the legacy data-penpot-name attribute', () => {
-    expect(renderShape(makeRect({ name: 'My Rect' } as Partial<RectShape>), {}, ctx)).not.toContain(
-      'data-penpot-name',
-    );
-  });
-
   it('adds data-penpot-locked when shape is locked', () => {
     const locked = { ...makeRect(), locked: true } as Shape;
     expect(renderShape(locked, {}, ctx)).toContain('data-penpot-locked="true"');
@@ -92,6 +80,24 @@ describe('renderShape', () => {
     expect(html).not.toContain('data-penpot-locked');
     expect(html).not.toContain('data-penpot-blocked');
   });
+});
+
+describe('renderShape: every type', () => {
+  it.each(['rect', 'circle', 'image', 'path', 'bool', 'svg-raw', 'group', 'frame', 'text'])(
+    '%s has no class attribute',
+    (type) => {
+      const shape = {
+        ...makeRect(),
+        type,
+        shapes: [],
+        metadata: { id: 'img-1' },
+        ...(type === 'text' ? {} : { content: 'M 0 0 L 10 10' }),
+      } as unknown as Shape;
+      const html = renderShape(shape, {}, ctx);
+      expect(html).toContain('data-id="rect-1"');
+      expect(html).not.toContain('class=');
+    },
+  );
 });
 
 describe('convertShape', () => {

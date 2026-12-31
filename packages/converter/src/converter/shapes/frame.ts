@@ -2,15 +2,10 @@ import type { FrameShape, Shape } from '../../penpot.types';
 import type { ConverterContext } from '../types';
 import { tag } from '../utils/html';
 import { mergeStyles } from '../utils/style';
-import { baseStylesNoTransform } from '../visual/base';
+import { baseStyles } from '../visual/base';
 import { fillsToOutput } from '../visual/fills';
 import { solidStrokeToStyle } from '../visual/strokes';
-import {
-  combinedTransformStyle,
-  ownParentTransform,
-  parentFrameShift,
-  resolvePositionOutput,
-} from '../visual/position';
+import { ownParentTransform, parentFrameShift, resolvePositionOutput } from '../visual/position';
 import { flexContainerStyle, flexSpacingStyle, frameWillWrap } from '../layout/flex';
 import {
   layoutItemSizingStyle,
@@ -70,7 +65,7 @@ export function renderFrame(
   // A rotated / flipped board draws rotated: it emits its matrix (relative to
   // a transformed parent), and its children are laid out in its unrotated
   // frame (`_parentTransform`).
-  const base = mergeStyles(baseStylesNoTransform(shape, ctx), combinedTransformStyle(shape, ctx));
+  const base = baseStyles(shape, ctx);
   const childTransform = isRoot ? undefined : ownParentTransform(shape);
   const fills = fillsToOutput(shape.fills, ctx, shape.appliedTokens?.fill, shapeBox(shape));
   const clipStyle =
@@ -104,11 +99,7 @@ export function renderFrame(
     layoutStyle = mergeStyles(decl.display('grid'), colStyle, rowStyle, spacing);
   }
 
-  const bgStyle = isRoot && ctx._pageBackground ? decl.backgroundColor(ctx._pageBackground) : '';
-
-  const hasAbsoluteChild =
-    (isFlex || isGrid) &&
-    children.some((c) => (c as unknown as { layoutItemAbsolute?: boolean }).layoutItemAbsolute);
+  const hasAbsoluteChild = (isFlex || isGrid) && children.some((c) => c.layoutItemAbsolute);
 
   // A plain frame with children acts as a containing block for its absolutely-positioned
   // children. When it's inside a flex/grid parent, positionStyle has no CSS position
@@ -144,7 +135,6 @@ export function renderFrame(
     fills,
     stroke,
     clipStyle,
-    bgStyle,
   );
 
   let inner: string;
@@ -159,8 +149,7 @@ export function renderFrame(
         // Absolute flex items are removed from flex flow; `flex: 1` / `height: 100%`
         // sizing no longer applies, so the child emits its own explicit px dimensions
         // and the sizing style is skipped (the absolute-position style provides placement).
-        const isAbsolute = !!(child as unknown as { layoutItemAbsolute?: boolean })
-          .layoutItemAbsolute;
+        const isAbsolute = !!child.layoutItemAbsolute;
         const autoW = isAbsolute || child.layoutItemHSizing === 'auto';
         const autoH = isAbsolute || child.layoutItemVSizing === 'auto';
         // a straight path is drawn in a larger svg box: its margins shrink to match
@@ -217,7 +206,6 @@ export function renderFrame(
     const childCtx: ConverterContext = {
       ...ctx,
       _isCanvasTopLevel: false,
-      _isChildOfRoot: isRoot,
       _forceRelative: false,
       _parentIsLayout: false,
       _parentIsLayoutAutoW: undefined,

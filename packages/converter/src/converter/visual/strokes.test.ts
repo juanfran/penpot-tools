@@ -7,52 +7,30 @@ describe('solidStrokeToStyle', () => {
     expect(solidStrokeToStyle({})).toBe('');
   });
 
-  it('returns border style for center-aligned stroke', () => {
-    const stroke: Stroke = {
-      strokeColor: '#ff0000' as HexColor,
-      strokeWidth: 2,
-      strokeAlignment: 'center',
-    };
-    const result = solidStrokeToStyle(stroke);
-    expect(result).toContain('border:');
-    expect(result).toContain('2px');
-    expect(result).toContain('#ff0000');
-  });
+  it.each(['center', 'inner', undefined] as const)(
+    '%s alignment is a border',
+    (strokeAlignment) => {
+      const stroke: Stroke = {
+        strokeColor: '#ff0000' as HexColor,
+        strokeWidth: 2,
+        strokeStyle: 'solid',
+        strokeAlignment,
+      };
+      expect(solidStrokeToStyle(stroke)).toBe('border: 2px solid #ff0000;');
+    },
+  );
 
-  it('defaults to center alignment when strokeAlignment is undefined', () => {
-    const stroke: Stroke = { strokeColor: '#000000' as HexColor, strokeWidth: 1 };
-    const result = solidStrokeToStyle(stroke);
-    expect(result).toContain('border:');
-    expect(result).toContain('1px');
-    expect(result).toContain('#000000');
-  });
-
-  it('maps strokeStyle solid to solid border-style', () => {
-    const stroke: Stroke = {
-      strokeColor: '#000000' as HexColor,
-      strokeWidth: 1,
-      strokeStyle: 'solid',
-    };
-    expect(solidStrokeToStyle(stroke)).toContain('solid');
-  });
-
-  it('maps strokeStyle dashed to dashed border-style', () => {
-    const stroke: Stroke = {
-      strokeColor: '#000000' as HexColor,
-      strokeWidth: 1,
-      strokeStyle: 'dashed',
-    };
-    expect(solidStrokeToStyle(stroke)).toContain('dashed');
-  });
-
-  it('maps strokeStyle dotted to dotted border-style', () => {
-    const stroke: Stroke = {
-      strokeColor: '#000000' as HexColor,
-      strokeWidth: 1,
-      strokeStyle: 'dotted',
-    };
-    expect(solidStrokeToStyle(stroke)).toContain('dotted');
-  });
+  it.each(['dashed', 'dotted'] as const)(
+    'maps strokeStyle %s to its border-style',
+    (strokeStyle) => {
+      const stroke: Stroke = {
+        strokeColor: '#000000' as HexColor,
+        strokeWidth: 1,
+        strokeStyle,
+      };
+      expect(solidStrokeToStyle(stroke)).toBe(`border: 1px ${strokeStyle} #000000;`);
+    },
+  );
 
   it('uses rgba color when strokeOpacity is present', () => {
     const stroke: Stroke = {
@@ -61,19 +39,7 @@ describe('solidStrokeToStyle', () => {
       strokeWidth: 2,
       strokeAlignment: 'center',
     };
-    expect(solidStrokeToStyle(stroke)).toContain('rgba(255, 0, 0, 0.5)');
-  });
-
-  it('uses border for inner alignment', () => {
-    const stroke: Stroke = {
-      strokeColor: '#ff0000' as HexColor,
-      strokeWidth: 3,
-      strokeAlignment: 'inner',
-    };
-    const result = solidStrokeToStyle(stroke);
-    expect(result).toContain('border:');
-    expect(result).toContain('3px');
-    expect(result).toContain('#ff0000');
+    expect(solidStrokeToStyle(stroke)).toBe('border: 2px solid rgba(255, 0, 0, 0.5);');
   });
 
   it('uses box-shadow for outer alignment', () => {
@@ -93,7 +59,7 @@ describe('solidStrokeToStyle', () => {
       strokeWidth: 2,
       strokeAlignment: 'outer',
     };
-    expect(solidStrokeToStyle(stroke)).toContain('rgba(255, 0, 0, 0.5)');
+    expect(solidStrokeToStyle(stroke)).toBe('box-shadow: 0 0 0 2px rgba(255, 0, 0, 0.5);');
   });
 
   it('per-side widths (stroke-per-side) become one border shorthand per drawn side', () => {

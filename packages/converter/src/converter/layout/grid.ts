@@ -1,4 +1,4 @@
-import type { GridTrack, GridCell, GridCellAlign, FrameShape, Uuid } from '../../penpot.types';
+import type { GridTrack, GridCell, FrameShape, Uuid } from '../../penpot.types';
 import { decl } from '../decl';
 
 function trackValue(track: GridTrack): string {
@@ -20,23 +20,6 @@ export function gridTracksToStyle(tracks: GridTrack[], axis: 'columns' | 'rows')
   return axis === 'columns' ? decl.gridTemplateColumns(value) : decl.gridTemplateRows(value);
 }
 
-// Grid cells use the grid-spec values for align-self (`start` / `end`),
-// not the flex-spec aliases — `align-self: start;` is the canonical CSS Grid
-// keyword and is what the converter has emitted historically.
-const ALIGN_MAP: Partial<Record<GridCellAlign, Parameters<typeof decl.alignSelf>[0]>> = {
-  start: 'start',
-  center: 'center',
-  end: 'end',
-  stretch: 'stretch',
-};
-
-const JUSTIFY_MAP: Partial<Record<GridCellAlign, Parameters<typeof decl.justifySelf>[0]>> = {
-  start: 'start',
-  center: 'center',
-  end: 'end',
-  stretch: 'stretch',
-};
-
 export function gridCellStyle(cell: GridCell): string {
   const parts: string[] = [];
 
@@ -45,12 +28,10 @@ export function gridCellStyle(cell: GridCell): string {
   parts.push(decl.gridColumnStart(cell.column));
   if (cell.columnSpan > 1) parts.push(decl.gridColumnEnd(`span ${cell.columnSpan}`));
 
-  if (cell.alignSelf && ALIGN_MAP[cell.alignSelf]) {
-    parts.push(decl.alignSelf(ALIGN_MAP[cell.alignSelf]!));
-  }
-  if (cell.justifySelf && JUSTIFY_MAP[cell.justifySelf]) {
-    parts.push(decl.justifySelf(JUSTIFY_MAP[cell.justifySelf]!));
-  }
+  // grid-spec keywords (`start` / `end`), not the flex aliases
+  if (cell.alignSelf && cell.alignSelf !== 'auto') parts.push(decl.alignSelf(cell.alignSelf));
+  if (cell.justifySelf && cell.justifySelf !== 'auto')
+    parts.push(decl.justifySelf(cell.justifySelf));
 
   return parts.join(' ');
 }

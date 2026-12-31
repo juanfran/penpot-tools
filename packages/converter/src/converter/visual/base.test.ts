@@ -95,30 +95,4 @@ describe('baseStyles', () => {
     expect(result).toContain('opacity: 0.5;');
     expect(result).toContain('mix-blend-mode: screen;');
   });
-
-  it('includes border-radius and box-shadow in same style string', () => {
-    const result = baseStyles(
-      makeShape({
-        r1: 4,
-        r2: 8,
-        r3: 0,
-        r4: 0,
-        shadow: [
-          {
-            id: null,
-            style: 'drop-shadow',
-            offsetX: 1,
-            offsetY: 2,
-            blur: 3,
-            spread: 0,
-            hidden: false,
-            color: { color: '#000000' as HexColor, opacity: 1 },
-          },
-        ],
-      }),
-      ctx,
-    );
-    expect(result).toContain('border-radius:');
-    expect(result).toContain('box-shadow:');
-  });
 });

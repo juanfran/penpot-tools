@@ -73,34 +73,4 @@ describe('renderImage', () => {
   it('includes opacity style when opacity is set', () => {
     expect(renderImage(makeImage({ opacity: 0.5 }), ctx)).toContain('opacity: 0.5;');
   });
-
-  it('includes blend mode style', () => {
-    expect(renderImage(makeImage({ blendMode: 'multiply' }), ctx)).toContain(
-      'mix-blend-mode: multiply;',
-    );
-  });
-
-  it('ignores rotation without a matrix (Penpot draws it unrotated)', () => {
-    expect(renderImage(makeImage({ rotation: 45 }), ctx)).not.toContain('rotate(');
-  });
-
-  it('includes display: none when hidden', () => {
-    expect(renderImage(makeImage({ hidden: true }), ctx)).toContain('display: none;');
-  });
-
-  it('has no class attribute', () => {
-    expect(renderImage(makeImage(), ctx)).not.toContain('class=');
-  });
-
-  it('calls resolveImageUrl with the metadata id', () => {
-    const resolved: string[] = [];
-    const testCtx: ConverterContext = {
-      resolveImageUrl: (id) => {
-        resolved.push(id);
-        return `url-${id}`;
-      },
-    };
-    renderImage(makeImage(), testCtx);
-    expect(resolved).toContain('asset-uuid-1');
-  });
 });

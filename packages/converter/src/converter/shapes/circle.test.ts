@@ -26,22 +26,22 @@ const makeCircle = (overrides: Partial<CircleShape> = {}): CircleShape => ({
 
 describe('renderCircle', () => {
   it('renders a div element', () => {
-    const html = renderCircle(makeCircle(), null, ctx);
+    const html = renderCircle(makeCircle(), ctx);
     expect(html).toMatch(/^<div/);
     expect(html).toMatch(/<\/div>$/);
   });
 
   it('includes data-id attribute with shape id', () => {
-    const html = renderCircle(makeCircle({ id: 'my-circle' as Uuid }), null, ctx);
+    const html = renderCircle(makeCircle({ id: 'my-circle' as Uuid }), ctx);
     expect(html).toContain('data-id="my-circle"');
   });
 
   it('includes data-type attribute', () => {
-    expect(renderCircle(makeCircle(), null, ctx)).toContain('data-type="circle"');
+    expect(renderCircle(makeCircle(), ctx)).toContain('data-type="circle"');
   });
 
   it('includes absolute positioning in style', () => {
-    const html = renderCircle(makeCircle({ x: 10, y: 20, width: 80, height: 80 }), null, ctx);
+    const html = renderCircle(makeCircle({ x: 10, y: 20, width: 80, height: 80 }), ctx);
     expect(html).toContain('position: absolute;');
     expect(html).toContain('left: 10px;');
     expect(html).toContain('top: 20px;');
@@ -50,37 +50,19 @@ describe('renderCircle', () => {
   });
 
   it('uses border-radius: 50% for both circles and ellipses', () => {
-    const circle = renderCircle(makeCircle({ width: 80, height: 80 }), null, ctx);
+    const circle = renderCircle(makeCircle({ width: 80, height: 80 }), ctx);
     expect(circle).toContain('border-radius: 50%;');
 
-    const ellipse = renderCircle(makeCircle({ width: 120, height: 80 }), null, ctx);
+    const ellipse = renderCircle(makeCircle({ width: 120, height: 80 }), ctx);
     expect(ellipse).toContain('border-radius: 50%;');
   });
 
   it('includes fill as background-color', () => {
-    const html = renderCircle(
-      makeCircle({ fills: [{ fillColor: '#ff0000' as HexColor }] }),
-      null,
-      ctx,
-    );
+    const html = renderCircle(makeCircle({ fills: [{ fillColor: '#ff0000' as HexColor }] }), ctx);
     expect(html).toContain('background-color: #ff0000;');
   });
 
   it('includes opacity style', () => {
-    expect(renderCircle(makeCircle({ opacity: 0.5 }), null, ctx)).toContain('opacity: 0.5;');
-  });
-
-  it('includes display: none when hidden', () => {
-    expect(renderCircle(makeCircle({ hidden: true }), null, ctx)).toContain('display: none;');
-  });
-
-  it('includes blend mode style', () => {
-    expect(renderCircle(makeCircle({ blendMode: 'multiply' }), null, ctx)).toContain(
-      'mix-blend-mode: multiply;',
-    );
-  });
-
-  it('has no class attribute', () => {
-    expect(renderCircle(makeCircle(), null, ctx)).not.toContain('class=');
+    expect(renderCircle(makeCircle({ opacity: 0.5 }), ctx)).toContain('opacity: 0.5;');
   });
 });

@@ -12,7 +12,7 @@ import { callInPage } from '../../render/page-scripts.ts';
 
 export type DecodeResult = { width: number; height: number } | { error: string };
 
-const chromium = renderChromium('image decoder');
+const chromium = renderChromium();
 
 const DECODE_SOURCE = `async ([b64, type]) => {
   try {

@@ -9,7 +9,8 @@ import {
 } from '#/components/page-header';
 import { recordFileAccessFn } from '#/lib/server/file-access';
 import { setSelectionFn } from '#/lib/server/penpot-api';
-import { useWorkspaceSelection, type ViewerSelection } from '#/lib/use-page-selection';
+import { useWorkspaceSelection } from '#/lib/use-page-selection';
+import type { PenpotSelection } from '@penpot-tools/local-state';
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, redirect } from '@tanstack/react-router';
 import type { DesignCommentThread } from '@penpot-tools/converter/comments';
@@ -17,7 +18,7 @@ import { Suspense, useEffect, useRef, useState, type Ref } from 'react';
 import { Loader2 } from 'lucide-react';
 import { z } from 'zod';
 
-const sendSelection = (data: ViewerSelection) => setSelectionFn({ data });
+const sendSelection = (data: PenpotSelection) => setSelectionFn({ data });
 
 export const Route = createFileRoute('/workspace/$fileId/$pageId')({
   validateSearch: z.object({
@@ -199,7 +200,6 @@ function RouteComponent() {
     setThreadPageId(pageId);
     setActiveThreadId(undefined);
   }
-  const handleActiveThreadChange = setActiveThreadId;
   const renderRef = useRef<RenderHandle>(null);
   const inspectorWidth = useInspectorPrefs((s) => s.width);
 
@@ -214,8 +214,8 @@ function RouteComponent() {
   }, [shapeId, navigate, fileId, pageId, teamId]);
 
   useEffect(() => {
-    void recordFileAccessFn({ data: { fileId, teamId } });
-  }, [fileId, teamId]);
+    void recordFileAccessFn({ data: { fileId } });
+  }, [fileId]);
 
   const handleGoToShape = (id: string) => {
     renderRef.current?.goToShape(id);
@@ -223,54 +223,52 @@ function RouteComponent() {
   };
 
   const handleOpenThread = (thread: DesignCommentThread) => {
-    handleActiveThreadChange(thread.id);
+    setActiveThreadId(thread.id);
     renderRef.current?.goToPoint(thread.position.x, thread.position.y);
   };
 
   return (
-    <>
-      <div className="flex h-screen flex-col">
-        <Suspense fallback={<PageHeaderFallback />}>
-          <PageHeader fileId={fileId} pageId={pageId} teamId={teamId} view="workspace" />
+    <div className="flex h-screen flex-col">
+      <Suspense fallback={<PageHeaderFallback />}>
+        <PageHeader fileId={fileId} pageId={pageId} teamId={teamId} view="workspace" />
+      </Suspense>
+      <div className="flex flex-1 overflow-hidden">
+        <Suspense fallback={<PagesSidebarFallback />}>
+          <SidebarWrapper
+            fileId={fileId}
+            pageId={pageId}
+            selectedShapeId={selectedShapeId}
+            onShapeSelect={setSelectedShapeId}
+            onGoToShape={handleGoToShape}
+          />
         </Suspense>
-        <div className="flex flex-1 overflow-hidden">
-          <Suspense fallback={<PagesSidebarFallback />}>
-            <SidebarWrapper
+        <main className="relative flex-1 overflow-auto">
+          <Suspense fallback={<RenderFallback />}>
+            <RenderWrapper
+              renderRef={renderRef}
               fileId={fileId}
               pageId={pageId}
               selectedShapeId={selectedShapeId}
               onShapeSelect={setSelectedShapeId}
-              onGoToShape={handleGoToShape}
+              initialShapeId={initialShapeIdRef.current}
+              activeThreadId={activeThreadId}
+              onActiveThreadChange={setActiveThreadId}
             />
           </Suspense>
-          <main className="relative flex-1 overflow-auto">
-            <Suspense fallback={<RenderFallback />}>
-              <RenderWrapper
-                renderRef={renderRef}
-                fileId={fileId}
-                pageId={pageId}
-                selectedShapeId={selectedShapeId}
-                onShapeSelect={setSelectedShapeId}
-                initialShapeId={initialShapeIdRef.current}
-                activeThreadId={activeThreadId}
-                onActiveThreadChange={handleActiveThreadChange}
-              />
-            </Suspense>
-          </main>
-          {selectedShapeId && (
-            <Suspense fallback={<InspectorSidebarFallback width={inspectorWidth} />}>
-              <InspectorSidebar
-                key={selectedShapeId}
-                fileId={fileId}
-                pageId={pageId}
-                selectedShapeId={selectedShapeId}
-                activeThreadId={activeThreadId}
-                onOpenThread={handleOpenThread}
-              />
-            </Suspense>
-          )}
-        </div>
+        </main>
+        {selectedShapeId && (
+          <Suspense fallback={<InspectorSidebarFallback width={inspectorWidth} />}>
+            <InspectorSidebar
+              key={selectedShapeId}
+              fileId={fileId}
+              pageId={pageId}
+              selectedShapeId={selectedShapeId}
+              activeThreadId={activeThreadId}
+              onOpenThread={handleOpenThread}
+            />
+          </Suspense>
+        )}
       </div>
-    </>
+    </div>
   );
 }

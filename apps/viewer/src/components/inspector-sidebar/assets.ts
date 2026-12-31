@@ -1,13 +1,10 @@
 import { type ShapeTreeNode } from '#/lib/server/penpot-api';
 import type { AssetDownloadResult } from '#/lib/asset-download-types';
 
-export interface Asset {
-  id: string;
-  name: string;
-  kind: 'image' | 'svg';
-  src?: string;
-  svg?: string;
-}
+export type Asset = { id: string; name: string } & (
+  | { kind: 'image'; src: string }
+  | { kind: 'svg'; svg: string }
+);
 
 export function buildNodeIndex(
   nodes: ShapeTreeNode[],
@@ -35,7 +32,6 @@ export function collectAssetsFromDom(
   selectedShapeId: string,
   nodeIndex: Map<string, ShapeTreeNode>,
 ): Asset[] {
-  if (typeof document === 'undefined') return [];
   const root = document.querySelector<HTMLElement>(`[data-id="${CSS.escape(selectedShapeId)}"]`);
   if (!root) return [];
 
@@ -115,7 +111,7 @@ export function collectAssetsFromDom(
 
   // Image fills rendered as background-image: url(...) on any shape type
   const bgEls: HTMLElement[] = [];
-  if (root.hasAttribute('data-id') && root.style.backgroundImage) bgEls.push(root);
+  if (root.style.backgroundImage) bgEls.push(root);
   bgEls.push(
     ...Array.from(root.querySelectorAll<HTMLElement>('[data-id][style*="background-image"]')),
   );
@@ -124,15 +120,10 @@ export function collectAssetsFromDom(
     const id = el.getAttribute('data-id');
     if (!id) continue;
     const name = nodeIndex.get(id)?.name ?? id;
-    const bg = el.style.backgroundImage;
-    if (!bg || bg === 'none') continue;
-    BG_URL_REGEX.lastIndex = 0;
-    let m: RegExpExecArray | null;
     let layerIdx = 0;
-    while ((m = BG_URL_REGEX.exec(bg)) !== null) {
-      const src = m[2];
+    for (const [, , src] of el.style.backgroundImage.matchAll(BG_URL_REGEX)) {
       // Skip intra-document references (mask/clipPath via url(#id))
-      if (!src || src.startsWith('#')) continue;
+      if (src.startsWith('#')) continue;
       pushImage(id, name, src, layerIdx);
       layerIdx++;
     }

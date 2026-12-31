@@ -1,7 +1,4 @@
-/**
- * TypeScript types for the Penpot API v2.14
- * Generated from https://design.penpot.app/api/main/doc/openapi.json
- */
+/** TypeScript types for the Penpot API v2.14 */
 
 // ============================================================
 // Branded Primitive Types
@@ -23,18 +20,6 @@ export type Instant = string & { readonly [_instant]: never };
 
 /** Design token name, matches pattern: ^[a-zA-Z0-9_-][a-zA-Z0-9$_-]*(\.[a-zA-Z0-9$_-]+)*$ */
 export type TokenName = string & { readonly [_tokenName]: never };
-
-/** Known feature flags; additional values are possible */
-export type Feature =
-  | 'plugins/runtime'
-  | 'styles/v2'
-  | 'fdata/pointer-map'
-  | 'fdata/objects-map'
-  | 'text-editor/v2-html-paste'
-  | 'components/v2'
-  | string;
-
-export type Features = Feature[];
 
 // ============================================================
 // Geometry
@@ -136,7 +121,7 @@ export interface LibraryColor {
 // Fills
 // ============================================================
 
-export interface FillAttrs {
+export interface Fill {
   fillColorRefFile?: Uuid;
   fillColorRefId?: Uuid;
   fillOpacity?: number;
@@ -144,8 +129,6 @@ export interface FillAttrs {
   fillColorGradient?: Gradient;
   fillImage?: ImageColor;
 }
-
-export type Fill = FillAttrs;
 
 // ============================================================
 // Strokes
@@ -163,7 +146,7 @@ export type StrokeCap =
   | 'circle-marker'
   | 'square-marker';
 
-export interface StrokeAttrs {
+export interface Stroke {
   strokeColorRefFile?: Uuid;
   strokeColorRefId?: Uuid;
   strokeOpacity?: number;
@@ -181,8 +164,6 @@ export interface StrokeAttrs {
   strokeColorGradient?: Gradient;
   strokeImage?: ImageColor;
 }
-
-export type Stroke = StrokeAttrs;
 
 // ============================================================
 // Shadow & Blur
@@ -264,19 +245,10 @@ export interface ColumnGridAttrs {
   params: ColumnGridParams;
 }
 
-export interface RowGridParams {
-  color: GridColor;
-  type?: ColumnGridAlignment;
-  size?: number | null;
-  margin?: number | null;
-  itemLength?: number | null;
-  gutter?: number | null;
-}
-
 export interface RowGridAttrs {
   type: 'row';
   display: boolean;
-  params: RowGridParams;
+  params: ColumnGridParams;
 }
 
 export interface SquareGridParams {
@@ -295,14 +267,6 @@ export type Grid = ColumnGridAttrs | RowGridAttrs | SquareGridAttrs;
 // ============================================================
 // Interactions
 // ============================================================
-
-export type ActionType =
-  | 'navigate'
-  | 'close-overlay'
-  | 'open-overlay'
-  | 'prev-screen'
-  | 'toggle-overlay'
-  | 'open-url';
 
 export type EventType =
   | 'click'
@@ -593,6 +557,9 @@ export interface ShapeCommon {
   // Applied design tokens
   appliedTokens?: DimensionsTokenAttrs;
 
+  /** Presentation attributes of an imported SVG. */
+  svgAttrs?: { fillRule?: string; clipRule?: string };
+
   // Plugin data
   pluginData?: PluginsData;
 
@@ -707,29 +674,15 @@ export interface SvgRawShape extends ShapeCommon {
    * (`{ tag, attrs, content }`) — the form delivered by `get-page`.
    */
   content: string | SvgRawContentNode;
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
 }
 
 // ============================================================
 // Image Shape
 // ============================================================
 
-export interface ImageMetadata {
-  width: number;
-  height: number;
-  /** MIME type */
-  mtype: string;
-  id: Uuid;
-  name?: string;
-  keepAspectRatio?: boolean;
-}
-
 export interface ImageShape extends ShapeCommon {
   type: 'image';
-  metadata: ImageMetadata;
+  metadata: ImageColor;
   x: number;
   y: number;
   width: number;
@@ -828,10 +781,6 @@ export interface TextShape extends ShapeCommon {
   content: TextContent | null;
   positionData?: TextPositionData[] | null;
   growType?: GrowType;
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
 }
 
 // ============================================================
@@ -943,162 +892,6 @@ export interface FileData {
 }
 
 // ============================================================
-// File Permissions
-// ============================================================
-
-export interface FilePermissions {
-  type: string;
-  isOwner: boolean;
-  isAdmin: boolean;
-  canEdit: boolean;
-  isRegistered: boolean;
-  isPersisted: boolean;
-}
-
-// ============================================================
-// Penpot File
-// ============================================================
-
-export interface PenpotFile {
-  id: Uuid;
-  features: Features;
-  hasMediaTrimmed: boolean;
-  commentThreadSeqn: number;
-  name: string;
-  revn: number;
-  vern: number;
-  modifiedAt: Instant;
-  isShared: boolean;
-  projectId: Uuid;
-  createdAt: Instant;
-  data?: FileData;
-  permissions?: FilePermissions;
-}
-
-/** Lightweight file info without full page/shape data */
-export type PartialFile = Omit<PenpotFile, 'data'> & {
-  data?: Partial<FileData>;
-};
-
-// ============================================================
-// File Snapshot
-// ============================================================
-
-export interface FileSnapshot {
-  id: Uuid;
-  fileId: Uuid;
-  label?: string | null;
-  revn: number;
-  createdAt: Instant;
-  isLocked?: boolean;
-}
-
-// ============================================================
-// File Thumbnail
-// ============================================================
-
-export interface FileThumbnail {
-  fileId: Uuid;
-  revn: number;
-  data: string;
-}
-
-// ============================================================
-// Project
-// ============================================================
-
-export interface Project {
-  id: Uuid;
-  teamId: Uuid;
-  name: string;
-  isDefault: boolean;
-  createdAt: Instant;
-  modifiedAt: Instant;
-  isPinned?: boolean;
-}
-
-// ============================================================
-// Team
-// ============================================================
-
-export type TeamRole = 'owner' | 'admin' | 'editor' | 'viewer';
-
-export interface Team {
-  id: Uuid;
-  name: string;
-  photo?: string;
-  isDefault: boolean;
-  features?: Record<string, boolean>;
-  createdAt: Instant;
-  modifiedAt: Instant;
-  permissions?: FilePermissions;
-}
-
-export interface TeamMember {
-  id: Uuid;
-  teamId: Uuid;
-  profileId: Uuid;
-  role: TeamRole;
-  createdAt: Instant;
-  modifiedAt: Instant;
-  email?: string;
-  fullname?: string;
-  photo?: string;
-}
-
-export interface TeamInvitation {
-  id: Uuid;
-  teamId: Uuid;
-  email: string;
-  role: TeamRole;
-  createdAt: Instant;
-  expiresAt?: Instant;
-}
-
-export interface TeamStats {
-  usedFileSizeBytes: number;
-  limitFileSizeBytes: number | null;
-  usedColors: number;
-  limitColors: number | null;
-  usedComponents: number;
-  limitComponents: number | null;
-  usedFonts: number;
-  limitFonts: number | null;
-}
-
-// ============================================================
-// Profile
-// ============================================================
-
-export interface Profile {
-  id: Uuid;
-  fullname: string;
-  email: string;
-  isActive: boolean;
-  isBlocked: boolean;
-  isDemo: boolean;
-  isMuted: boolean;
-  createdAt: Instant;
-  modifiedAt: Instant;
-  photo?: string;
-  lang?: string;
-  theme?: string;
-  isAdmin?: boolean;
-  props?: Record<string, unknown>;
-}
-
-// ============================================================
-// Access Token
-// ============================================================
-
-export interface AccessToken {
-  id: Uuid;
-  name: string;
-  createdAt: Instant;
-  expiresAt?: Instant | null;
-}
-
-// ============================================================
 // Comment Thread & Comment
 // ============================================================
 
@@ -1148,296 +941,4 @@ export interface Comment {
   /** Mentions are encoded inline as `@[Full Name](profile-uuid)`. */
   content: string;
   mentions?: Uuid[];
-}
-
-// ============================================================
-// Share Link
-// ============================================================
-
-export interface ShareLink {
-  id: Uuid;
-  fileId: Uuid;
-  pageId?: Uuid;
-  flags: string[];
-  createdAt: Instant;
-}
-
-// ============================================================
-// Font Variant
-// ============================================================
-
-export interface FontVariant {
-  id: Uuid;
-  fontId: string;
-  fontFamily: string;
-  fontWeight: string;
-  fontStyle: string;
-  externalFileId?: Uuid;
-  createdAt?: Instant;
-  modifiedAt?: Instant;
-  status?: string;
-}
-
-// ============================================================
-// Webhook
-// ============================================================
-
-export interface Webhook {
-  id: Uuid;
-  teamId: Uuid;
-  uri: string;
-  isActive: boolean;
-  mutedTill?: Instant | null;
-  errorCode?: string | null;
-  errorCount: number;
-  createdAt: Instant;
-  updatedAt: Instant;
-}
-
-export interface WebhookEvent<TProps = unknown> {
-  id: Uuid;
-  name: string;
-  props: TProps;
-  profileId: Uuid;
-}
-
-// ============================================================
-// Update File — Change types
-// ============================================================
-
-export interface AddObjectsChange {
-  type: 'add-objects';
-  pageId?: Uuid;
-  componentId?: Uuid;
-  ignoreTouched?: boolean;
-  shapes: Shape[];
-  index?: number | null;
-  afterShape?: Uuid | null;
-}
-
-export interface DelObjectsChange {
-  type: 'del-objects';
-  pageId?: Uuid;
-  componentId?: Uuid;
-  ignoreTouched?: boolean;
-  shapes: Uuid[];
-}
-
-export interface ModObjectsChange {
-  type: 'mod-objects';
-  pageId?: Uuid;
-  componentId?: Uuid;
-  ignoreTouched?: boolean;
-  operations: ShapeOperation[];
-}
-
-export interface MovObjectsChange {
-  type: 'mov-objects';
-  pageId?: Uuid;
-  componentId?: Uuid;
-  ignoreTouched?: boolean;
-  parentId: Uuid;
-  shapes: Uuid[];
-  index?: number | null;
-  afterShape?: Uuid | null;
-  allowAlteringCopies?: boolean;
-}
-
-export interface ReorderChildrenChange {
-  type: 'reorder-children';
-  pageId?: Uuid;
-  componentId?: Uuid;
-  ignoreTouched?: boolean;
-  parentId: Uuid;
-  shapes: Uuid[];
-}
-
-export interface AddPageChange {
-  type: 'add-page';
-  id?: Uuid;
-  name?: string;
-  page?: Partial<Page>;
-}
-
-export interface ModPageChange {
-  type: 'mod-page';
-  id: Uuid;
-  background?: HexColor | null;
-  name?: string;
-}
-
-export interface DelPageChange {
-  type: 'del-page';
-  id: Uuid;
-}
-
-export interface MovPageChange {
-  type: 'mov-page';
-  id: Uuid;
-  index: number;
-}
-
-export interface RegObjectsChange {
-  type: 'reg-objects';
-  pageId?: Uuid;
-  componentId?: Uuid;
-  shapes: Uuid[];
-}
-
-export interface AddColorChange {
-  type: 'add-color';
-  color: LibraryColor;
-}
-
-export interface ModColorChange {
-  type: 'mod-color';
-  color: LibraryColor;
-}
-
-export interface DelColorChange {
-  type: 'del-color';
-  id: Uuid;
-}
-
-export interface AddMediaChange {
-  type: 'add-media';
-  object: FileMedia;
-}
-
-export interface DelMediaChange {
-  type: 'del-media';
-  id: Uuid;
-}
-
-export interface AddTypographyChange {
-  type: 'add-typography';
-  typography: Typography;
-}
-
-export interface ModTypographyChange {
-  type: 'mod-typography';
-  typography: Typography;
-}
-
-export interface DelTypographyChange {
-  type: 'del-typography';
-  id: Uuid;
-}
-
-export interface SetPluginDataChange {
-  type: 'set-plugin-data';
-  objectType: 'color' | 'file' | 'page' | 'component' | 'shape' | 'typography';
-  objectId?: Uuid;
-  pageId?: Uuid;
-  namespace: string;
-  key: string;
-  value: string | null;
-}
-
-export interface SetTokensLibChange {
-  type: 'set-tokens-lib';
-  tokensLib: unknown | null;
-}
-
-export interface AddComponentChange {
-  type: 'add-component';
-  id: Uuid;
-  name: string;
-  path?: string;
-  shapes?: Shape[];
-  pageId?: Uuid;
-  mainInstanceId?: Uuid;
-  mainInstancePage?: Uuid;
-  annotation?: string;
-}
-
-export interface ModComponentChange {
-  type: 'mod-component';
-  id: Uuid;
-  name?: string;
-  path?: string;
-  annotation?: string;
-}
-
-export interface DelComponentChange {
-  type: 'del-component';
-  id: Uuid;
-  skipUndelete?: boolean;
-}
-
-export interface RestoredComponentChange {
-  type: 'restore-component';
-  id: Uuid;
-}
-
-export type FileChange =
-  | AddObjectsChange
-  | DelObjectsChange
-  | ModObjectsChange
-  | MovObjectsChange
-  | ReorderChildrenChange
-  | AddPageChange
-  | ModPageChange
-  | DelPageChange
-  | MovPageChange
-  | RegObjectsChange
-  | AddColorChange
-  | ModColorChange
-  | DelColorChange
-  | AddMediaChange
-  | DelMediaChange
-  | AddTypographyChange
-  | ModTypographyChange
-  | DelTypographyChange
-  | SetPluginDataChange
-  | SetTokensLibChange
-  | AddComponentChange
-  | ModComponentChange
-  | DelComponentChange
-  | RestoredComponentChange;
-
-// ============================================================
-// Shape Operation (used by ModObjectsChange)
-// ============================================================
-
-export type ShapeOperationType = 'set' | 'set-touched' | 'set-remote-synced';
-
-export interface SetShapeOperation {
-  type: 'set';
-  attr: keyof Shape;
-  val: unknown;
-  ignore?: boolean;
-}
-
-export interface SetTouchedOperation {
-  type: 'set-touched';
-  touched: string[] | null;
-}
-
-export interface SetRemoteSyncedOperation {
-  type: 'set-remote-synced';
-  val: boolean;
-}
-
-export type ShapeOperation = SetShapeOperation | SetTouchedOperation | SetRemoteSyncedOperation;
-
-// ============================================================
-// Update File Request
-// ============================================================
-
-export interface UpdateFileRequest {
-  id: Uuid;
-  sessionId?: Uuid;
-  revn?: number;
-  changes: FileChange[];
-}
-
-// ============================================================
-// SSO Provider
-// ============================================================
-
-export interface SsoProvider {
-  name: string;
-  icon?: string;
-  uri: string;
 }

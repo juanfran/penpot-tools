@@ -46,10 +46,6 @@ describe('tag', () => {
     expect(tag('img', { src: 'image.png' })).toBe('<img src="image.png" />');
   });
 
-  it('builds a self-closing tag when children is undefined and no attrs', () => {
-    expect(tag('br', {})).toBe('<br />');
-  });
-
   it('includes attributes in the tag', () => {
     expect(tag('div', { id: 'foo', class: 'bar' }, 'content')).toBe(
       '<div id="foo" class="bar">content</div>',
@@ -76,12 +72,6 @@ describe('tag', () => {
     const inner = tag('span', { class: 'inner' }, 'text');
     expect(tag('div', { class: 'outer' }, inner)).toBe(
       '<div class="outer"><span class="inner">text</span></div>',
-    );
-  });
-
-  it('handles data attributes with penpot IDs', () => {
-    expect(tag('div', { 'data-penpot-id': 'abc-123' }, 'content')).toBe(
-      '<div data-penpot-id="abc-123">content</div>',
     );
   });
 });

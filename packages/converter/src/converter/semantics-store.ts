@@ -13,11 +13,6 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { SEMANTIC_TAGS, type SemanticRule, type SemanticTag } from './shape-code';
 
-interface FileSemantics {
-  rules: SemanticRule[];
-  updatedAt?: string;
-}
-
 function assertValidFileId(fileId: string): void {
   // Confine to UUID-shaped fileIds so a hostile caller can't escape the dir.
   if (!/^[0-9a-f-]{8,}$/i.test(fileId)) {
@@ -56,39 +51,21 @@ function isSemanticRule(v: unknown): v is SemanticRule {
   );
 }
 
-const cache = new Map<string, FileSemantics>();
-
 export async function readSemanticsFromDisk(fileId: string): Promise<SemanticRule[]> {
   assertValidFileId(fileId);
-  const cached = cache.get(fileId);
-  if (cached) return cached.rules;
   try {
     const raw = await readFile(getSemanticsFilePath(fileId), 'utf8');
-    const parsed = JSON.parse(raw) as { rules?: unknown; updatedAt?: string };
-    const rules: SemanticRule[] = Array.isArray(parsed.rules)
-      ? parsed.rules.filter(isSemanticRule)
-      : [];
-    const result: FileSemantics = { rules, updatedAt: parsed.updatedAt };
-    cache.set(fileId, result);
-    return result.rules;
+    const parsed = JSON.parse(raw) as { rules?: unknown };
+    return Array.isArray(parsed.rules) ? parsed.rules.filter(isSemanticRule) : [];
   } catch {
-    cache.set(fileId, { rules: [] });
     return [];
   }
 }
 
 export async function writeSemanticsToDisk(fileId: string, rules: SemanticRule[]): Promise<void> {
-  assertValidFileId(fileId);
-  const next: FileSemantics = { rules, updatedAt: new Date().toISOString() };
-  cache.set(fileId, next);
   const path = getSemanticsFilePath(fileId);
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify(next, null, 2), 'utf8');
-}
-
-/** Test hook — clears the in-memory cache so a test can re-read from disk. */
-export function _resetSemanticsCacheForTesting(): void {
-  cache.clear();
+  await writeFile(path, JSON.stringify({ rules }, null, 2), 'utf8');
 }
 
 export type { SemanticRule, SemanticTag };

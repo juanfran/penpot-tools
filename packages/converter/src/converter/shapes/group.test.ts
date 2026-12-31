@@ -94,14 +94,7 @@ describe('renderGroup', () => {
     expect(html).toContain('height: 100px;');
   });
 
-  it('renders children inside the group', () => {
-    const child = makeRect('child-1');
-    const objects: Record<string, Shape> = { 'child-1': child };
-    const html = renderGroup(makeGroup(), [child], objects, ctx);
-    expect(html).toContain('data-id="child-1"');
-  });
-
-  it('renders multiple children', () => {
+  it('renders its children inside the group', () => {
     const child1 = makeRect('child-1');
     const child2 = makeRect('child-2');
     const objects: Record<string, Shape> = {
@@ -237,10 +230,6 @@ describe('renderGroup', () => {
       } as Shape;
       expect(masked(half, [path])).not.toContain('clip-path');
     });
-  });
-
-  it('has no class attribute', () => {
-    expect(renderGroup(makeGroup(), [], {}, ctx)).not.toContain('class=');
   });
 
   it('adds position: relative when it is a flex/grid child with children (containing block for absolute kids)', () => {

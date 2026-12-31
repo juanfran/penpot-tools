@@ -5,7 +5,6 @@ import {
   attachReplies,
   childrenInPaintOrder,
   childrenInReadingOrder,
-  CommentsTimeoutError,
   fetchPageThreads,
   fetchReplies,
   withTimeout,
@@ -233,7 +232,7 @@ describe('anchorThreads', () => {
   });
 
   it('only asks for replies on multi-comment threads', () => {
-    expect(threadsNeedingReplies(data.threads).map((t) => t.seqn)).toEqual([1]);
+    expect(threadsNeedingReplies(anchored).map((t) => t.seqn)).toEqual([1]);
   });
 
   it('uses fetched replies in chronological order', () => {
@@ -249,11 +248,6 @@ describe('anchorThreads', () => {
     expect(Object.fromEntries(counts)).toEqual({ 'submit-label': 1, submit: 1, card: 2 });
   });
 });
-
-// ---------------------------------------------------------------------------
-// Review follow-ups: paint order, masks, groups, invisibility, outlines,
-// background promotion, scope edge cases, robustness and fetching.
-// ---------------------------------------------------------------------------
 
 /** One-board page from a flat list (the board itself plus its descendants). */
 function pageOf(...shapes: Shape[]): Record<string, Shape> {
@@ -540,9 +534,9 @@ describe('fetching', () => {
     expect([...out.keys()]).toEqual(['fast']);
   });
 
-  it('withTimeout rejects slow promises with a typed error', async () => {
-    await expect(withTimeout(new Promise(() => {}), 10, 'Threads')).rejects.toBeInstanceOf(
-      CommentsTimeoutError,
+  it('withTimeout rejects slow promises', async () => {
+    await expect(withTimeout(new Promise(() => {}), 10, 'Threads')).rejects.toThrow(
+      'Threads timed out after 10ms',
     );
     await expect(withTimeout(Promise.resolve(1), 10, 'Threads')).resolves.toBe(1);
   });

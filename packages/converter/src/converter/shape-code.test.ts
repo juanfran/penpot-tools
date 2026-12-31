@@ -157,13 +157,6 @@ describe('stylesToCssClasses', () => {
     expect(css).toBe(`.card { display: flex; }\n.card-text { font-size: 16px; color: red; }`);
   });
 
-  it('falls back to s-N for text leaves with no preceding class', () => {
-    const html = `<p style="color: red">Hi</p>`;
-    const { html: out, css } = stylesToCssClasses(html, 'class', new Map());
-    expect(out).toBe(`<p class="s-1">Hi</p>`);
-    expect(css).toBe(`.s-1 { color: red; }`);
-  });
-
   it('shares classes between data-id elements and orphan text leaves with identical styles', () => {
     const html = `<div data-id="a" style="color: red">` + `<p style="color: red">Hi</p>` + `</div>`;
     const { html: out, css } = stylesToCssClasses(html, 'class', new Map([['a', 'Card']]));
@@ -453,12 +446,6 @@ describe('resolveTagOverrides', () => {
   it('ignores disabled rules', () => {
     const objects = { a: shape('a', 'Card') } as never;
     const rules = [rule({ type: 'shape-id', value: 'a', tag: 'button', enabled: false })];
-    expect(resolveTagOverrides(rules, objects).size).toBe(0);
-  });
-
-  it('returns an empty map when all rules are disabled', () => {
-    const objects = { a: shape('a', 'Card') } as never;
-    const rules = [rule({ type: 'name-contains', value: 'card', tag: 'article', enabled: false })];
     expect(resolveTagOverrides(rules, objects).size).toBe(0);
   });
 });

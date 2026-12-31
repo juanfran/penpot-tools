@@ -1,22 +1,17 @@
 import type { Page, Shape } from '../penpot.types';
 import type { ConverterContext, ConvertResult, FontInfo } from './types';
-import { renderShape } from './render';
+import { renderShape } from './shapes/dispatch';
 import { renderPage } from './page';
-import { buildTree, getChildren } from './tree';
+import { findRoot, getChildren } from './tree';
 export { buildPenpotFontsCss } from './utils/fonts';
 export type { BuildPenpotFontsCssOptions } from './utils/fonts';
-export { decl, SUPPORTED_PROPS } from './decl';
+export { decl } from './decl';
 export { trimFloatNoise } from './utils/css';
 export { pathSvgBox } from './utils/path-box';
 export type { PathSvgBox } from './utils/path-box';
 export { gradientToImageValue, linearGradientCss } from './visual/fills';
 export type { GradientBox } from './visual/fills';
-export {
-  gradientInPixels,
-  linearFromBoxUnits,
-  linearToBoxUnits,
-  type GradientRenderer,
-} from './utils/gradient-space';
+export { linearToBoxUnits } from './utils/gradient-space';
 export type { Length, Box4 } from './decl';
 
 async function formatHtml(html: string): Promise<string> {
@@ -73,17 +68,13 @@ export async function convertShape(
 
   if (isRootFrame) {
     // Root frame is never rendered — render its children directly
-    const childIds = (shape as Shape & { shapes?: string[] }).shapes ?? [];
     const canvasCtx: ConverterContext = {
       ...ctx,
       _isCanvasTopLevel: true,
       _fontCollector: fontCollector,
     };
-    html = childIds
-      .map((id) => {
-        const child = allObjects[id];
-        return child ? renderShape(child, allObjects, canvasCtx) : '';
-      })
+    html = getChildren(shape, allObjects)
+      .map((child) => renderShape(child, allObjects, canvasCtx))
       .join('');
   } else {
     html = renderShape(shape, allObjects, {
@@ -111,12 +102,11 @@ export async function convertPageShapes(
   const fontCollector = new Map<string, FontInfo>();
   const shapeCtx: ConverterContext = {
     ...ctx,
-    ...(page.options?.background ? { _pageBackground: page.options.background } : {}),
     _isCanvasTopLevel: true,
     _fontCollector: fontCollector,
   };
 
-  const root = buildTree(page.objects);
+  const root = findRoot(page.objects);
   const shouldFormat = ctx.format !== false;
 
   const shapes = await Promise.all(

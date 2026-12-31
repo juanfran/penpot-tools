@@ -1,4 +1,4 @@
-import type { CircleShape, ShapeCommon } from '../../penpot.types';
+import type { CircleShape } from '../../penpot.types';
 import type { ConverterContext } from '../types';
 import { tag } from '../utils/html';
 import { mergeStyles } from '../utils/style';
@@ -8,11 +8,7 @@ import { fillsToOutput } from '../visual/fills';
 import { shapeBox } from '../utils/geometry';
 import { solidStrokeToStyle } from '../visual/strokes';
 
-export function renderCircle(
-  shape: CircleShape,
-  _parent: ShapeCommon | null,
-  ctx: ConverterContext,
-): string {
+export function renderCircle(shape: CircleShape, ctx: ConverterContext): string {
   const base = baseStyles(shape, ctx);
   const fills = fillsToOutput(shape.fills, ctx, shape.appliedTokens?.fill, shapeBox(shape));
   const posStyle = resolvePositionOutput(shape, ctx);

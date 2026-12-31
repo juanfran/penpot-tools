@@ -44,8 +44,8 @@ export const CHROMIUM_ARGS = ['--font-render-hinting=none'];
  * The browser renders, previews and image work share, on the GPU when the
  * machine has one that works: Penpot's wasm renderer draws with WebGL.
  */
-export function renderChromium(name: string): SharedChromium {
-  return sharedChromium({ name, args: CHROMIUM_ARGS, gpu: true });
+export function renderChromium(): SharedChromium {
+  return sharedChromium({ args: CHROMIUM_ARGS, gpu: true });
 }
 const VIEWPORT = { width: 1920, height: 1080 };
 const MAX_CONTEXTS = 4;
@@ -292,7 +292,7 @@ function tokenKey(token: string): string {
  * (5 min); the contexts, warm pages and response caches go with it.
  */
 class RenderBrowser {
-  private readonly chromium = renderChromium('penpot render');
+  private readonly chromium = renderChromium();
   private contexts = new Map<string, Promise<RenderContext>>();
 
   constructor() {

@@ -3,14 +3,12 @@
  *
  * Each entry is a small typed function that returns a `prop: value;` string.
  * Existing visual / layout / shape modules build their composite output by
- * calling these instead of writing template literals — so consumers (the MCP,
- * `html-to-penpot`'s tailwind mapper, future codegen) only have to look here
- * to know what CSS the converter ever produces.
+ * calling these instead of writing template literals, so this file is the
+ * whole list of the CSS the converter produces.
  *
  * Adding a new property: extend this object, optionally extend `Length` /
  * `Box4` if you need a new domain shape, and call it from the relevant
- * shape/visual/layout module. The `SUPPORTED_PROPS` runtime list updates
- * automatically.
+ * shape/visual/layout module.
  */
 import { num, numText, px } from './utils/css';
 
@@ -26,8 +24,7 @@ function lengthValue(v: Length): string {
 
 function box4Value(v: Box4): string {
   if (typeof v === 'number') return px(v);
-  // The converter emits raw `${n}px` (no rounding) for the tuple form. Keep
-  // that to preserve byte-for-byte output while migrating call sites.
+  // The tuple form is not rounded (px() is).
   return `${v[0]}px ${v[1]}px ${v[2]}px ${v[3]}px`;
 }
 
@@ -45,8 +42,6 @@ export const decl = {
   // Position
   position: (v: 'static' | 'relative' | 'absolute' | 'fixed' | 'sticky') => fmt('position', v),
   top: (v: Length) => fmt('top', lengthValue(v)),
-  right: (v: Length) => fmt('right', lengthValue(v)),
-  bottom: (v: Length) => fmt('bottom', lengthValue(v)),
   left: (v: Length) => fmt('left', lengthValue(v)),
   zIndex: (v: number) => fmt('z-index', String(v)),
 
@@ -125,12 +120,7 @@ export const decl = {
   borderRight: (v: string) => fmt('border-right', v),
   borderBottom: (v: string) => fmt('border-bottom', v),
   borderLeft: (v: string) => fmt('border-left', v),
-  borderRadius: (v: Length | [number, number, number, number]) => {
-    if (Array.isArray(v)) {
-      return fmt('border-radius', `${v[0]}px ${v[1]}px ${v[2]}px ${v[3]}px`);
-    }
-    return fmt('border-radius', lengthValue(v));
-  },
+  borderRadius: (v: Box4) => fmt('border-radius', box4Value(v)),
   boxShadow: (v: string) => fmt('box-shadow', v),
 
   // Effects
@@ -168,6 +158,3 @@ export const decl = {
   textDecoration: (v: 'underline' | 'line-through' | 'none') => fmt('text-decoration', v),
   whiteSpace: (v: 'normal' | 'nowrap' | 'pre' | 'pre-line' | 'pre-wrap') => fmt('white-space', v),
 } as const;
-
-/** Runtime list of every CSS property name the converter can emit. */
-export const SUPPORTED_PROPS = Object.keys(decl) as readonly (keyof typeof decl)[];

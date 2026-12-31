@@ -3,12 +3,6 @@ import { hexOpacityToCss } from '../utils/color';
 import { colorTokenVar } from '../tokens';
 import { decl } from '../decl';
 
-const STROKE_STYLE_VALUE: Record<string, string> = {
-  solid: 'solid',
-  dashed: 'dashed',
-  dotted: 'dotted',
-};
-
 export function solidStrokeToStyle(
   stroke: Stroke,
   strokeTokenName?: string,
@@ -34,9 +28,10 @@ export function solidStrokeToStyle(
 
   // inner and center alignment — border is drawn inside the element's dimensions
   // (box-sizing: border-box keeps it within bounds).
-  const borderStyle = stroke.strokeStyle
-    ? (STROKE_STYLE_VALUE[stroke.strokeStyle] ?? 'solid')
-    : 'solid';
+  const borderStyle =
+    stroke.strokeStyle === 'dashed' || stroke.strokeStyle === 'dotted'
+      ? stroke.strokeStyle
+      : 'solid';
   const sides = strokeSideWidths(stroke);
   if (sides.every((w) => w === sides[0]))
     return decl.border(`${sides[0]}px ${borderStyle} ${color}`);
@@ -54,17 +49,10 @@ export function solidStrokeToStyle(
  */
 export function strokeSideWidths(stroke: Stroke): [number, number, number, number] {
   const w = stroke.strokeWidth ?? 1;
-  const keys = [
-    'strokeWidthTop',
-    'strokeWidthRight',
-    'strokeWidthBottom',
-    'strokeWidthLeft',
-  ] as const;
-  if (!keys.some((k) => typeof stroke[k] === 'number')) return [w, w, w, w];
-  return keys.map((k) => (typeof stroke[k] === 'number' ? stroke[k]! : w)) as [
-    number,
-    number,
-    number,
-    number,
+  return [
+    stroke.strokeWidthTop ?? w,
+    stroke.strokeWidthRight ?? w,
+    stroke.strokeWidthBottom ?? w,
+    stroke.strokeWidthLeft ?? w,
   ];
 }

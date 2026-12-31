@@ -41,7 +41,7 @@ function resolveCacheFile(fileId: string, pageId: string | undefined): string | 
   if (pageId) {
     return join('cache', `${fileId}-${pageId}.json`);
   }
-  // Auto-detect: match cache/<file-id>-<anything>.json, then fall back to cache/<file-id>.json
+  // Auto-detect: match cache/<file-id>-<anything>.json
   let entries: string[];
   try {
     entries = readdirSync('cache');
@@ -49,9 +49,7 @@ function resolveCacheFile(fileId: string, pageId: string | undefined): string | 
     return undefined;
   }
   const match = entries.find((f) => f.startsWith(`${fileId}-`) && f.endsWith('.json'));
-  if (match) return join('cache', match);
-  if (entries.includes(`${fileId}.json`)) return join('cache', `${fileId}.json`);
-  return undefined;
+  return match && join('cache', match);
 }
 
 const cacheFile = resolveCacheFile(fileId, pageId);

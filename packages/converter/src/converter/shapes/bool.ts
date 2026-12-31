@@ -16,7 +16,7 @@ export function renderBool(shape: BoolShape, ctx: ConverterContext): string {
   // so no CSS transform, and the svg must not clip the corners that stick out
   // of the unrotated selrect (same as paths).
   const base = mergeStyles(
-    baseStylesNoTransform(shape, ctx),
+    baseStylesNoTransform(shape),
     combinedTransformStyle(shape, ctx, IDENTITY_MATRIX),
   );
 
@@ -41,16 +41,12 @@ export function renderBool(shape: BoolShape, ctx: ConverterContext): string {
   // translate (null = data it can't shift, keep the translate).
   const compactD = ctx.compact ? compactPathD(shape.content, box.x, box.y) : null;
   const n = ctx.compact ? svgNum : String;
-  const svgAttrs =
-    ((shape as unknown as Record<string, unknown>).svgAttrs as
-      | Record<string, string>
-      | undefined) ?? {};
   const pathEl = tag('path', {
     d: compactD ?? pathContentToD(shape.content),
     transform: compactD !== null ? undefined : `translate(${-box.x}, ${-box.y})`,
     fill: fillAttr,
-    'fill-rule': svgAttrs['fillRule'],
-    'clip-rule': svgAttrs['clipRule'],
+    'fill-rule': shape.svgAttrs?.fillRule,
+    'clip-rule': shape.svgAttrs?.clipRule,
     stroke: strokeAttr,
     'stroke-width': strokeWidthAttr,
   });

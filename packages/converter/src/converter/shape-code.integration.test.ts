@@ -198,12 +198,6 @@ describe('shapeToCode — end-to-end against a real fixture', () => {
       styling: 'css',
     });
 
-    expect(Array.isArray(result.fonts)).toBe(true);
-    // The card fixture has text content; if it exposes any font, it must be
-    // a well-formed FontInfo. (We don't assert the exact families because
-    // fixture content can change.)
-    for (const f of result.fonts) {
-      expect(typeof f.fontFamily).toBe('string');
-    }
+    expect(result.fonts.map((f) => f.fontFamily)).toContain('Inter');
   });
 });

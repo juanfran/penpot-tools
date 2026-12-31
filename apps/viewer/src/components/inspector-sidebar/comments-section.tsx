@@ -1,5 +1,4 @@
 import { threadsInScope, type DesignCommentThread } from '@penpot-tools/converter/comments';
-import { useMemo } from 'react';
 
 import { CommentText, formatCommentDate, ThreadNumber } from '#/components/comments/thread-card';
 
@@ -19,7 +18,7 @@ export function CommentsSection({
   activeThreadId?: string;
   onOpenThread: (thread: DesignCommentThread) => void;
 }) {
-  const scoped = useMemo(() => threadsInScope(threads, shapeId), [threads, shapeId]);
+  const scoped = threadsInScope(threads, shapeId);
   if (scoped.length === 0) return null;
 
   return (

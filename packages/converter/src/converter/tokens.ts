@@ -46,21 +46,11 @@ export function extractTokens(objects: Record<string, Shape>): Map<string, strin
     const applied = shape.appliedTokens;
     if (!applied) continue;
 
-    if (applied.fill) {
-      if (!tokens.has(applied.fill)) {
-        const color =
-          shape.type === 'text'
-            ? getFirstTextLeafFill(shape as TextShape)
-            : shape.fills?.[0]?.fillColor;
-        if (color) tokens.set(applied.fill, color);
-      }
-    }
-
-    if (applied.strokeColor) {
-      if (!tokens.has(applied.strokeColor)) {
-        const color = shape.strokes?.[0]?.strokeColor;
-        if (color) tokens.set(applied.strokeColor, color);
-      }
+    for (const attribute of ['fill', 'strokeColor'] as const) {
+      const name = applied[attribute];
+      if (!name || tokens.has(name)) continue;
+      const color = resolveTokenValue(attribute, shape)?.value;
+      if (color) tokens.set(name, color);
     }
   }
 
@@ -70,7 +60,6 @@ export function extractTokens(objects: Record<string, Shape>): Map<string, strin
 /**
  * Converts a Penpot token name to a valid CSS custom property name.
  * Dots in token names (e.g. "background.surface.base") are replaced with dashes (e.g. "background-surface-base") because CSS custom properties cannot contain dots.
- * because dots are not valid in CSS custom property names.
  */
 export function tokenToCssVarName(tokenName: string): string {
   return tokenName.replace(/\./g, '-');
@@ -170,22 +159,17 @@ export interface TokenInfo {
   usageCount: number;
 }
 
-type Acc = {
+interface ResolvedToken {
   category: TokenCategory;
-  attribute: string;
   value: string;
   numericValue?: number;
-  count: number;
-};
-
-function pxOrUndefined(n: number | undefined): string | undefined {
-  return typeof n === 'number' ? `${n}px` : undefined;
 }
 
-function resolveTokenValue(
-  attribute: string,
-  shape: Shape,
-): { category: TokenCategory; value: string; numericValue?: number } | undefined {
+function pxToken(category: TokenCategory, n: number | null | undefined): ResolvedToken | undefined {
+  return typeof n === 'number' ? { category, value: `${n}px`, numericValue: n } : undefined;
+}
+
+function resolveTokenValue(attribute: string, shape: Shape): ResolvedToken | undefined {
   switch (attribute) {
     case 'fill': {
       const color =
@@ -202,17 +186,17 @@ function resolveTokenValue(
     case 'strokeWidthTop':
     case 'strokeWidthRight':
     case 'strokeWidthBottom':
-    case 'strokeWidthLeft': {
-      const n = shape.strokes?.[0]?.strokeWidth;
-      const v = pxOrUndefined(n);
-      return v ? { category: 'stroke', value: v, numericValue: n } : undefined;
-    }
+    case 'strokeWidthLeft':
+      return pxToken('stroke', shape.strokes?.[0]?.strokeWidth);
     case 'x':
-    case 'y': {
-      const n = (shape as { x?: number; y?: number })[attribute];
-      const v = pxOrUndefined(n);
-      return v ? { category: 'dimension', value: v, numericValue: n } : undefined;
-    }
+    case 'y':
+    case 'width':
+    case 'height':
+    case 'layoutItemMinW':
+    case 'layoutItemMaxW':
+    case 'layoutItemMinH':
+    case 'layoutItemMaxH':
+      return pxToken('dimension', shape[attribute]);
     case 'opacity': {
       const n = shape.opacity ?? 1;
       return { category: 'dimension', value: String(n), numericValue: n };
@@ -224,32 +208,8 @@ function resolveTokenValue(
     case 'r1':
     case 'r2':
     case 'r3':
-    case 'r4': {
-      const n = (shape as { r1?: number; r2?: number; r3?: number; r4?: number })[attribute];
-      const v = pxOrUndefined(n);
-      return v ? { category: 'radius', value: v, numericValue: n } : undefined;
-    }
-    case 'width':
-    case 'height': {
-      const n = (shape as { width?: number; height?: number })[attribute];
-      const v = pxOrUndefined(n);
-      return v ? { category: 'dimension', value: v, numericValue: n } : undefined;
-    }
-    case 'layoutItemMinW':
-    case 'layoutItemMaxW':
-    case 'layoutItemMinH':
-    case 'layoutItemMaxH': {
-      const n = (
-        shape as {
-          layoutItemMinW?: number;
-          layoutItemMaxW?: number;
-          layoutItemMinH?: number;
-          layoutItemMaxH?: number;
-        }
-      )[attribute];
-      const v = pxOrUndefined(n);
-      return v ? { category: 'dimension', value: v, numericValue: n } : undefined;
-    }
+    case 'r4':
+      return pxToken('radius', shape[attribute]);
     case 'rowGap':
     case 'columnGap': {
       // Penpot stores gaps as `layoutGap: {rowGap, columnGap}`.
@@ -262,27 +222,20 @@ function resolveTokenValue(
         attribute === 'rowGap'
           ? (sh.layoutGap?.rowGap ?? sh.layoutRowGap)
           : (sh.layoutGap?.columnGap ?? sh.layoutColumnGap);
-      const v = pxOrUndefined(n);
-      return v ? { category: 'spacing', value: v, numericValue: n } : undefined;
+      return pxToken('spacing', n);
     }
     case 'p1':
     case 'p2':
     case 'p3':
     case 'p4': {
       const pad = (shape as { layoutPadding?: Record<string, number> }).layoutPadding;
-      const n = pad?.[attribute];
-      const v = pxOrUndefined(n);
-      return v ? { category: 'spacing', value: v, numericValue: n } : undefined;
+      return pxToken('spacing', pad?.[attribute]);
     }
     case 'm1':
     case 'm2':
     case 'm3':
-    case 'm4': {
-      const mar = (shape as { layoutItemMargin?: Record<string, number> }).layoutItemMargin;
-      const n = mar?.[attribute];
-      const v = pxOrUndefined(n);
-      return v ? { category: 'spacing', value: v, numericValue: n } : undefined;
-    }
+    case 'm4':
+      return pxToken('spacing', shape.layoutItemMargin?.[attribute]);
     case 'rotation': {
       const n = shape.rotation;
       return typeof n === 'number'
@@ -339,7 +292,7 @@ function resolveTokenValue(
  * full page payload.
  */
 export function extractAllTokens(objects: Record<string, Shape>): TokenInfo[] {
-  const acc = new Map<string, Acc>();
+  const acc = new Map<string, TokenInfo>();
 
   for (const shape of Object.values(objects)) {
     const applied = shape.appliedTokens;
@@ -352,7 +305,7 @@ export function extractAllTokens(objects: Record<string, Shape>): TokenInfo[] {
       const key = `${attribute}::${tokenName}`;
       const existing = acc.get(key);
       if (existing) {
-        existing.count++;
+        existing.usageCount++;
         continue;
       }
 
@@ -364,27 +317,15 @@ export function extractAllTokens(objects: Record<string, Shape>): TokenInfo[] {
       };
 
       acc.set(key, {
+        name: tokenName,
         category: resolved.category,
         attribute,
-        value: resolved.value,
+        value: trimFloatNoise(resolved.value),
         numericValue: resolved.numericValue,
-        count: 1,
+        usageCount: 1,
       });
     }
   }
 
-  const result: TokenInfo[] = [];
-  for (const [key, v] of acc) {
-    const idx = key.indexOf('::');
-    const name = key.slice(idx + 2);
-    result.push({
-      name,
-      category: v.category,
-      attribute: v.attribute,
-      value: trimFloatNoise(v.value),
-      numericValue: v.numericValue,
-      usageCount: v.count,
-    });
-  }
-  return result;
+  return [...acc.values()];
 }

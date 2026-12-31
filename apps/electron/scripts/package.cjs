@@ -28,28 +28,19 @@ function run(cmd, args, opts = {}) {
   }
 }
 
-function rmrf(target) {
-  fs.rmSync(target, { recursive: true, force: true });
-}
-
-function copyDir(from, to) {
-  fs.cpSync(from, to, { recursive: true, dereference: false });
-}
-
 // 1. Build the viewer if its Nitro output is missing.
 if (!fs.existsSync(path.join(viewerOutputDir, 'server', 'index.mjs'))) {
   run('pnpm', ['--filter', 'viewer', 'build'], { cwd: repoRoot });
 }
 
 // 2. Deploy viewer-electron to a self-contained directory without pnpm symlinks.
-rmrf(deployDir);
+fs.rmSync(deployDir, { recursive: true, force: true });
 run('pnpm', ['--filter', 'viewer-electron', 'deploy', '--legacy', deployDir], { cwd: repoRoot });
 
 // 3. Copy the viewer build into the deploy so extraResources can find it via a
 //    path that resolves both inside and outside the deploy dir.
 const deployedViewerOutput = path.join(deployDir, 'viewer-output');
-rmrf(deployedViewerOutput);
-copyDir(viewerOutputDir, deployedViewerOutput);
+fs.cpSync(viewerOutputDir, deployedViewerOutput, { recursive: true });
 
 // 4. Run electron-builder from the deployed dir. Its package.json carries the
 //    `build` config; extraResources point to ./viewer-output (see package.json).

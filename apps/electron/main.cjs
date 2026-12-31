@@ -44,7 +44,7 @@ function startViewerServer() {
   });
 }
 
-function waitForServer(url, { timeoutMs = 30_000, intervalMs = 250 } = {}) {
+function waitForServer(url) {
   return new Promise((resolve, reject) => {
     const start = Date.now();
     const attempt = () => {
@@ -53,11 +53,11 @@ function waitForServer(url, { timeoutMs = 30_000, intervalMs = 250 } = {}) {
         resolve();
       });
       req.on('error', () => {
-        if (Date.now() - start > timeoutMs) {
+        if (Date.now() - start > 30_000) {
           reject(new Error(`Timed out waiting for ${url}`));
           return;
         }
-        setTimeout(attempt, intervalMs);
+        setTimeout(attempt, 250);
       });
     };
     attempt();
