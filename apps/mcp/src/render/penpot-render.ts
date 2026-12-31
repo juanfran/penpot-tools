@@ -13,6 +13,7 @@
  * Any failure is a `PenpotRenderError` with a `code`; callers fall back to
  * the converter preview and mark it approximate.
  */
+import { captureWithRetry } from '@penpot-tools/chromium';
 import type { Page, Request, Response } from 'playwright';
 import { renderBrowser, type RenderContext } from './browser.ts';
 import {
@@ -599,12 +600,14 @@ async function renderWith(
       height: fit.pixelHeight / dpr,
       background: opts.background ?? null,
     });
-    const png = await run.page.locator('#penpot-tools-composite').screenshot({
-      type: 'png',
-      omitBackground: !opts.background,
-      animations: 'disabled',
-      timeout: deadline.left(),
-    });
+    const png = await captureWithRetry(() =>
+      run.page.locator('#penpot-tools-composite').screenshot({
+        type: 'png',
+        omitBackground: !opts.background,
+        animations: 'disabled',
+        timeout: deadline.left(),
+      }),
+    );
     const size = readPngSize(png);
     let fitNote: string | undefined;
     if (fit.fit < 1) {
@@ -1017,12 +1020,14 @@ async function renderChunk(
           height: fit.pixelHeight / dpr,
           background: null,
         });
-        const png = await run.page.locator('#penpot-tools-composite').screenshot({
-          type: 'png',
-          omitBackground: true,
-          animations: 'disabled',
-          timeout: capture.left(),
-        });
+        const png = await captureWithRetry(() =>
+          run.page.locator('#penpot-tools-composite').screenshot({
+            type: 'png',
+            omitBackground: true,
+            animations: 'disabled',
+            timeout: capture.left(),
+          }),
+        );
         const px = readPngSize(png);
         out.push({ id: m.id, png, width: px.width, height: px.height });
       } catch (err) {

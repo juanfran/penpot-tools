@@ -40,6 +40,9 @@ await closeAllChromium(); // shutdown
 - **GPU.** `gpu: true` asks for the machine's GPU and keeps it only if WebGL2
   runs on it (`src/gpu.ts`, `PENPOT_RENDER_GPU`); after a crash the next
   browser draws on the CPU. Only the MCP's render browser asks.
+- **Captures retried once.** `captureWithRetry(() => page.screenshot(…))`
+  (`src/capture.ts`): Chromium under load now and then answers "Unable to
+  capture screenshot" and works right after. Every capture goes through it.
 - **Idle close.** A browser closes once no user has held it (`use`, or
   `retain`/`release`) for 5 minutes (`DEFAULT_IDLE_CLOSE_MS`); the next use
   launches it again. Users that keep contexts or pages between calls drop

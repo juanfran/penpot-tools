@@ -18,6 +18,7 @@ import { gpuLauncher, type Launch } from './gpu.ts';
 import { awaitChromium, installChromium } from './install.ts';
 
 export type { Browser } from 'playwright';
+export { captureWithRetry } from './capture.ts';
 export { installChromium } from './install.ts';
 
 /** Close a browser after this long without any user holding it. */
