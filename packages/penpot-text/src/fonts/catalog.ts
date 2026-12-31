@@ -74,7 +74,6 @@ type GoogleRow = [
 ];
 
 interface GoogleData {
-  version: string;
   families: GoogleRow[];
 }
 
@@ -93,7 +92,6 @@ export function builtinFonts(): FontEntry[] {
       family: f.family,
       name: f.name,
       backend: 'builtin',
-      category: 'sans-serif',
       variants: f.variants.map((v) => ({
         id: v.id,
         name: v.name,
@@ -114,7 +112,7 @@ export function builtinFonts(): FontEntry[] {
 export function googleFonts(): FontEntry[] {
   if (!googleCache) {
     googleCache = readData<GoogleData>('google-fonts.json').families.map(
-      ([family, category, version, ids, hashes]) => {
+      ([family, , version, ids, hashes]) => {
         const dir = family.toLowerCase().replace(/ /g, '');
         const variants: FontVariant[] = [];
         ids.forEach((id, i) => {
@@ -128,18 +126,12 @@ export function googleFonts(): FontEntry[] {
           family,
           name: family,
           backend: 'google' as const,
-          ...(category ? { category } : {}),
           variants,
         };
       },
     );
   }
   return googleCache;
-}
-
-/** Version of the Google Fonts dump the catalog was generated from (e.g. `2025.11.28`). */
-export function googleFontsVersion(): string {
-  return readData<GoogleData>('google-fonts.json').version;
 }
 
 // ---------------------------------------------------------------------------
@@ -192,7 +184,6 @@ export function teamFontsFromVariants(rows: readonly TeamFontVariantRow[]): Font
       name: items[0]!.fontFamily,
       backend: 'custom',
       variants,
-      requiresAuth: true,
     });
   }
   return out;

@@ -1,5 +1,5 @@
 /**
- * Neutral text model ⇄ Penpot text `content` tree
+ * Neutral text model → Penpot text `content` tree
  * (`root → paragraph-set → paragraph → leaf`).
  *
  * The attribute set matches what Penpot's text editor v2 writes
@@ -18,7 +18,7 @@
  * All numeric attributes are strings (`"14"`, `"1.2"`, `"0"`), colors lowercase
  * `#rrggbb`.
  */
-import type { Fill, HexColor, Uuid } from '@penpot-tools/converter/types';
+import type { Fill, HexColor } from '@penpot-tools/converter/types';
 import { penpotFontCatalog } from './fonts/catalog.ts';
 import { resolveFont } from './fonts/resolve.ts';
 import type { FontCatalog } from './fonts/types.ts';
@@ -27,15 +27,11 @@ import type {
   PenpotTextAttrs,
   PenpotTextContent,
   PenpotTextLeaf,
-  TextAlign,
-  TextDirection,
   TextFill,
   TextLeafModel,
   TextModel,
   TextParagraphModel,
   TextStyle,
-  TextTokenRefs,
-  VerticalAlign,
 } from './model.ts';
 
 /** Penpot's `default-text-attrs`. */
@@ -60,19 +56,6 @@ export const PENPOT_TEXT_DEFAULTS = {
 const FONT_SIZE_RANGE = [3, 1000] as const;
 const SPACING_RANGE = [-200, 200] as const;
 
-/** Shape-level `appliedTokens` keys for text attributes. */
-const TOKEN_ATTR: Record<keyof TextTokenRefs, string> = {
-  fontFamily: 'fontFamily',
-  fontSize: 'fontSize',
-  fontWeight: 'fontWeight',
-  lineHeight: 'lineHeight',
-  letterSpacing: 'letterSpacing',
-  textDecoration: 'textDecoration',
-  textTransform: 'textCase',
-  typography: 'typography',
-  fill: 'fill',
-};
-
 export interface BuildTextOptions {
   catalog?: FontCatalog;
   /** Generates the editor-style `key` of each node. Default: random base36. */
@@ -81,8 +64,6 @@ export interface BuildTextOptions {
 
 export interface BuiltTextContent {
   content: PenpotTextContent;
-  /** Shape-level `appliedTokens` entries for `model.tokens` (merge into the shape's map). */
-  appliedTokens: Record<string, string>;
   warnings: string[];
 }
 
@@ -136,8 +117,6 @@ function toPenpotFill(fill: TextFill, warnings: string[]): Fill | null {
     return null;
   }
   out.fillOpacity = round(Math.max(0, Math.min(1, opacity)));
-  if (fill.refId) out.fillColorRefId = fill.refId as Uuid;
-  if (fill.refFile) out.fillColorRefFile = fill.refFile as Uuid;
   return out;
 }
 
@@ -152,7 +131,7 @@ function fillsOf(style: TextStyle, warnings: string[]): Fill[] {
 // Builder
 // ---------------------------------------------------------------------------
 
-// Shortest exact representation, so values read from a file round-trip unchanged.
+// Shortest exact representation.
 const num = (n: number) => String(n);
 
 function clampNum(
@@ -184,66 +163,35 @@ function cascade(...styles: (TextStyle | undefined)[]): TextStyle {
     }
     // A `color` shorthand later in the cascade replaces inherited `fills`.
     if (s.color !== undefined && s.fills === undefined) delete out.fills;
-    // An explicit family without explicit ids drops inherited ids.
-    if (s.fontFamily !== undefined && s.fontId === undefined) {
-      delete out.fontId;
-      delete out.fontVariantId;
-    }
   }
   return out;
 }
 
 function textAttrs(style: TextStyle, catalog: FontCatalog, warnings: string[]): PenpotTextAttrs {
-  let font: Pick<
-    PenpotTextAttrs,
-    'fontId' | 'fontFamily' | 'fontVariantId' | 'fontWeight' | 'fontStyle'
-  >;
-  if (style.fontId) {
-    const entry = catalog.byId.get(style.fontId);
-    const variant = entry?.variants.find((v) => v.id === style.fontVariantId) ?? undefined;
-    font = {
-      fontId: style.fontId,
-      fontFamily: style.fontFamily ?? entry?.family ?? style.fontId,
-      fontVariantId: style.fontVariantId ?? variant?.id ?? 'regular',
-      fontWeight: String(style.fontWeight ?? variant?.weight ?? '400'),
-      fontStyle: style.fontStyle ?? variant?.style ?? 'normal',
-    };
-    if (!entry)
-      warnings.push(`font id "${style.fontId}" is not in the font catalog; written as-is`);
-  } else {
-    const r = resolveFont(
-      {
-        family: style.fontFamily ?? PENPOT_TEXT_DEFAULTS.fontId,
-        weight: style.fontWeight,
-        style: style.fontStyle,
-      },
-      catalog,
-    );
-    if (r.warning) warnings.push(r.warning);
-    font = {
-      fontId: r.fontId,
-      fontFamily: r.fontFamily,
-      fontVariantId: r.fontVariantId,
-      fontWeight: r.fontWeight,
-      fontStyle: r.fontStyle,
-    };
-  }
+  const font = resolveFont(
+    {
+      family: style.fontFamily ?? PENPOT_TEXT_DEFAULTS.fontId,
+      weight: style.fontWeight,
+      style: style.fontStyle,
+    },
+    catalog,
+  );
+  if (font.warning) warnings.push(font.warning);
 
   const size = clampNum(style.fontSize, FONT_SIZE_RANGE, 'font-size', warnings);
   const spacing = clampNum(style.letterSpacing, SPACING_RANGE, 'letter-spacing', warnings);
-  const attrs: PenpotTextAttrs = {
-    ...font,
+  return {
+    fontId: font.fontId,
+    fontFamily: font.fontFamily,
+    fontVariantId: font.fontVariantId,
+    fontWeight: font.fontWeight,
+    fontStyle: font.fontStyle,
     fontSize: size === undefined ? PENPOT_TEXT_DEFAULTS.fontSize : num(size),
     letterSpacing: spacing === undefined ? PENPOT_TEXT_DEFAULTS.letterSpacing : num(spacing),
     textDecoration: style.textDecoration ?? PENPOT_TEXT_DEFAULTS.textDecoration,
     textTransform: style.textTransform ?? PENPOT_TEXT_DEFAULTS.textTransform,
     fills: fillsOf(style, warnings),
   };
-  if (style.typography) {
-    attrs.typographyRefId = style.typography.id as Uuid;
-    attrs.typographyRefFile = style.typography.fileId as Uuid;
-  }
-  return attrs;
 }
 
 /**
@@ -280,23 +228,6 @@ export function normalizeParagraphs(
   return out;
 }
 
-/** Convenience: plain text (with `\n` paragraph breaks) in one style. */
-export function plainTextModel(
-  text: string,
-  style?: TextStyle,
-  opts: Omit<TextModel, 'paragraphs' | 'style'> & { align?: TextAlign } = {},
-): TextModel {
-  const { align, ...rest } = opts;
-  return {
-    ...rest,
-    ...(style ? { style } : {}),
-    paragraphs: [{ ...(align ? { align } : {}), leaves: [{ text }] }],
-  };
-}
-
-const ALIGNS = new Set(['left', 'center', 'right', 'justify']);
-const VALIGNS = new Set(['top', 'center', 'bottom']);
-
 /** Build the Penpot `content` tree for a text shape from the neutral model. */
 export function buildTextContent(model: TextModel, opts: BuildTextOptions = {}): BuiltTextContent {
   const catalog = opts.catalog ?? penpotFontCatalog();
@@ -328,15 +259,10 @@ export function buildTextContent(model: TextModel, opts: BuildTextOptions = {}):
       'line-height',
       warnings,
     );
-    let align = p.align ?? 'left';
-    if (!ALIGNS.has(align)) {
-      warnOnce(`unsupported text-align "${align}"; using left`);
-      align = 'left';
-    }
     return {
       type: 'paragraph',
       key: key(),
-      textAlign: align,
+      textAlign: p.align ?? 'left',
       textDirection: p.direction === 'rtl' ? 'rtl' : 'ltr',
       lineHeight: lineHeight === undefined ? PENPOT_TEXT_DEFAULTS.lineHeight : num(lineHeight),
       ...textAttrs(first, catalog, []),
@@ -345,149 +271,28 @@ export function buildTextContent(model: TextModel, opts: BuildTextOptions = {}):
   }) as [PenpotParagraph, ...PenpotParagraph[]];
   for (const w of leafWarnings) warnOnce(w);
 
-  let verticalAlign: VerticalAlign = model.verticalAlign ?? 'top';
-  if (!VALIGNS.has(verticalAlign)) {
-    warnOnce(`unsupported vertical-align "${verticalAlign}"; using top`);
-    verticalAlign = 'top';
-  }
-
-  const appliedTokens: Record<string, string> = {};
-  for (const [k, v] of Object.entries(model.tokens ?? {})) {
-    const attr = TOKEN_ATTR[k as keyof TextTokenRefs];
-    if (attr && v) appliedTokens[attr] = v;
-  }
-
   return {
     content: {
       type: 'root',
       key: key(),
-      verticalAlign,
+      verticalAlign: model.verticalAlign ?? 'top',
       children: [{ type: 'paragraph-set', children: paragraphs }],
     },
-    appliedTokens,
     warnings,
   };
 }
 
-// ---------------------------------------------------------------------------
-// Reader
-// ---------------------------------------------------------------------------
-
 interface AnyTextNode {
-  type?: string;
-  text?: string;
+  text?: unknown;
   children?: AnyTextNode[];
-  [k: string]: unknown;
-}
-
-const str = (v: unknown): string | undefined =>
-  typeof v === 'string' && v !== '' ? v : typeof v === 'number' ? String(v) : undefined;
-const numOf = (v: unknown): number | undefined => {
-  const s = str(v);
-  if (s === undefined) return undefined;
-  const n = parseFloat(s);
-  return Number.isFinite(n) ? n : undefined;
-};
-const unquote = (s: string) => s.trim().replace(/^["']|["']$/g, '');
-
-function readFills(node: AnyTextNode): TextFill[] | undefined {
-  // Legacy content stored a single fill flat on the node.
-  const raw = Array.isArray(node['fills'])
-    ? (node['fills'] as Record<string, unknown>[])
-    : node['fillColor'] !== undefined || node['fillColorGradient'] !== undefined
-      ? [node as Record<string, unknown>]
-      : undefined;
-  if (!raw) return undefined;
-  return raw.map((f) => {
-    const out: TextFill = {};
-    if (typeof f['fillColor'] === 'string') out.color = f['fillColor'].toLowerCase();
-    if (f['fillColorGradient'])
-      out.gradient = f['fillColorGradient'] as TextFill['gradient'] & object;
-    if (typeof f['fillOpacity'] === 'number') out.opacity = f['fillOpacity'];
-    if (typeof f['fillColorRefId'] === 'string') out.refId = f['fillColorRefId'];
-    if (typeof f['fillColorRefFile'] === 'string') out.refFile = f['fillColorRefFile'];
-    return out;
-  });
-}
-
-function readStyle(node: AnyTextNode, withLineHeight: boolean): TextStyle {
-  const s: TextStyle = {};
-  const fontId = str(node['fontId']);
-  const family = str(node['fontFamily']);
-  if (fontId) s.fontId = fontId;
-  if (family) s.fontFamily = unquote(family);
-  const variant = str(node['fontVariantId']);
-  if (variant) s.fontVariantId = variant;
-  const weight = str(node['fontWeight']);
-  if (weight) s.fontWeight = /^\d+$/.test(weight) ? Number(weight) : weight;
-  const style = str(node['fontStyle']);
-  if (style) s.fontStyle = style === 'italic' ? 'italic' : 'normal';
-  const size = numOf(node['fontSize']);
-  if (size !== undefined) s.fontSize = size;
-  if (withLineHeight) {
-    const lh = numOf(node['lineHeight']);
-    if (lh !== undefined) s.lineHeight = lh;
-  }
-  const ls = numOf(node['letterSpacing']);
-  if (ls !== undefined) s.letterSpacing = ls;
-  const deco = str(node['textDecoration']);
-  if (deco === 'underline' || deco === 'line-through' || deco === 'none') s.textDecoration = deco;
-  const tt = str(node['textTransform']);
-  if (tt === 'uppercase' || tt === 'lowercase' || tt === 'capitalize' || tt === 'none') {
-    s.textTransform = tt;
-  }
-  const fills = readFills(node);
-  if (fills) s.fills = fills;
-  const tid = str(node['typographyRefId']);
-  const tfile = str(node['typographyRefFile']);
-  if (tid && tfile) s.typography = { id: tid, fileId: tfile };
-  return s;
-}
-
-/**
- * Read a Penpot text `content` tree back into the neutral model. Every leaf
- * carries its full explicit style (including `fontId`/`fontVariantId`), so
- * `buildTextContent(readTextContent(c))` reproduces `c` attribute for
- * attribute (keys aside).
- */
-export function readTextContent(
-  content: PenpotTextContent | { children?: unknown } | null | undefined,
-): TextModel {
-  const root = (content ?? {}) as AnyTextNode;
-  const paragraphs: TextParagraphModel[] = [];
-  for (const set of root.children ?? []) {
-    for (const p of set.children ?? []) {
-      const align = str(p['textAlign']);
-      const direction = str(p['textDirection']) ?? str(p['direction']);
-      const paraStyle = readStyle(p, true);
-      const leaves = (p.children ?? []).map((leaf): TextLeafModel => {
-        const style = readStyle(leaf, false);
-        return { text: typeof leaf.text === 'string' ? leaf.text : '', style };
-      });
-      const lineHeight =
-        paraStyle.lineHeight ?? numOf((p.children ?? [])[0]?.['lineHeight']) ?? undefined;
-      paragraphs.push({
-        ...(align && ALIGNS.has(align) ? { align: align as TextAlign } : {}),
-        ...(direction === 'rtl' || direction === 'ltr'
-          ? { direction: direction as TextDirection }
-          : {}),
-        ...(lineHeight !== undefined ? { style: { lineHeight } } : {}),
-        leaves: leaves.length ? leaves : [{ text: '' }],
-      });
-    }
-  }
-  const va = str(root['verticalAlign']);
-  return {
-    paragraphs,
-    ...(va && VALIGNS.has(va) ? { verticalAlign: va as VerticalAlign } : {}),
-  };
 }
 
 /** Plain text of a content tree, paragraphs joined with `\n` (like Penpot's `content->text`). */
 export function contentToText(
   content: PenpotTextContent | { children?: unknown } | null | undefined,
 ): string {
-  return readTextContent(content)
-    .paragraphs.map((p) => p.leaves.map((l) => l.text).join(''))
+  return (((content ?? {}) as AnyTextNode).children ?? [])
+    .flatMap((set) => set.children ?? [])
+    .map((p) => (p.children ?? []).map((l) => (typeof l.text === 'string' ? l.text : '')).join(''))
     .join('\n');
 }

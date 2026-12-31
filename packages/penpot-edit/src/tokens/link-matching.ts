@@ -22,14 +22,13 @@
  * (token, library ref) are never touched.
  */
 import type { LibraryColor, Typography } from '@penpot-tools/converter/types';
-import type { FontCatalog } from '@penpot-tools/penpot-text';
+import { familyKey, type FontCatalog } from '@penpot-tools/penpot-text';
 import type { Selector } from '../find/index.ts';
 import { linkTypographyInto, runLibraryOp } from '../library/ops.ts';
 import { LintContext, type Rec } from '../lint/context.ts';
 import {
   buildTokenIndexes,
   colorKey,
-  familyKey,
   matchToken,
   numKey,
   translucentMatch,

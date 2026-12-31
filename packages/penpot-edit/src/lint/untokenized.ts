@@ -15,6 +15,7 @@
  * under every theme switch; a match in the active theme only is reported
  * without `fix`, naming the themes where it differs.
  */
+import { familyKey } from '@penpot-tools/penpot-text';
 import { parseTokenColor } from '../tokens/color.ts';
 import {
   baseFontSizeOf,
@@ -64,11 +65,6 @@ export interface TokenIndexes {
 const num = (n: number) => String(Math.round(n * 1000) / 1000);
 const colorKey = (hex: string, opacity: number) =>
   `${hex.toLowerCase()}|${Math.round(opacity * 1000) / 1000}`;
-const familyKey = (f: string) =>
-  f
-    .replace(/^['"]|['"]$/g, '')
-    .trim()
-    .toLowerCase();
 const weightKey = (w: unknown) => String(parseInt(String(w), 10));
 const typoKey = (size: number, family: string, weight: unknown) =>
   `${num(size)}|${familyKey(family)}|${weightKey(weight)}`;
@@ -421,7 +417,7 @@ function solid(paint: Rec | undefined, colorKeyName: string, opacityKey: string)
 const showColor = (c: { hex: string; opacity: number }) =>
   c.opacity >= 1 ? c.hex : `${c.hex} @ ${Math.round(c.opacity * 100)}%`;
 
-export { colorKey, showColor, familyKey, weightKey, num as numKey };
+export { colorKey, showColor, weightKey, num as numKey };
 
 export function checkUntokenized(ctx: LintContext): void {
   if (!hasTokens(ctx)) return;
